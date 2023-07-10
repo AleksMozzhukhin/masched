@@ -1,4 +1,4 @@
-from dte_stand.data_structures.flows import InputFlows, Flow
+from cfn_stand.data_structures.flows import InputFlows, Flow
 from collections import defaultdict
 import random
 import itertools

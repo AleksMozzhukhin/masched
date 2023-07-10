@@ -1,10 +1,9 @@
-hash_function: dte_stand.hash_function.WeightedDxHashFunction
-algorithm: dte_stand.algorithm.MateAlgorithm
-path_calculator: dte_stand.paths.DAGCalculator
-phi: dte_stand.phi_calculator.PhiCalculator.calculate_phi
+algorithm: cfn_stand.algorithm.MateAlgorithm
+path_calculator: cfn_stand.paths.DAGCalculator
+phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
 lsdb_period: 30000
-iterations: 1
+iterations: 5
 plot_period: 1000
 
 log_path: ./experiment.log
@@ -16,8 +15,8 @@ store_hashweights: 0
 store_nexthops: 0
 
 mate:
-  horizons: 50
-  episodes: 2000
+  episode_duration: 20000
+  episodes: 3 # 2000
   gamma: 0.99
   gae_lambda: 0.95
   reward: phi
@@ -27,18 +26,6 @@ mate:
   greedy_epsilon: 0.9
   message_iterations: 2
   actions:
-    addition:
+    deploy:
       action: true
-      value: 1
-    subtraction:
-      action: false
-      value: 1
-    multiplication:
-      action: true
-      value: 2
-    division:
-      action: true
-      value: 2
-    zero:
-      action: false
       value: 0

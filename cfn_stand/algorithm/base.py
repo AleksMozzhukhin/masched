@@ -1,0 +1,22 @@
+import abc
+import networkx
+from typing import Callable
+from cfn_stand.data_structures import Task
+# from cfn_stand.hash_function.base import BaseHashFunction
+
+
+class BaseAlgorithm(metaclass=abc.ABCMeta):
+    def __init__(self, phi_func: Callable, experiment_dir: str):
+        self._phi = phi_func
+        self._experiment_dir = experiment_dir
+
+    @abc.abstractmethod
+    def step(self, topology: networkx.MultiDiGraph, cur_time: int, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
+        """
+        Main function for algorithm
+
+        :param topology: current topology. May be used freely
+        :param tasks: list of current tasks. TODO description which component uses or doesn't use task parameters.
+        :return: final actions
+        """
+        ...

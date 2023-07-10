@@ -4,25 +4,32 @@ graph [
   node [
     id 0
     label "1"
+    max_cpu 10000
+    max_memory 30000
   ]
   node [
     id 1
     label "2"
+    max_cpu 10000
+    max_memory 20000
   ]
   node [
     id 2
     label "3"
+    max_cpu 20000
+    max_memory 10000
   ]
   node [
     id 3
     label "4"
+    max_cpu 30000
+    max_memory 30000
   ]
   edge [
     source 0
     target 1
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 1
   ]
   edge [
@@ -30,7 +37,6 @@ graph [
     target 2
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 2
   ]
   edge [
@@ -38,7 +44,6 @@ graph [
     target 3
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 3
   ]
   edge [
@@ -46,7 +51,6 @@ graph [
     target 3
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 4
   ]
   edge [
@@ -54,7 +58,6 @@ graph [
     target 0
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 5
   ]
   edge [
@@ -62,7 +65,6 @@ graph [
     target 0
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 6
   ]
   edge [
@@ -70,7 +72,6 @@ graph [
     target 1
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 7
   ]
   edge [
@@ -78,7 +79,6 @@ graph [
     target 2
     key 0
     bandwidth 40000000
-    current_bandwidth 0
     id 8
   ]
 ]

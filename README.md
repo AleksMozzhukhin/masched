@@ -6,28 +6,31 @@ Topology file is in gml format. Current example is taken from topology zoo. Link
 
 ### topology_changes
 
+Not implemented yet. Topology doesn't change.
+
+MATE description:
 This file holds how topology changes over time in json format.  
 Dict keys are moments of time in milliseconds when the change is detected. This means that if, for example, there are dict keys "10000" and "50000", then at any moment of time between 10000ms and 50000ms the topology has changes described by "10000" dict.  
 Inside the change dict are two lists. They describe which nodes and links are missing. Missing node automatically means that all its links are also missing. If both lists are empty, it means there are no changes to topology.
 
-### flows
+### tasks
 
-This json is a list of all flows present throughout the experiment. Each flow has start and end time in milliseconds. Flow bandwidth is represented as a dict similar to topology changes: dict keys are moments of time when flow bandwidth changes
+This json is a list of all tasks present throughout the experiment. Each task has its arrival time (in model time, which is connected to episode_duration), arrival node, etc.
 
 ### config.yaml
 
 This file holds config for the experiment input data located in the folder. Values explanation:  
-**lsdb_period** - model time interval between algorithm iterations. Note: if topology change was detected, time between iterations may be shorter than period, but never longer  
+**lsdb_period** - not used now, and topology doesn't change in this implementation yet (in MATE this meant: model time interval between algorithm iterations. Note: if topology change was detected, time between iterations may be shorter than period, but never longer).  
 **plot_period** - plot phi graph each time this amount of episodes passes  
 **iterations** - amount of algorithm iterations  
 **log_path** - path to output file with log  
 **log_level** - logging level  
 **hash_function, algorithm, path_calculator** - python import paths to implementation of the related component. These paths must be importable from main.py.  
-**phi** - python import path to phi function that should be used. These paths must be importable from main.py. There are two available: dte_stand.phi_calculator.PhiCalculator.calculate_phi and dte_stand.phi_calculator.PhiCalculator.calculate_max_value  
+**phi** - python import path to phi function that should be used. These paths must be importable from main.py. There are two available: cfn_stand.phi_calculator.PhiCalculator.calculate_phi and cfn_stand.phi_calculator.PhiCalculator.calculate_max_value  
 
 **mate** - section related to MateAlgorithm  
  - **episodes** - number of episodes
- - **horizons** - number of horizons per episode (amount of weight change events, i.e. how long the trajectory is)
+ - **episode_duration** - "duration of episode", ms: for each episode, the number of horizons (number of task deployment events, i.e. actions) is number of tasks arrived over a period of length episode_duration. 
  - **gamma**, **gae_lambda** - reward estimation parameters
  - **min_weight**, **max_weight** - minimum and maximum random weights the algorithm starts with
  - **reward** - how to calculate reward. This parameter is passed to Environment's **base_reward** parameter. It can be 'phi', 'min_max' or anything else the algorithm supports (refer for **compute_reward_measure** function)
@@ -42,7 +45,7 @@ This file contains logging config. Refer to standard python module "logging", fu
 
 # Extension guide
 
-There are 3 replaceable components in the stand: hash function, hash-weights calculation algorithm and path calculator. They are located in corresponding folders inside the dte_stand folder.    
+There are 3 replaceable components in the stand: hash function, hash-weights calculation algorithm and path calculator. They are located in corresponding folders inside the cfn_stand folder.    
 Every folder has a base.py file which contains a base class for a component, and a dummy.py file which contains a simple example of component class's interfaces.  
 In order to create a new component implementation, you need to inherit from the base class and implement the one abstract function that exists in the base class.
 

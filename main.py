@@ -2,10 +2,10 @@ import importlib
 import sys
 import os
 from datetime import datetime
-from dte_stand.config import Config
-from dte_stand.history import HistoryTracker
-from dte_stand.logger import init_logger
-from dte_stand.controller import ExperimentController, PhiCalculator
+from cfn_stand.config import Config
+from cfn_stand.history import HistoryTracker
+from cfn_stand.logger import init_logger
+from cfn_stand.controller import ExperimentController, PhiCalculator
 
 
 def dynamic_import_function(object_path):
@@ -49,12 +49,10 @@ if __name__ == '__main__':
 
     phi_func = dynamic_import_function(config.phi)
     path_calculator = dynamic_import(config.path_calculator)
-    hash_function = dynamic_import(config.hash_function, path_calculator=path_calculator,
-                                   debug_check_cycles=config.debug_check_cycles)
-    algo = dynamic_import(config.algorithm, hash_function=hash_function, phi_func=phi_func, experiment_dir=result_path)
+    algo = dynamic_import(config.algorithm, phi_func=phi_func, experiment_dir=result_path)
 
     controller = ExperimentController(
-            experiment_folder, config.lsdb_period, config.iterations, hash_function,
+            experiment_folder, config.lsdb_period, config.mate.episode_duration, config.iterations,
             algo, path_calculator, phi_func, result_path)
     phi = controller.run()
 
