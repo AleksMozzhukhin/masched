@@ -6,8 +6,6 @@ import networkx as nx
 # from collections import deque
 from collections import defaultdict
 from networkx.algorithms.shortest_paths import shortest_path
-import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 import itertools
 import sys
 import bisect
@@ -17,8 +15,9 @@ sys.path.append('./cfn_stand')
 from cfn_stand.data_structures import Task, InputData
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
-from networkx.drawing.nx_agraph import write_dot
-from typing import Optional, Iterable, Any
+from cfn_stand.phi_calculator import PhiCalculator
+from cfn_stand.algorithm.mate.environment.event_manager import Event, Events
+from typing import Optional, Generator, Any
 
 DEFAULT_EDGE_ATTRIBUTES = {
     'link_traffic': 0.0,
@@ -32,31 +31,6 @@ DEFAULT_NODE_ATTRIBUTES = {
     'current_memory': 0.0,
 }
 
-"""
-Event manager.
-"""
-class Event:
-    def __init__(self, t: int, event_type: str, data: dict[str, Any]):
-        self.t = t
-        self.event_type = event_type
-        self.data = copy.deepcopy(data)
-
-class Events:
-    def __init__(self):
-        self.events: list[Event] = []
-        self._timestamps: list[int] = [] # needed due to bisect.insort not having "key" argument before Python 3.10
-
-    def add(self, event: Event):
-        pos = bisect.bisect(self._timestamps, event.t)
-        self._timestamps.insert(pos, event.t)
-        self.events.insert(pos, event)
-
-    def pop(self, idx=0):
-        # TODO, if only pop(0) is going to be used, then change the lists to deques
-        event = self.events.pop(idx)
-        self._timestamps.pop(idx)
-        return event
-
 
 @gin.configurable
 class Environment(object):
@@ -64,9 +38,6 @@ class Environment(object):
                  current_topology,
                  action_config: MateActions, # not needed now
                  phi_func,
-                 env_type='Test',
-                 # traffic_profile='gravity_1',
-                 init_sample=0,
                  cpu_to_states=True,
                  memory_to_states=True,
                  in_traffic_to_states=True,
@@ -74,21 +45,10 @@ class Environment(object):
                  probs_to_states=False,
                  reward_magnitude='link_traffic', # TODO change? or doesn't matter
                  base_reward='phi',
-                 reward_computation='change',
-                 base_dir='topologies',
-                 graph_dir='cfn_stand/algorithm/mate/graphs',
-                 base_data_dir='data_examples',
-                 topology='test.gml',
-                 current_tasks=[] # not used now
+                 reward_computation='change'
                  ):
 
-        env_type = [env for env in env_type.split('+')]
-        self.env_type = env_type
         # self.traffic_profile = traffic_profile
-        self.topology = topology
-        self.base_data_dir = base_data_dir
-
-        self.num_sample = init_sample - 1
 
         num_features = 0
         self.cpu_to_states = cpu_to_states
@@ -111,31 +71,27 @@ class Environment(object):
         self.reward_magnitude = reward_magnitude
         self.base_reward = base_reward
         self.reward_computation = reward_computation
-        self.base_dir = base_dir
-        self.graph_dir = graph_dir
-        self.current_topology = current_topology
-        self.initialize_environment()
+        self.generate_graph(current_topology)
 
         self.tracker = HistoryTracker()
         self.phi_history = []
         self.phi = phi_func
-        self.current_tasks = sorted(current_tasks, key=lambda task: task.start_time)
-
-        # self.prev_edges = []
-
-        # self.act_types = {}
-        # if action_config.deploy.action:
-        #     self.act_types['deploy'] = (1, 0) # doesn't mean anything yet
-
+        self.current_tasks: list[Task] = []
         self.events = Events()
+        self.task_iter = self.task_sequence()
+
+    def task_sequence(self) -> Generator[Task, None, None]:
+        for task in self.current_tasks:
+            yield task
+        yield None
 
     def set_current_tasks(self, current_tasks):
         self.current_tasks = sorted(current_tasks, key=lambda task: task.start_time)
+        self.task_iter = self.task_sequence()
 
-    def generate_graph(self):
-        G = copy.deepcopy(self.topology_object)
-        self.n_nodes = G.number_of_nodes()
-        self.n_links = G.number_of_edges()
+    def generate_graph(self, graph):
+        self.n_nodes = graph.number_of_nodes()
+        self.n_links = graph.number_of_edges()
         self.cpu_remained: dict[str, int] = {}
         self.memory_remained: dict[str, int] = {}
         self.in_free_links: dict[str, float] = {} # number of free incoming links to a node
@@ -147,28 +103,28 @@ class Environment(object):
         idx = 0
         link_ids_dict = {}
         cur_node_idx = 0
-        for i in G.nodes:
-            G.nodes[i]['cpu'] = 0
-            G.nodes[i]['memory'] = 0
-            assert(G.nodes[i].get('max_cpu') is not None) # DEBUG
-            assert(G.nodes[i].get('max_memory') is not None) # DEBUG
+        for i in graph.nodes:
+            graph.nodes[i]['cpu'] = 0
+            graph.nodes[i]['memory'] = 0
+            assert(graph.nodes[i].get('max_cpu') is not None) # DEBUG
+            assert(graph.nodes[i].get('max_memory') is not None) # DEBUG
             self.node_labels[cur_node_idx] = i
             self.node_indices[i] = cur_node_idx
             cur_node_idx += 1
-        for i, j, m in G.edges:
-            G[i][j][m]['label'] = G[i][j][m]['id']
-            G[i][j][m]['id'] = idx
-            G[i][j][m]['link_traffic'] = 0.0
+        for i, j, m in graph.edges:
+            graph[i][j][m]['label'] = graph[i][j][m]['id']
+            graph[i][j][m]['id'] = idx
+            graph[i][j][m]['link_traffic'] = 0.0
             # G[i][j][m]['increments'] = 1
             # G[i][j][m]['reductions'] = 1
             # G[i][j][m]['weight'] = copy.deepcopy(self.init_weights[idx])
             link_ids_dict[idx] = (i, j, m)
             idx += 1
-        self.G = G
-        incoming_nodes, outcoming_nodes = self._generate_node_adjacencies(G)
+        self.G = graph
+        incoming_nodes, outcoming_nodes = self._generate_node_adjacencies(graph)
         self.G.add_node('graph_data', link_ids_dict=link_ids_dict, incoming_nodes=incoming_nodes,
                         outcoming_nodes=outcoming_nodes)
-        self.nodes = [i for i in G.nodes if i != 'graph_data']
+        self.nodes = [i for i in graph.nodes if i != 'graph_data']
         self.n_nodes = len(self.nodes)
 
     def _generate_link_indices_and_adjacencies(self, G):
@@ -250,29 +206,18 @@ class Environment(object):
             for attribute in edge_attributes:
                 self.G[i][j][m][attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
 
-    def load_topology_object(self, current_topology=None):
-        try:
-            if current_topology:
-                self.topology_object = current_topology
-            else:
-                nx_file = os.path.join(self.base_dir, self.topology)
-                self.topology_object = nx.MultiDiGraph(nx.read_gml(nx_file, destringizer=int))
-
-        except:
-            print("Bad input of topology.gml")
-
-    """
-    action = destination node for task
-    """
     def step(self, action_type: str, action_value: int, task, step_back=False, last=False):
+        """
+        action_value = destination node for task
+        """
         if action_type == 'deploy':
             task_dst = self.node_labels[action_value]
             cur_time = task.start_time
             self.perform_events(cur_time)
             penalty = self.deploy_task(cur_time, task, task_dst, step_back)
-            state = self.get_state()
+            state, next_task = self.get_state()
             reward = self._compute_reward(cur_time, penalty=penalty, last=last)
-            return state, reward
+            return state, next_task, reward
 
     def deploy_task(self, cur_time, task, task_dst: str, step_back=False) -> int:
         penalty_deadline_miss = lambda x: x / 10000.0 # TODO better and/or configurable
@@ -404,7 +349,7 @@ class Environment(object):
             state_features.append([self.p_out[i] for i in self.nodes])
         state = np.fromiter(itertools.chain(*state_features), dtype=np.float32)
         assert(len(state) != 0)
-        return state
+        return state, next(self.task_iter)
 
     def compute_reward_measure(self, cur_time, measure=None, last=False):
         if measure is None:
@@ -448,35 +393,16 @@ class Environment(object):
         reward -= penalty
         return reward
 
-    def reset(self, cur_time, change_sample=False):
-        if change_sample:
-            self.next_sample()
-        else:
-            # if self.seed_init_weights is None:
-            #     self._define_init_weights()
-            self._reset_graph_attributes()
-        self.reward_measure = self.compute_reward_measure(cur_time)
+    def reset(self):
+        # if self.seed_init_weights is None:
+        #     self._define_init_weights()
+        self._reset_graph_attributes()
+        # self.reward_measure = self.compute_reward_measure(0)
+        PhiCalculator.init(self.G, 0)
+        self.reward_measure = 0
+        self.task_iter = self.task_sequence()
 
-    def initialize_environment(self, num_sample=None):
-        if num_sample is not None:
-            self.num_sample = num_sample
-        else:
-            self.num_sample += 1
-        self.network = self.env_type[0] # is it used???
-        self.load_topology_object(self.current_topology)
-        self.generate_graph()
-
-    def next_sample(self):
-        if len(self.env_type) > 1:
-            self.initialize_environment()
-        else:
-            self.num_sample += 1
-            self._reset_graph_attributes()
-
-    def define_num_sample(self, num_sample):
-        self.num_sample = num_sample - 1
-
-    def end_iteration(self):
+    def end_episode(self):
         self.tracker.add_value('phi_values', self.phi_history)
         self.tracker.end_iteration()
         self.phi_history.clear()

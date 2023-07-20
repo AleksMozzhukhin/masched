@@ -7,7 +7,7 @@ LOG = logging.getLogger(__name__)
 
 
 class DummyAlgorithm(BaseAlgorithm):
-    def step(self, topology: networkx.MultiDiGraph, cur_time: int, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
+    def step(self, topology: networkx.MultiDiGraph, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
         LOG.debug('Running dummy algorithm')
         G = topology.copy()
         for i in G.nodes:

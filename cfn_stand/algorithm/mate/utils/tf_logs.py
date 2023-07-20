@@ -42,7 +42,6 @@ def training_episode_logs(writer, env, episode, states, assigned_rewards, losses
 
 
 def eval_step_logs(writer, env, eval_step, state, reward=None, prob=None, value=None):
-    network = ('+').join(env.env_type)
     with writer.as_default():
         with tf.name_scope('Eval'):
             if reward is not None:
@@ -63,7 +62,7 @@ def eval_step_logs(writer, env, eval_step, state, reward=None, prob=None, value=
             # tf.summary.scalar("weights std", np.std(weights), step=eval_step)
             # tf.summary.scalar("weights max", np.max(weights), step=eval_step)
             # tf.summary.scalar("weights min", np.min(weights), step=eval_step)
-            tf.summary.scalar(network + " - Weights Diff Min Max", np.max(weights) - np.min(weights), step=eval_step)
+            tf.summary.scalar("Weights Diff Min Max", np.max(weights) - np.min(weights), step=eval_step)
 
         writer.flush()
 

@@ -6,17 +6,19 @@ from cfn_stand.data_structures import Task
 
 
 class BaseAlgorithm(metaclass=abc.ABCMeta):
-    def __init__(self, phi_func: Callable, experiment_dir: str):
+    def __init__(self, phi_func: Callable, experiment_dir: str, model_dir: str):
         self._phi = phi_func
         self._experiment_dir = experiment_dir
+        self._model_dir = model_dir
 
     @abc.abstractmethod
-    def step(self, topology: networkx.MultiDiGraph, cur_time: int, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
+    def step(self, topology: networkx.MultiDiGraph, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
         """
         Main function for algorithm
 
         :param topology: current topology. May be used freely
         :param tasks: list of current tasks. TODO description which component uses or doesn't use task parameters.
+        :param iteration_num: number of iteration
         :return: final actions
         """
         ...

@@ -22,7 +22,6 @@ class Runner(object):
                  algorithm='PPO',
                  reload_model=False,
                  model_dir='checkpoints/training/gravity_1/PPO_agg_period100/clip0.2/gamma0.95/episode',
-                 only_eval=False,
                  base_dir='cfn_stand/algorithm/mate/logs',
                  checkpoint_dir='cfn_stand/algorithm/mate/checkpoints',
                  save_checkpoints=True):
@@ -44,7 +43,7 @@ class Runner(object):
                     'or the topology must be strongly connected in both directions.')
         mate_actions = mate_config.actions
         self.save_checkpoints = save_checkpoints
-        env = Environment(
+        self.env = Environment(
                 current_topology=topology_object,
                 action_config=mate_actions,
                 phi_func=phi_func,
@@ -54,9 +53,8 @@ class Runner(object):
         agent = PPOAgent
         if algorithm == 'PPO':
             self.agent = agent(
-                    env,
+                    self.env,
                     mate_actions,
-                    phi_func,
                     checkpoint_dir=checkpoint_dir,
                     message_iterations=message_iterations,
                     plot_period=config.plot_period,
@@ -71,14 +69,21 @@ class Runner(object):
             assert False, 'RL Algorithm %s is not implemented' % algorithm
         self.base_dir = base_dir
         self.checkpoint_base_dir = checkpoint_dir
-        self.only_eval = only_eval
 
-        if reload_model or self.only_eval:
-            self.agent.load_saved_model(model_dir, only_eval)
+        if reload_model:
+            self.agent.load_saved_model(model_dir)
 
         if self.save_checkpoints and (not os.path.exists(self.checkpoint_base_dir)):
             os.makedirs(self.checkpoint_base_dir)
 
-    def run_experiment(self, topology, cur_time, current_tasks) -> networkx.MultiDiGraph:
-        result = self.agent.train_and_evaluate(topology, cur_time, current_tasks)
+    def update(self, tasks, checkpoint_dir):
+        self.env.set_current_tasks(tasks)
+        if self.save_checkpoints:
+            self.checkpoint_base_dir = checkpoint_dir
+            self.agent.set_checkpoint_dir(checkpoint_dir)
+            if not os.path.exists(checkpoint_dir):
+                os.makedirs(checkpoint_dir)
+
+    def run_experiment(self) -> networkx.MultiDiGraph:
+        result = self.agent.train_and_evaluate()
         return result

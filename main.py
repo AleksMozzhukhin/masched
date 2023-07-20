@@ -1,11 +1,13 @@
 import importlib
 import sys
 import os
+import argparse
 from datetime import datetime
 from cfn_stand.config import Config
 from cfn_stand.history import HistoryTracker
 from cfn_stand.logger import init_logger
-from cfn_stand.controller import ExperimentController, PhiCalculator
+from cfn_stand.phi_calculator import PhiCalculator
+from cfn_stand.controller import ExperimentController
 
 
 def dynamic_import_function(object_path):
@@ -23,24 +25,21 @@ def dynamic_import(object_path: str, **module_kwargs):
 
 
 if __name__ == '__main__':
-    try:
-        experiment_folder = sys.argv[1]
-    except IndexError:
-        print('Usage: main.py path_to_folder\n'
-              'path_to_folder is a path to folder that contains experiment input data\n'
-              'data_examples in this repository is an example of the structure of this folder\n')
-        exit(1)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('experiment_folder', type=str,
+                        help='path to folder that contains experiment input data\n'
+                             'data_examples in this repository is an example of the structure of this folder')
+    parser.add_argument('-n', '--name', type=str, default='',
+                        help='description of the experiment')
+    parser.add_argument('-m', '--model', type=str, default=None,
+                        help='path to folder of saved model to load into current experiment')
+    args = parser.parse_args()
 
-    try:
-        experiment_name = sys.argv[2]
-    except IndexError:
-        experiment_name = ''
-
-    Config.load_config(experiment_folder)
+    Config.load_config(args.experiment_folder)
     config = Config.config()
 
     folder_name = datetime.now().strftime('%H-%M-%S,%d-%m-%Y')
-    result_path = os.path.join(experiment_folder, folder_name+'_'+experiment_name)
+    result_path = os.path.join(args.experiment_folder, folder_name + '_' + args.name)
     os.mkdir(result_path)
     PhiCalculator.set_plot_folder(result_path)
     HistoryTracker.set_result_folder(result_path)
@@ -49,11 +48,11 @@ if __name__ == '__main__':
 
     phi_func = dynamic_import_function(config.phi)
     path_calculator = dynamic_import(config.path_calculator)
-    algo = dynamic_import(config.algorithm, phi_func=phi_func, experiment_dir=result_path)
+    algo = dynamic_import(config.algorithm, phi_func=phi_func, experiment_dir=result_path, model_dir=args.model)
 
     controller = ExperimentController(
-            experiment_folder, config.lsdb_period, config.mate.episode_duration, config.iterations,
+            args.experiment_folder, config.mate.episode_duration, config.iterations,
             algo, path_calculator, phi_func, result_path)
-    phi = controller.run()
+    controller.run()
 
     PhiCalculator.plot_full(all_iterations=True)

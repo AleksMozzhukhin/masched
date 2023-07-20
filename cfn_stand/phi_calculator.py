@@ -30,8 +30,8 @@ class PhiCalculator:
             cur_time = 0
         cls._horizons_usage_hist = {}
         for node in nodes:
-            usage = {'cpu': topology.nodes[node].get('cpu') or 0,
-                     'memory': topology.nodes[node].get('memory') or 0}
+            usage = {'cpu': topology.nodes[node].get('cpu', 0),
+                     'memory': topology.nodes[node].get('memory', 0)}
             cls._update_history(node, cur_time - cls._history_span, usage)
         print(f"initialized phi at current time = {cur_time}...") # DEBUG
         # print("init result:", cls._horizons_usage_hist) # DEBUG

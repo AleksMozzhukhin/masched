@@ -33,7 +33,6 @@ class YamlConfig(BaseModel):
     phi: str
     iterations: PositiveInt
     plot_period: int
-    lsdb_period: PositiveInt
     log_path: str
     log_level: str
     debug_check_cycles: int

@@ -43,9 +43,13 @@ class Tasks:
 
     def get(self, start_time: int, end_time: int) -> list[Task]:
         try:
-            result_tasks = sorted([task for task in self._tasks
-                            if start_time <= task.start_time < end_time],
+            return sorted([task for task in self._tasks if start_time <= task.start_time < end_time],
                                   key=lambda task: task.start_time)
-            return result_tasks
+        except KeyError:
+            return []
+
+    def get_all(self) -> list[Task]:
+        try:
+            return sorted(self._tasks, key=lambda task: task.start_time)
         except KeyError:
             return []

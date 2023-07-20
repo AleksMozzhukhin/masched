@@ -2,7 +2,6 @@ algorithm: cfn_stand.algorithm.MateAlgorithm
 path_calculator: cfn_stand.paths.DAGCalculator
 phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
-lsdb_period: 30000
 iterations: 5
 plot_period: 1000
 

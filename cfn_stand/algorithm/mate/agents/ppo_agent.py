@@ -22,13 +22,10 @@ class PPOAgent(object):
     """An implementation of a GNN-based PPO Agent"""
 
     def __init__(self,
-                 env,
+                 env: Environment,
                  action_config: MateActions,
-                 phi_func,
                  message_iterations,
-                 eval_env_type=['Test'],
                  plot_period=1000,
-                 num_eval_samples=3,
                  clip_param=0.25,
                  critic_loss_factor=0.5,
                  entropy_loss_factor=0.001,
@@ -39,26 +36,18 @@ class PPOAgent(object):
                  episode_duration=30000,
                  batch_size=25,
                  epochs=3,
-                 last_training_sample=1,
                  eval_period=150,
-                 max_evals=5,
-                 select_max_action=False,
                  optimizer=tf.keras.optimizers.legacy.Adam(  # for tensorflow<2.11 remove legacy!
                      learning_rate=0.0003,
                      beta_1=0.9,
                      epsilon=0.00001),
-                 change_traffic=True,
-                 change_traffic_period=1,
                  base_dir='logs',
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1):
 
-        self.phi = phi_func
         self.env = env
         self.action_config = action_config
-        self.eval_env_type = eval_env_type
-        self.num_eval_samples = num_eval_samples
         self.clip_param = clip_param
 
         self.actor = None
@@ -72,27 +61,21 @@ class PPOAgent(object):
 
         self.gamma = gamma
         self.gae_lambda = gae_lambda
-        self.given_episode_duration = episode_duration
-        self.define_episode_duration()
+        self.episode_duration = episode_duration
         self.epochs = epochs
         self.batch_size = batch_size
-        self.last_training_sample = last_training_sample
         self.eval_period = eval_period
-        self.max_evals = max_evals
-        self.select_max_action = select_max_action
-        self.change_traffic = change_traffic
-        self.change_traffic_period = change_traffic_period
-        self.eval_step = 0
-        self.eval_episode = 0
         self.base_dir = base_dir
         self.checkpoint_dir = checkpoint_dir
         self.save_checkpoints = save_checkpoints
         self.reload_model = False
-        self.change_sample = False
         self.eps = greedy_eplison
         self.plot_period = plot_period
         self.tracker = HistoryTracker()
         self.set_experiment_identifier(False)
+
+    def set_checkpoint_dir(self, checkpoint_dir):
+        self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
         self.actions = {}
@@ -110,29 +93,6 @@ class PPOAgent(object):
         self.critic = Critic(self.env.G, num_features=self.env.num_features, message_iterations=self.message_iterations)
         self.critic.build()
 
-    def define_episode_duration(self):
-        if self.given_episode_duration is not None:
-            self.episode_duration = self.given_episode_duration
-        elif self.env.topology == 'test.gml':
-            # expected n_tasks over episode_duration = 30
-            self.episode_duration = 10000
-        elif self.env.topology == 'huawei.gml':
-            # expected n_tasks over episode_duration = 40
-            self.episode_duration = 12500
-        else:
-            # expected n_tasks over episode_duration = 50
-            self.episode_duration = 15000
-
-    def reset_env(self, cur_time):
-        self.env.reset(cur_time, change_sample=self.change_sample)
-        if self.change_sample and len(self.env.env_type) > 1:
-            actor_model = copy.deepcopy(self.actor.trainable_variables)
-            critic_model = copy.deepcopy(self.critic.trainable_variables)
-            self._get_actor_critic_functions()
-            self.load_model(actor_model, critic_model)
-            self.define_episode_duration()
-        self.change_sample = False
-
     def gae_estimation(self, rewards, values, last_value):
         last_gae_lambda = 0
         advantages = np.zeros_like(values, dtype=np.float32)
@@ -149,10 +109,10 @@ class PPOAgent(object):
             advantages = (advantages - np.mean(advantages)) / (np.std(advantages) + 1e-8)
         return returns, advantages
 
-    def run_episode(self, cur_time, current_tasks):
-        self.reset_env(cur_time)
-        n_tasks = len(current_tasks) # number of horizons in this episode
-        state = self.env.get_state()
+    def run_episode(self):
+        self.env.reset()
+        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        state, task = self.env.get_state()
         states = np.zeros((n_tasks, self.env.n_nodes *
                            self.actor.num_features), dtype=np.float32)
         actions = np.zeros(n_tasks, dtype=np.float32)
@@ -162,7 +122,9 @@ class PPOAgent(object):
         action_labels = []
         probabilities = []
 
-        for i, task in enumerate(current_tasks):
+        # for i, task in enumerate(current_tasks):
+        horizon_number = 0
+        while task:
             print("state (in run_episode):", self.env.num_features, self.env.n_nodes, state.shape, state)
             action, log_prob, raw_probs, logits = self.act(state)
             # print("raw_probs", len(raw_probs), raw_probs)
@@ -172,16 +134,17 @@ class PPOAgent(object):
             action_type = self.actions[action_numpy % self.num_actions]
             act_val = action_numpy // self.num_actions # chosen node idx
             act_val_node = self.env.node_labels[act_val]
-            next_state, reward = self.env.step(action_type, act_val, task, last=(i == n_tasks - 1))
+            next_state, task, reward = self.env.step(action_type, act_val, task, last=(horizon_number == n_tasks - 1))
             print("\n") # DEBUG
             probabilities.append(raw_probs)
             action_labels.append(act_val_node)
-            states[i] = state
-            actions[i] = action
-            rewards[i] = reward
-            log_probs[i] = log_prob
-            values[i] = value.numpy()[0]
+            states[horizon_number] = state
+            actions[horizon_number] = action
+            rewards[horizon_number] = reward
+            log_probs[horizon_number] = log_prob
+            values[horizon_number] = value.numpy()[0]
             state = next_state
+            horizon_number += 1
         value = self.run_critic(state)
         last_value = value.numpy()[0]
         self.tracker.add_value('actions', actions)
@@ -210,18 +173,11 @@ class PPOAgent(object):
                 losses.append(loss.numpy())
         return actor_losses, critic_losses, losses
 
-    def train_and_evaluate(self, topology, cur_time, current_tasks):
-        print("train_and_evaluate at t =", cur_time)
-        training_episode = -1
-        self.env.set_current_tasks(current_tasks)
-        actions = []
-        G = None
-        while not self.change_sample:
-            training_episode += 1
+    def train_and_evaluate(self):
+        for training_episode in range(self.eval_period):
             print('Episode ', training_episode, '...')
-            states, actions, rewards, log_probs, values, last_value = self.run_episode(cur_time, current_tasks)
+            states, actions, rewards, log_probs, values, last_value = self.run_episode()
             print("\n\n") # DEBUG
-            G = self.env.G
             returns, advantages = self.gae_estimation(rewards, values, last_value)
 
             actor_losses, critic_losses, losses = self.run_update(states, actions, returns,
@@ -229,102 +185,18 @@ class PPOAgent(object):
             # tf_logs.training_episode_logs(self.writer, self.env, training_episode, states, rewards, losses,
             #                               actor_losses, critic_losses)
 
-            if (training_episode + 1) % self.eval_period == 0:
-                # self.training_eval(topology, current_tasks, n_horizons=len(rewards))
+            if training_episode == self.eval_period - 1:
                 if self.save_checkpoints:
                     self.actor._set_inputs(states[0])
                     self.critic._set_inputs(states[0])
                     self.save_model(self.checkpoint_dir)
-                if self.change_traffic and self.eval_episode % self.change_traffic_period == 0:
-                    self.change_sample = True
-            print(f'phi = {self.phi(self.env.G, cur_time + self.episode_duration):.6f}')
             PhiCalculator.end_episode()
-            print(f"init PhiCalculator at cur_time={cur_time}")
-            PhiCalculator.init(topology, cur_time)
             self.tracker.end_iteration()
-            self.env.end_iteration()
+            self.env.end_episode()
 
-            if training_episode > 0 and ((training_episode + 1) % self.plot_period == 0):
+            if (training_episode + 1) % self.plot_period == 0:
                 PhiCalculator.plot_result()
-        return G
-
-    def generate_eval_env(self, current_tasks, current_topology):
-        self.eval_envs = {}
-        for eval_env_type in self.eval_env_type:
-            self.eval_envs[eval_env_type] = Environment(
-                                                        env_type=eval_env_type,
-                                                        # traffic_profile=self.env.traffic_profile,
-                                                        current_tasks=current_tasks,
-                                                        current_topology=current_topology,
-                                                        action_config=self.action_config
-                                                        )
-
-    def generate_eval_actor_critic_functions(self):
-        self.eval_actor = {}
-        self.eval_critic = {}
-        for eval_env_type in self.eval_env_type:
-            self.eval_actor[eval_env_type] = Actor(
-                self.eval_envs[eval_env_type].G, num_features=self.env.num_features)
-            self.eval_actor[eval_env_type].build()
-            self.eval_critic[eval_env_type] = Critic(self.eval_envs[eval_env_type].G,
-                                                     num_features=self.env.num_features)
-            self.eval_critic[eval_env_type].build()
-
-    def update_eval_actor_critic_functions(self):
-        for eval_env_type in self.eval_env_type:
-            for w_model, w_eval_actor in zip(self.actor.trainable_variables,
-                                             self.eval_actor[eval_env_type].trainable_variables):
-                w_eval_actor.assign(w_model)
-            for w_model, w_eval_critic in zip(self.critic.trainable_variables,
-                                              self.eval_critic[eval_env_type].trainable_variables):
-                w_eval_critic.assign(w_model)
-
-    def training_eval(self, current_topology, current_tasks, n_horizons):
-        if self.eval_episode == 0:
-            self.generate_eval_env(current_tasks, current_topology)
-            self.generate_eval_actor_critic_functions()
-        self.update_eval_actor_critic_functions()
-        for eval_env_type in self.eval_env_type:
-            self.eval_envs[eval_env_type].define_num_sample(100)
-            total_min_max = []
-            mini_eval_episode = self.eval_episode * self.num_eval_samples
-            for j in range(self.num_eval_samples):
-                self.eval_envs[eval_env_type].reset(change_sample=True)
-                state = self.eval_envs[eval_env_type].get_state()
-                print("state (in training_eval):", state) # DEBUG
-                if self.eval_envs[eval_env_type].link_traffic_to_states:
-                    n_nodes = self.eval_envs[eval_env_type].n_nodes
-                    # node with max utilization of its adjacent links.
-                    # if needed link utilization separately,
-                    # use self.eval_envs[eval_env_type].link_traffic instead of its state
-                    max_node_links_utilization = [np.max(
-                        state[:n_nodes] +
-                        state[n_nodes : n_nodes * 2]
-                    )]
-                probs, values = [], []
-                for i in range(n_horizons):
-                    self.eval_step += 1
-                    action, log_prob = self.eval_act(self.eval_actor[eval_env_type], state,
-                                                     select_max=self.select_max_action)
-
-                    value = self.eval_critic[eval_env_type](state)
-                    next_state, reward = self.eval_envs[eval_env_type].step(action.numpy(), 0, i, j)
-                    probs.append(np.exp(log_prob))
-                    values.append(value.numpy()[0])
-                    state = next_state
-                    if self.eval_envs[eval_env_type].link_traffic_to_states:
-                        n_nodes = self.eval_envs[eval_env_type].n_nodes
-                        max_node_links_utilization.append(
-                            np.max(
-                                state[:n_nodes] +
-                                state[n_nodes : n_nodes * 2]
-                            ))
-                if self.env.link_traffic_to_states:
-                    total_min_max.append(np.min(max_node_links_utilization))
-                    # tf_logs.eval_final_log(self.writer, mini_eval_episode, max_node_links_utilization, eval_env_type)
-                mini_eval_episode += 1
-            # tf_logs.eval_top_log(self.writer, self.eval_episode, total_min_max, eval_env_type)
-        self.eval_episode += 1
+        return self.env.G
 
     @tf.function
     def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
@@ -364,7 +236,7 @@ class PPOAgent(object):
             zip(grads, self.actor.trainable_variables + self.critic.trainable_variables))
 
     @tf.function
-    def act(self, state, select_max=False):
+    def act(self, state):
         logits = self.actor(state)
         probs = tfp.distributions.Categorical(logits=logits)
         probabilities = [probs.prob(x) for x in range(len(logits))]
@@ -377,18 +249,6 @@ class PPOAgent(object):
         log_probs = None
         # log_probs = probs.log_prob(action) # activate this when fixed nans issue
         return action, log_probs, probabilities, logits
-
-    @tf.function
-    def eval_act(self, actor, state, select_max=False):
-        logits = actor(state)
-        probs = tfp.distributions.Categorical(logits=logits)
-        if select_max:
-            action = tf.argmax(logits)
-        else:
-            action = probs.sample()
-        log_probs = None
-        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
-        return action, log_probs
 
     @tf.function
     def run_critic(self, state):
@@ -406,16 +266,15 @@ class PPOAgent(object):
                                      self.critic.trainable_variables):
             w_critic.assign(w_model)
 
-    def load_saved_model(self, model_dir, only_eval):
+    def load_saved_model(self, model_dir):
         model = keras.models.load_model(model_dir + '/actor')
         for w_model, w_actor in zip(model.trainable_variables,
                                     self.actor.trainable_variables):
             w_actor.assign(w_model)
-        if not only_eval:
-            model = keras.models.load_model(model_dir + '/critic')
-            for w_model, w_critic in zip(model.trainable_variables,
-                                         self.critic.trainable_variables):
-                w_critic.assign(w_model)
+        model = keras.models.load_model(model_dir + '/critic')
+        for w_model, w_critic in zip(model.trainable_variables,
+                                     self.critic.trainable_variables):
+            w_critic.assign(w_model)
         self.model_dir = model_dir
         self.reload_model = True
 
@@ -428,7 +287,6 @@ class PPOAgent(object):
             writer.writerow([step, value])
 
     def set_experiment_identifier(self, only_eval):
-        self.only_eval = only_eval
         mode = 'eval' if only_eval else 'training'
 
         if mode == 'training':
@@ -463,10 +321,9 @@ class PPOAgent(object):
         else:
             model_dir = self.model_dir
 
-            network = '+'.join([str(elem) for elem in self.env.env_type])
             traffic_profile = self.env.traffic_profile
             routing = self.env.routing
-            eval_env_folder = ('-').join([network, traffic_profile, routing])
+            eval_env_folder = ('-').join([traffic_profile, routing])
 
             # RELOADED MODEL
             env_folder = os.path.join(model_dir.split('/')[3])
