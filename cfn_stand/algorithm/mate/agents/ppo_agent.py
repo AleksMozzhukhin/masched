@@ -129,8 +129,30 @@ class PPOAgent(object):
             action, log_prob, raw_probs, logits = self.act(state)
             # print("raw_probs", len(raw_probs), raw_probs)
             value = self.run_critic(state)
+
+            if self.env.constraints == 'zero_prob':
+                # set logits to -inf for actions which would violate the constraints,
+                # then choose the actions according to new logits
+                logits_numpy = logits.numpy()
+                changed = False
+                for action2 in range(len(logits)):
+                    action_type = self.actions[action2 % self.num_actions]
+                    act_val = action2 // self.num_actions # chosen node idx
+                    test_penalty = self.env.check_constraints(action_type, act_val, task, last=(horizon_number == n_tasks - 1))
+                    if test_penalty > 0:
+                        changed = True
+                        logits_numpy[action2] = float('-inf')
+                if changed:
+                    action, log_prob, raw_probs, logits = self.choose_action(logits_numpy)
+
             action_numpy = action.numpy()
-            print("logits", logits, "action", action_numpy)
+            if action_numpy >= len(logits):
+                # can't deploy task on any node, but we'll still choose one (TODO different approach)
+                action_numpy = random.randint(0, len(logits)-1)
+                action = tf.convert_to_tensor(action_numpy)
+            log_prob = raw_probs[action_numpy]
+            print("logits", logits.numpy(), "action", action_numpy)
+            print("raw_probs", [float(x.numpy()) for x in raw_probs])
             action_type = self.actions[action_numpy % self.num_actions]
             act_val = action_numpy // self.num_actions # chosen node idx
             act_val_node = self.env.node_labels[act_val]
@@ -176,6 +198,7 @@ class PPOAgent(object):
     def train_and_evaluate(self):
         for training_episode in range(self.eval_period):
             print('Episode ', training_episode, '...')
+            self.env.reset()
             states, actions, rewards, log_probs, values, last_value = self.run_episode()
             print("\n\n") # DEBUG
             returns, advantages = self.gae_estimation(rewards, values, last_value)
@@ -238,14 +261,29 @@ class PPOAgent(object):
     @tf.function
     def act(self, state):
         logits = self.actor(state)
+        if tf.math.reduce_any(tf.math.is_nan(logits)):
+            logits = tf.ones(logits.shape, dtype=tf.dtypes.float32)
         probs = tfp.distributions.Categorical(logits=logits)
         probabilities = [probs.prob(x) for x in range(len(logits))]
         if random.uniform(0, 1) > self.eps:
             action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
         else:
             action = tf.cast(probs.sample(), tf.dtypes.int64)
-        if tf.math.is_nan(logits[0]):
-            action = tf.zeros(1, dtype=tf.dtypes.int64)[0] # 0, workaround for now, because self.actor currently tends to return nans in logits
+        log_probs = None
+        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
+        return action, log_probs, probabilities, logits
+
+    # TODO what to do if any action violates the constraints? e.g. all logits are zeros
+    @tf.function
+    def choose_action(self, logits_numpy):
+        logits = tf.convert_to_tensor(logits_numpy)
+        probs = tfp.distributions.Categorical(logits=logits)
+        probabilities = [probs.prob(x) for x in range(len(logits))]
+        if random.uniform(0, 1) > self.eps:
+            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+        else:
+            action = tf.cast(probs.sample(), tf.dtypes.int64)
+
         log_probs = None
         # log_probs = probs.log_prob(action) # activate this when fixed nans issue
         return action, log_probs, probabilities, logits

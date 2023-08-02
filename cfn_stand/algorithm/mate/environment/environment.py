@@ -27,8 +27,8 @@ DEFAULT_NODE_ATTRIBUTES = {
     # 'increments': 1,
     # 'reductions': 1,
     # 'weight': 0.0,
-    'current_cpu': 0.0,
-    'current_memory': 0.0,
+    'cpu': 0.0,
+    'memory': 0.0,
 }
 
 
@@ -43,9 +43,11 @@ class Environment(object):
                  in_traffic_to_states=True,
                  out_traffic_to_states=True,
                  probs_to_states=False,
-                 reward_magnitude='link_traffic', # TODO change? or doesn't matter
+                 reward_magnitude='link_traffic',
                  base_reward='phi',
-                 reward_computation='change'
+                 reward_computation='change',
+                 constraints='zero_prob',
+                 use_penalty=False,
                  ):
 
         # self.traffic_profile = traffic_profile
@@ -71,6 +73,8 @@ class Environment(object):
         self.reward_magnitude = reward_magnitude
         self.base_reward = base_reward
         self.reward_computation = reward_computation
+        self.constraints = constraints
+        self.use_penalty = use_penalty
         self.generate_graph(current_topology)
 
         self.tracker = HistoryTracker()
@@ -206,6 +210,18 @@ class Environment(object):
             for attribute in edge_attributes:
                 self.G[i][j][m][attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
 
+    def check_constraints(self, action_type: str, action_value: int, task, step_back=False, last=False) -> int:
+        """
+        action_value = destination node for task
+        return: penalty, > 0 if constraints were violated
+        """
+        if action_type == 'deploy':
+            task_dst = self.node_labels[action_value]
+            cur_time = task.start_time
+            self.perform_events(cur_time)
+            penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back, virtual=True)
+            return penalty
+
     def step(self, action_type: str, action_value: int, task, step_back=False, last=False):
         """
         action_value = destination node for task
@@ -214,12 +230,14 @@ class Environment(object):
             task_dst = self.node_labels[action_value]
             cur_time = task.start_time
             self.perform_events(cur_time)
-            penalty = self.deploy_task(cur_time, task, task_dst, step_back)
+            penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back)
             state, next_task = self.get_state()
+            if not self.use_penalty:
+                penalty = 0
             reward = self._compute_reward(cur_time, penalty=penalty, last=last)
             return state, next_task, reward
 
-    def deploy_task(self, cur_time, task, task_dst: str, step_back=False) -> int:
+    def deploy_task(self, cur_time, task, task_dst: str, step_back=False, virtual=False) -> int:
         penalty_deadline_miss = lambda x: x / 10000.0 # TODO better and/or configurable
         penalty_node_overload = lambda x, y: (x + y) / 100.0 # TODO better and/or configurable
         penalty_links_overload = lambda: 1.0
@@ -230,6 +248,8 @@ class Environment(object):
         penalty = 0.
         start_node: str = task.start_node
         end_time = task.start_time
+        print(f"node {task_dst}: {self.G.nodes[task_dst]['cpu']} / {self.G.nodes[task_dst]['max_cpu']}, "
+              f"{self.G.nodes[task_dst]['memory']} / {self.G.nodes[task_dst]['max_memory']}")
         cpu_left = self.G.nodes[task_dst]['max_cpu'] - (self.G.nodes[task_dst]['cpu'] + task.min_cpu)
         memory_left = self.G.nodes[task_dst]['max_memory'] - (self.G.nodes[task_dst]['memory'] + task.min_memory)
         drop_task = False
@@ -247,7 +267,7 @@ class Environment(object):
                 print(f"found path = {path_edges}") # DEBUG
                 for i, j, m in path_edges:
                     end_time += ceil(task.size / self.G[i][j][m]['bandwidth'])
-                    if not drop_task:
+                    if not virtual and not drop_task:
                         self.reserve_link((i, j, m), end_time)
                         print(f"reserve link {(i, j, m)} until {end_time}") # DEBUG
             else:
@@ -260,7 +280,7 @@ class Environment(object):
             # deadline missed. not dropping the task though
             print(f"CONSTRAINTS: deadline missed on {-time_left}, penalty += {penalty_deadline_miss(-time_left)}") # DEBUG
             penalty += penalty_deadline_miss(-time_left)
-        if not drop_task:
+        if not virtual and not drop_task:
             # reserving node resources for task execution
             print(f"reserve node {task_dst} resources: "
                   f"({self.G.nodes[task_dst]['cpu']} + {task.min_cpu}) / {self.G.nodes[task_dst]['max_cpu']}, "

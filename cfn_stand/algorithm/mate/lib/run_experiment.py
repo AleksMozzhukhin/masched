@@ -49,6 +49,8 @@ class Runner(object):
                 phi_func=phi_func,
                 base_reward=mate_config.reward,
                 reward_computation=mate_config.reward_computation,
+                constraints=mate_config.constraints,
+                use_penalty=mate_config.penalty,
         )
         agent = PPOAgent
         if algorithm == 'PPO':

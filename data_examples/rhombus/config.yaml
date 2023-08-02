@@ -20,6 +20,8 @@ mate:
   gae_lambda: 0.95
   reward: phi
   reward_computation: change
+  constraints: zero_prob # options: reward_penalty, zero_prob
+  penalty: true
   min_weight: 1.0
   max_weight: 1.0
   greedy_epsilon: 0.9
