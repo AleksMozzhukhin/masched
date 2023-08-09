@@ -1,5 +1,5 @@
 algorithm: cfn_stand.algorithm.MateAlgorithm
-path_calculator: cfn_stand.paths.DAGCalculator
+path_calculator: cfn_stand.paths.DummyPathCalculator
 phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
 iterations: 5

@@ -1,0 +1,395 @@
+import copy
+import csv
+import os
+import random
+import gin.tf
+import numpy as np
+import tensorflow as tf
+import tensorflow_probability as tfp
+from tensorflow import keras
+
+from cfn_stand.phi_calculator import PhiCalculator
+from cfn_stand.algorithm.mate.environment.domain_environment import DomainEnvironment
+from cfn_stand.algorithm.mate.lib.actor import Actor
+from cfn_stand.algorithm.mate.lib.critic import Critic
+from cfn_stand.config import MateActions
+from cfn_stand.history import HistoryTracker
+
+
+@gin.configurable
+class DomainPPOAgent(object):
+    """An implementation of a GNN-based PPO Agent"""
+
+    def __init__(self,
+                 env: DomainEnvironment,
+                 action_config: MateActions,
+                 message_iterations,
+                 plot_period=1000,
+                 clip_param=0.25,
+                 critic_loss_factor=0.5,
+                 entropy_loss_factor=0.001,
+                 normalize_advantages=True,
+                 max_grad_norm=1.0,
+                 gamma=0.99,
+                 gae_lambda=0.95,
+                 episode_duration=30000,
+                 batch_size=25,
+                 epochs=3,
+                 eval_period=150,
+                 optimizer=tf.keras.optimizers.legacy.Adam(  # for tensorflow<2.11 remove legacy!
+                     learning_rate=0.0003,
+                     beta_1=0.9,
+                     epsilon=0.00001),
+                 base_dir='logs',
+                 checkpoint_dir='checkpoints',
+                 save_checkpoints=True,
+                 greedy_eplison=1):
+
+        self.env = env
+        self.action_config = action_config
+        self.clip_param = clip_param
+
+        self.number_of_domains = self.env.number_of_domains()
+        self.message_iterations = message_iterations
+        self._get_actor_critic_functions()
+        self.optimizer = optimizer
+        self.critic_loss_factor = critic_loss_factor
+        self.entropy_loss_factor = entropy_loss_factor
+        self.normalize_advantages = normalize_advantages
+        self.max_grad_norm = max_grad_norm
+
+        self.gamma = gamma
+        self.gae_lambda = gae_lambda
+        self.episode_duration = episode_duration
+        self.epochs = epochs
+        self.batch_size = batch_size
+        self.eval_period = eval_period
+        self.base_dir = base_dir
+        self.checkpoint_dir = checkpoint_dir
+        self.save_checkpoints = save_checkpoints
+        self.reload_model = False
+        self.eps = greedy_eplison
+        self.plot_period = plot_period
+        self.tracker = HistoryTracker()
+        self.set_experiment_identifier(False)
+
+    def set_checkpoint_dir(self, checkpoint_dir):
+        self.checkpoint_dir = checkpoint_dir
+
+    def _get_actor_critic_functions(self):
+        self.actions = {}
+        self.num_actions = 0
+
+        if self.action_config.deploy.action:
+            self.actions[self.num_actions] = 'deploy'
+            self.num_actions += 1
+
+        self.hg_actor = Actor(self.env.get_hyper_graph(), num_actions=self.num_actions, num_features=self.env.num_features,
+                              message_iterations=self.message_iterations)
+        self.hg_actor.build()
+        self.domain_actors = {}
+        for domain_id in self.env.domain_ids:
+            # TODO different number of message iterations for each domain
+            domain_actor = Actor(self.env.get_domain_graph(domain_id), num_actions=self.num_actions,
+                                 num_features=self.env.num_features, message_iterations=self.message_iterations)
+            domain_actor.build()
+            self.domain_actors[domain_id] = domain_actor
+
+        self.hg_critic = Critic(self.env.get_hyper_graph(), num_features=self.env.num_features,
+                                message_iterations=self.message_iterations)
+        self.hg_critic.build()
+        self.domain_critics = {}
+        for domain_id in self.env.domain_ids:
+            # TODO different number of message iterations for each domain
+            domain_critic = Critic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features,
+                                   message_iterations=self.message_iterations)
+            domain_critic.build()
+            self.domain_critics[domain_id] = domain_critic
+
+    def gae_estimation(self, rewards, values, last_value):
+        last_gae_lambda = 0
+        advantages = np.zeros_like(values, dtype=np.float32)
+        n_horizons = len(rewards)
+        for i in reversed(range(n_horizons)):
+            if i == n_horizons - 1:
+                next_value = last_value
+            else:
+                next_value = values[i + 1]
+            delta = rewards[i] + self.gamma * next_value - values[i]
+            advantages[i] = last_gae_lambda = delta + self.gamma * self.gae_lambda * last_gae_lambda
+        returns = values + advantages
+        if self.normalize_advantages:
+            advantages = (advantages - np.mean(advantages)) / (np.std(advantages) + 1e-8)
+        return returns, advantages
+
+    def prepare_domain_history(self, n_tasks, domain_id):
+        states = np.zeros((n_tasks, self.env.get_number_of_nodes(domain_id) *
+                           self.domain_actors[domain_id].num_features), dtype=np.float32)
+        actions = np.zeros(n_tasks, dtype=np.float32)
+        rewards = np.zeros(n_tasks, dtype=np.float32)
+        log_probs = np.zeros(n_tasks, dtype=np.float32)
+        values = np.zeros(n_tasks + 1, dtype=np.float32)
+        probabilities = []
+
+        return states, actions, rewards, log_probs, values, probabilities
+
+    def run_episode(self):
+        self.env.reset()
+        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        hg_state, task = self.env.get_hg_state()
+
+        hg_states = np.zeros((n_tasks, self.number_of_domains *
+                             self.hg_actor.num_features), dtype=np.float32)
+        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
+        hg_actions = np.zeros(n_tasks, dtype=np.float32)
+        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
+        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
+        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
+        hg_probabilities = []
+
+        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
+                          for domain_id in self.env.domain_ids}
+
+        horizon_number = 0
+        while task:
+            # choosing domain
+            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
+            value = self.run_critic(self.hg_critic, hg_state)
+            action_numpy = action.numpy()
+            action_type = self.actions[action_numpy % self.num_actions]
+            act_val = action_numpy // self.num_actions # chosen node idx
+            d_state, domain_id = self.env.step_hg(
+                    action_type, act_val, task, last=(horizon_number == n_tasks - 1)
+            )
+
+            # save data about this action in hyper graph
+            hg_probabilities.append(raw_probs)
+            hg_states[horizon_number] = hg_state
+            hg_domain_ids[horizon_number] = domain_id
+            hg_actions[horizon_number] = action
+            hg_log_probs[horizon_number] = log_prob
+            hg_values[horizon_number] = value.numpy()[0]
+
+            # choose node within domain
+            d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
+            d_value = self.run_critic(self.domain_critics[domain_id], d_state)
+            action_numpy = action.numpy()
+            action_type = self.actions[action_numpy % self.num_actions]
+            act_val = action_numpy // self.num_actions # chosen node idx
+            hg_state, task, d_reward = self.env.step_domain(
+                    domain_id, action_type, act_val, task, last=(horizon_number == n_tasks - 1)
+            )
+
+            # save data about this action in domain graph
+            states, actions, rewards, log_probs, values, probabilities = domain_history[domain_id]
+            probabilities.append(d_raw_probs)
+            states[horizon_number] = d_state
+            actions[horizon_number] = d_action
+            rewards[horizon_number] = d_reward
+            hg_rewards[horizon_number] = d_reward  # TODO different reward for domain action? unknown what it should be
+            log_probs[horizon_number] = d_log_prob
+            values[horizon_number] = d_value.numpy()[0]
+
+            horizon_number += 1
+
+        value = self.run_critic(self.hg_critic, hg_state)
+        last_value = value.numpy()[0]
+
+        for domain_id, history in domain_history.items():
+            d_state = self.env.get_domain_state(domain_id)
+            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
+            _, _, _, _, d_values, _ = history
+            d_values[-1] = d_last_value.numpy()[0]
+
+        # self.tracker.add_value('actions', hg_actions)
+        # self.tracker.add_value('rewards', hg_rewards)
+        # self.tracker.add_value('probabilities', hg_probabilities)
+        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+
+    def run_update(self, actor, critic, states, actions, returns, advantages, log_probs):
+        actor_losses, critic_losses, losses = [], [], []
+        n_horizons = len(states)
+        inds = np.arange(n_horizons)
+        for _ in range(self.epochs):
+            np.random.shuffle(inds)
+            for start in range(0, n_horizons, self.batch_size):
+                end = start + self.batch_size
+                minibatch_ind = inds[start:end]
+                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
+                        actor, critic,
+                        states[minibatch_ind],
+                        actions[minibatch_ind],
+                        returns[minibatch_ind],
+                        advantages[minibatch_ind],
+                        log_probs[minibatch_ind]
+                )
+                self.apply_grads(actor, critic, grads)
+                actor_losses.append(actor_loss.numpy())
+                critic_losses.append(critic_loss.numpy())
+                losses.append(loss.numpy())
+        return actor_losses, critic_losses, losses
+
+    def train_and_evaluate(self):
+        for training_episode in range(self.eval_period):
+            print('Episode ', training_episode, '...')
+            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
+
+            returns, advantages = self.gae_estimation(rewards, values, last_value)
+            self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs)
+            for domain_id, history in domain_history.items():
+                d_states, d_actions, d_rewards, d_log_probs, d_values, _ = history
+                d_values, d_last_value = d_values[:-1], d_values[-1]
+                d_returns, d_advantages = self.gae_estimation(d_rewards, d_values, d_last_value)
+                self.run_update(
+                        self.domain_actors[domain_id], self.domain_critics[domain_id],
+                        d_states, d_actions, d_returns, d_advantages, d_log_probs
+                )
+
+            if training_episode == self.eval_period - 1:
+                if self.save_checkpoints:
+                    # TODO save domain models too
+                    self.hg_actor._set_inputs(states[0])
+                    self.hg_critic._set_inputs(states[0])
+                    self.save_model(self.checkpoint_dir)
+            PhiCalculator.end_episode()
+            self.tracker.end_iteration()
+            self.env.end_episode()
+
+            if (training_episode + 1) % self.plot_period == 0:
+                PhiCalculator.plot_result()
+
+    @tf.function
+    def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
+        ratio = tf.exp(new_log_probs - old_log_probs)
+        pg_loss_1 = - advantages * ratio
+        pg_loss_2 = - advantages * \
+            tf.clip_by_value(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
+        actor_loss = tf.reduce_mean(tf.maximum(pg_loss_1, pg_loss_2))
+        return actor_loss
+
+    @tf.function
+    def get_new_log_prob_and_entropy(self, actor, state, action):
+        logits = actor(state, training=True)
+        probs = tfp.distributions.Categorical(logits=logits)
+        return (probs.log_prob(action), probs.entropy())
+
+    @tf.function
+    def compute_losses_and_grads(self, actor, critic, states, actions, returns, advantages, old_log_probs):
+        with tf.GradientTape(persistent=True) as tape:
+            new_log_probs, entropy = tf.map_fn(lambda x: self.get_new_log_prob_and_entropy(actor, x[0], x[1]),
+                                               (states, actions), fn_output_signature=(tf.float32, tf.float32))
+            values = tf.map_fn(lambda x: critic(x, training=True),
+                               states, fn_output_signature=tf.float32)
+            values = tf.reshape(values, [-1])
+            critic_loss = tf.reduce_mean(tf.square(returns - values))
+            entropy_loss = tf.reduce_mean(entropy)
+            actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs, advantages)
+            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+        grads = tape.gradient(loss, actor.trainable_variables +
+                              critic.trainable_variables)
+        if self.max_grad_norm is not None:
+            grads, _grad_norm = tf.clip_by_global_norm(grads, self.max_grad_norm)
+        return actor_loss, critic_loss, loss, grads
+
+    def apply_grads(self, actor, critic, grads):
+        self.optimizer.apply_gradients(
+            zip(grads, actor.trainable_variables + critic.trainable_variables))
+
+    @tf.function
+    def act(self, actor, state):
+        logits = actor(state)
+        probs = tfp.distributions.Categorical(logits=logits)
+        probabilities = [probs.prob(x) for x in range(len(logits))]
+        if random.uniform(0, 1) > self.eps:
+            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+        else:
+            action = tf.cast(probs.sample(), tf.dtypes.int64)
+        if tf.math.is_nan(logits[0]):
+            action = tf.zeros(1, dtype=tf.dtypes.int64)[0] # 0, workaround for now, because self.actor currently tends to return nans in logits
+        log_probs = None
+        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
+        return action, log_probs, probabilities, logits
+
+    @tf.function
+    def run_critic(self, critic, state):
+        return critic(state)
+
+    def save_model(self, checkpoint_dir):
+        self.hg_actor.save(checkpoint_dir + '/actor')
+        self.hg_critic.save(checkpoint_dir + '/critic')
+
+    def load_model(self, actor_model, critic_model):
+        for w_model, w_actor in zip(actor_model,
+                                    self.hg_actor.trainable_variables):
+            w_actor.assign(w_model)
+        for w_model, w_critic in zip(critic_model,
+                                     self.hg_critic.trainable_variables):
+            w_critic.assign(w_model)
+
+    def load_saved_model(self, model_dir):
+        model = keras.models.load_model(model_dir + '/actor')
+        for w_model, w_actor in zip(model.trainable_variables,
+                                    self.hg_actor.trainable_variables):
+            w_actor.assign(w_model)
+        model = keras.models.load_model(model_dir + '/critic')
+        for w_model, w_critic in zip(model.trainable_variables,
+                                     self.hg_critic.trainable_variables):
+            w_critic.assign(w_model)
+        self.model_dir = model_dir
+        self.reload_model = True
+
+    def write_eval_results(self, step, value):
+        csv_dir = os.path.join('./notebooks/logs', self.experiment_identifier)
+        if not os.path.exists(csv_dir):
+            os.makedirs(csv_dir)
+        with open(csv_dir + '/results.csv', "a") as csv_file:
+            writer = csv.writer(csv_file, delimiter=',')
+            writer.writerow([step, value])
+
+    def set_experiment_identifier(self, only_eval):
+        mode = 'eval' if only_eval else 'training'
+
+        if mode == 'training':
+            # PPOAGENT
+            batch = 'batch' + str(self.batch_size)
+            gae_lambda = 'gae' + str(self.gae_lambda)
+            lr = 'lr' + str(self.optimizer.get_config()['learning_rate'])
+            epsilon = 'epsilon' + str(self.optimizer.epsilon)
+            clip = 'clip' + str(self.clip_param)
+            gamma = 'gamma' + str(self.gamma)
+            episodes = 'episodes' + str(self.eval_period)
+            episode_duration = 'episode_duration' + str(self.episode_duration)
+            epoch = 'epoch' + str(self.epochs)
+            greedy_eps = 'greedyeps' + str(self.eps)
+            agent_folder = '-'.join((batch, lr, epsilon, gae_lambda, clip, gamma,
+                                     episodes, episode_duration, epoch, greedy_eps))
+
+            # ACTOR-CRITIC-ENV
+            state_size = 'size' + str(self.hg_actor.node_state_size)
+            iters = 'iters' + str(self.hg_actor.message_iterations)
+            aggregation = self.hg_actor.aggregation
+            nn_size = 'nnsize' + str(self.hg_actor.final_hidden_layer_size)
+            dropout = 'drop' + str(self.hg_actor.dropout_rate)
+            activation = self.hg_actor.activation_fn
+            base_reward = self.env.base_reward
+            reward_comp = self.env.reward_computation
+            function_folder = '-'.join((state_size, iters, aggregation, nn_size, dropout, activation,
+                                        base_reward, reward_comp))
+
+            self.experiment_identifier = os.path.join(agent_folder, function_folder)
+
+        else:
+            model_dir = self.model_dir
+
+            routing = self.env.routing
+            eval_env_folder = ('-').join([routing])
+
+            # RELOADED MODEL
+            env_folder = os.path.join(model_dir.split('/')[3])
+            agent_folder = os.path.join(model_dir.split('/')[4])
+            function_folder = os.path.join(model_dir.split('/')[5])
+            episode = os.path.join(model_dir.split('/')[6])
+
+            self.experiment_identifier = os.path.join(mode, eval_env_folder, env_folder, agent_folder, function_folder,
+                                                      episode)
+        return self.experiment_identifier

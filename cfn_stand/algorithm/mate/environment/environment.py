@@ -12,6 +12,7 @@ import bisect
 from math import ceil
 sys.path.append('./cfn_stand')
 
+from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task, InputData
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
@@ -35,6 +36,7 @@ DEFAULT_NODE_ATTRIBUTES = {
 @gin.configurable
 class Environment(object):
     def __init__(self,
+                 resource_manager: ResourceManager,
                  current_topology,
                  action_config: MateActions, # not needed now
                  phi_func,
@@ -73,6 +75,7 @@ class Environment(object):
         self.reward_computation = reward_computation
         self.generate_graph(current_topology)
 
+        self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
         self.phi_history = []
         self.phi = phi_func

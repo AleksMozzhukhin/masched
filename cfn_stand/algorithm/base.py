@@ -2,11 +2,13 @@ import abc
 import networkx
 from typing import Callable
 from cfn_stand.data_structures import Task
+from cfn_stand.resource_manager import ResourceManager
 # from cfn_stand.hash_function.base import BaseHashFunction
 
 
 class BaseAlgorithm(metaclass=abc.ABCMeta):
-    def __init__(self, phi_func: Callable, experiment_dir: str, model_dir: str):
+    def __init__(self, resource_manager: ResourceManager, phi_func: Callable, experiment_dir: str, model_dir: str):
+        self._resource_manager = resource_manager
         self._phi = phi_func
         self._experiment_dir = experiment_dir
         self._model_dir = model_dir

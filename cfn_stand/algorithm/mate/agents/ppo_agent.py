@@ -9,7 +9,6 @@ import tensorflow_probability as tfp
 from tensorflow import keras
 
 from cfn_stand.phi_calculator import PhiCalculator
-import cfn_stand.algorithm.mate.utils.tf_logs as tf_logs
 from cfn_stand.algorithm.mate.environment.environment import Environment
 from cfn_stand.algorithm.mate.lib.actor import Actor
 from cfn_stand.algorithm.mate.lib.critic import Critic
@@ -177,13 +176,9 @@ class PPOAgent(object):
         for training_episode in range(self.eval_period):
             print('Episode ', training_episode, '...')
             states, actions, rewards, log_probs, values, last_value = self.run_episode()
-            print("\n\n") # DEBUG
-            returns, advantages = self.gae_estimation(rewards, values, last_value)
 
-            actor_losses, critic_losses, losses = self.run_update(states, actions, returns,
-                                                                  advantages, log_probs)
-            # tf_logs.training_episode_logs(self.writer, self.env, training_episode, states, rewards, losses,
-            #                               actor_losses, critic_losses)
+            returns, advantages = self.gae_estimation(rewards, values, last_value)
+            self.run_update(states, actions, returns, advantages, log_probs)
 
             if training_episode == self.eval_period - 1:
                 if self.save_checkpoints:

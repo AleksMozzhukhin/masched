@@ -7,8 +7,8 @@ import tensorflow as tf
 import logging
 from networkx import diameter as graph_diameter
 
-from cfn_stand.algorithm.mate.agents.ppo_agent import PPOAgent
-from cfn_stand.algorithm.mate.environment.environment import Environment
+from cfn_stand.algorithm.mate.agents.domain_ppo_agent import DomainPPOAgent as PPOAgent
+from cfn_stand.algorithm.mate.environment.domain_environment import DomainEnvironment as Environment
 from cfn_stand.config import Config
 
 LOG = logging.getLogger(__name__)
@@ -18,6 +18,7 @@ LOG = logging.getLogger(__name__)
 class Runner(object):
     def __init__(self,
                  topology_object,
+                 resource_manager,
                  phi_func,
                  algorithm='PPO',
                  reload_model=False,
@@ -44,7 +45,7 @@ class Runner(object):
         mate_actions = mate_config.actions
         self.save_checkpoints = save_checkpoints
         self.env = Environment(
-                current_topology=topology_object,
+                resource_manager=resource_manager,
                 action_config=mate_actions,
                 phi_func=phi_func,
                 base_reward=mate_config.reward,
@@ -84,6 +85,5 @@ class Runner(object):
             if not os.path.exists(checkpoint_dir):
                 os.makedirs(checkpoint_dir)
 
-    def run_experiment(self) -> networkx.MultiDiGraph:
-        result = self.agent.train_and_evaluate()
-        return result
+    def run_experiment(self) -> None:
+        self.agent.train_and_evaluate()

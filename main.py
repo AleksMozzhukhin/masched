@@ -8,6 +8,7 @@ from cfn_stand.history import HistoryTracker
 from cfn_stand.logger import init_logger
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.controller import ExperimentController
+from cfn_stand.resource_manager import ResourceManager
 
 
 def dynamic_import_function(object_path):
@@ -48,11 +49,15 @@ if __name__ == '__main__':
 
     phi_func = dynamic_import_function(config.phi)
     path_calculator = dynamic_import(config.path_calculator)
-    algo = dynamic_import(config.algorithm, phi_func=phi_func, experiment_dir=result_path, model_dir=args.model)
+    resource_manager = ResourceManager(path_calculator)
+    algo = dynamic_import(
+            config.algorithm,
+            resource_manager=resource_manager, phi_func=phi_func, experiment_dir=result_path, model_dir=args.model
+    )
 
     controller = ExperimentController(
             args.experiment_folder, config.mate.episode_duration, config.iterations,
-            algo, path_calculator, phi_func, result_path)
+            algo, path_calculator, phi_func, resource_manager, result_path)
     controller.run()
 
     PhiCalculator.plot_full(all_iterations=True)
