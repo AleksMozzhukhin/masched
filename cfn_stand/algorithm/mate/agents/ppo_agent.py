@@ -111,7 +111,7 @@ class PPOAgent(object):
 
     def run_episode(self):
         self.env.reset()
-        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        n_tasks = len(self.env.current_tasks) # number of horizons in this episode
         state, task = self.env.get_state()
         states = np.zeros((n_tasks, self.env.n_nodes *
                            self.actor.num_features), dtype=np.float32)
@@ -198,7 +198,6 @@ class PPOAgent(object):
     def train_and_evaluate(self):
         for training_episode in range(self.eval_period):
             print('Episode ', training_episode, '...')
-            self.env.reset()
             states, actions, rewards, log_probs, values, last_value = self.run_episode()
             print("\n\n") # DEBUG
             returns, advantages = self.gae_estimation(rewards, values, last_value)
