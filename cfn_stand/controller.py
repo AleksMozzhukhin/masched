@@ -36,9 +36,9 @@ class ExperimentController:
     def run(self):
         topo = self.input_data.topology.get()
         self.resource_manager.initialize_topology(topo)
-        PhiCalculator.init(topo)
 
         for iteration in range(self.num_iterations):
+            LOG.debug(f"ITERATION {iteration}:")
             iteration_path = os.path.join(self.experiment_dir, f'iteration{iteration}')
             HistoryTracker.set_result_folder(iteration_path)
             PhiCalculator.set_plot_folder(iteration_path)
@@ -46,4 +46,3 @@ class ExperimentController:
             current_topo = self.input_data.topology.get()
             self.algorithm.step(current_topo, self.input_data.tasks.get_all(), iteration)
             self._end_iteration()
-            PhiCalculator.init(topo)
