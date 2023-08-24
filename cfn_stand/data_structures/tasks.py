@@ -13,10 +13,9 @@ class Task(BaseModel):
     start_node: str
     start_time: int
     max_response: int
-    min_cpu: int
-    min_memory: int
+    cpu: int
+    memory: int
     size: int
-    duration: int
     splittable: bool = False
     task_id: str = Field(default_factory=struuid)
 
