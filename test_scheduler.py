@@ -1,6 +1,6 @@
 import unittest
-from unittest.mock import MagicMock
-from cfn_stand.algorithm.mate.environment.scheduler import make_schedule
+from cfn_stand.edf_scheduler import make_schedule
+
 
 class TestMakeSchedule(unittest.TestCase):
 

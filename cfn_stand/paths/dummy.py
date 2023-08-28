@@ -6,17 +6,18 @@ from cfn_stand.data_structures import GraphPathElement
 
 
 class DummyPathCalculator(BasePathCalculator):
+    def __init__(self):
+        self._inf_num = 1e15
+
     def calculate_transit_route(self,
                                 domain_graph: networkx.MultiDiGraph,
                                 source: str, destination: str) -> list[GraphPathElement]:
         return self.calculate(domain_graph, None, None, source, destination)
 
     def _get_path_metric(self, topology: networkx.MultiDiGraph):
-        inf_num = 1e15
-        # link_traffic == 0.0 => path_metric = 1.0
-        # link_traffic == 1.0 => path_metric = inf_num
         for i, j, m, edge_data in topology.edges(keys=True, data=True):
-            topology[i][j][m]['path_metric'] = 1 / (1 - edge_data['link_traffic'] * (1 - 1 / inf_num))
+            link_traffic = edge_data['current_bandwidth'] / float(edge_data['bandwidth'])
+            topology[i][j][m]['path_metric'] = self._inf_num if link_traffic == 1. else 1. / (1. - link_traffic + 1e-3)
 
     def calculate(self,
                   topology: networkx.MultiDiGraph,
@@ -39,7 +40,11 @@ class DummyPathCalculator(BasePathCalculator):
         self._get_path_metric(topology)
         for node1, node2 in pairwise(path):
             edges = list(topology[node1][node2].keys())
-            index = min(edges, key=lambda m: topology[node1][node2][m]['path_metric'])
-            edge_path.append(GraphPathElement(node1, node2, index))
+            index_min = min(edges, key=lambda m: topology[node1][node2][m]['path_metric'])
+            if index_min >= self._inf_num / 10.:
+                # found path has infinite weight, which counts as path not found
+                print("found path has infinite weight, so finite weight path is not found") # DEBUG
+                return []
+            edge_path.append(GraphPathElement(node1, node2, index_min))
 
         return edge_path

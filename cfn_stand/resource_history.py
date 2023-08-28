@@ -1,8 +1,8 @@
 from collections import deque
 import networkx
 
-class ResourceHistory:
 
+class ResourceHistory:
     def __init__(self, topology: networkx.MultiDiGraph, start_time=None):
         # node -> list of (timestamp, resource resources for resource in 'cpu', 'memory')
         self._nodes_resources_hist: dict[str, deque[tuple[int, dict[str, int]]]] = {}
@@ -64,11 +64,11 @@ class ResourceHistory:
             _resources_hist.append((cur_time, resources))
         self._nodes_resources_hist[node] = _resources_hist
 
-    """
-    calculate average used resource for node on [time_start, time_end]
-    (as integral, considering durations between recordings in resources history)
-    """
     def _time_average(self, node: str, time_start: int, time_end: int) -> dict[str, float]:
+        """
+        calculate average used resource for node on [time_start, time_end]
+        (as integral, considering durations between recordings in resources history)
+        """
         average = {'cpu': 0.0, 'memory': 0.0}
         if time_end == time_start:
             return average

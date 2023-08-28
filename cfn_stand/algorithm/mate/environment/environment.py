@@ -1,5 +1,4 @@
 import gin.tf
-import os
 import copy
 import numpy as np
 import networkx as nx
@@ -11,14 +10,13 @@ from math import ceil
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
-from cfn_stand.data_structures import Task, InputData
+from cfn_stand.data_structures import Task
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
-from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.event_manager import Event, Events
 from cfn_stand.resource_history import ResourceHistory
-from cfn_stand.algorithm.mate.environment.scheduler import make_schedule
-from typing import Optional, Generator, Any
+from cfn_stand.edf_scheduler import make_schedule
+from typing import Optional, Generator
 
 DEFAULT_EDGE_ATTRIBUTES = {
     # 'link_traffic': 0.0,
@@ -357,7 +355,7 @@ class Environment(object):
                 for i, j, m in path_edges:
                     transfer_end_time += ceil(task.size / common_bandwidth)
                     if not virtual and not drop_task:
-                        self.reserve_link_bandwidth((i, j, m), transfer_end_time, common_bandwidth)
+                        self.reserve_link_bandwidth((i, j, m), common_bandwidth, transfer_end_time)
                         print(f"reserve link {(i, j, m)} by bw {common_bandwidth} until {transfer_end_time}") # DEBUG
             else:
                 drop_task = True
@@ -463,7 +461,7 @@ class Environment(object):
                 node = event.data['node']
                 self.free_node_resources(event.t, node, self.G.nodes[node]['cpu'], self.G.nodes[node]['memory'])
             elif event.event_type == 'free_link':
-                self.free_link(event.data['link'])
+                self.free_link_bandwidth(event.data['link'], event.data['bandwidth'])
                 print(f"free link {event.data['link']}") # DEBUG
             elif event.event_type == 'resume_task':
                 self.tasks_exec[event.data['node']][event.data['task_id']].pause_task(event.t, event.t)
@@ -501,7 +499,7 @@ class Environment(object):
         self.G.nodes[node]['memory'] += memory
         print(f"update history at t={cur_time}")
         self.res_hist.update_history(node, cur_time, {'cpu': cpu, 'memory': memory})
-        assert(self.G.nodes[node]['cpu'] <= self.G.nodes[node]['max_cpu'])
+        # assert(self.G.nodes[node]['cpu'] <= self.G.nodes[node]['max_cpu'])
         assert(self.G.nodes[node]['memory'] <= self.G.nodes[node]['max_memory'])
         # if self.G.nodes[node]['memory'] > self.G.nodes[node]['max_memory']:
         #     print(f"node {node}: memory overload") # DEBUG

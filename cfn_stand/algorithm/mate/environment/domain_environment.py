@@ -15,8 +15,6 @@ from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task, InputData
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
-from cfn_stand.phi_calculator import PhiCalculator
-from cfn_stand.algorithm.mate.environment.event_manager import Event, Events
 from typing import Generator
 
 
@@ -32,7 +30,10 @@ class DomainEnvironment(object):
                  out_traffic_to_states=True,
                  probs_to_states=False,
                  base_reward='phi',
-                 reward_computation='change'
+                 reward_computation='change',
+                 current_topology=None,  # unused, added for compatibility with normal Environment
+                 constraints='zero_prob',  # TODO unused
+                 use_penalty=False  # TODO unused
                  ):
         num_features = 0
         self.cpu_to_states = cpu_to_states
@@ -60,7 +61,6 @@ class DomainEnvironment(object):
         self.phi_history = []
         self.phi = phi_func
         self.current_tasks: list[Task] = []
-        self.events = Events()
         self.task_iter = self.task_sequence()
 
     def task_sequence(self) -> Generator[Task, None, None]:
@@ -172,11 +172,11 @@ class DomainEnvironment(object):
 
     def compute_reward_measure(self, cur_time, last=False):
         if self.base_reward == 'phi':
-            phi_value = self.phi(self._resource_manager.get_global_graph(), cur_time)
+            phi_value = self.phi(self._resource_manager.resource_history, 0, cur_time)
             self.phi_history.append(phi_value)
             return phi_value
         elif self.base_reward == 'fixed':
-            phi_value = self.phi(self._resource_manager.get_global_graph(), cur_time)
+            phi_value = self.phi(self._resource_manager.resource_history, 0, cur_time)
             self.phi_history.append(phi_value)
             if phi_value == 0:
                 return -0.1 if not last else -1
@@ -200,11 +200,11 @@ class DomainEnvironment(object):
         return reward
 
     def reset(self):
+        print("env reset")
         # if self.seed_init_weights is None:
         #     self._define_init_weights()
         self._resource_manager.reset_graph_attributes()
         # self.reward_measure = self.compute_reward_measure(0)
-        PhiCalculator.init(self._resource_manager.get_global_graph(), 0)
         self.reward_measure = 0
         self.task_iter = self.task_sequence()
 

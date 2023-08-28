@@ -7,6 +7,8 @@ import tensorflow as tf
 import logging
 from networkx import diameter as graph_diameter
 
+# from cfn_stand.algorithm.mate.agents.ppo_agent import  PPOAgent
+# from cfn_stand.algorithm.mate.environment.environment import  Environment
 from cfn_stand.algorithm.mate.agents.domain_ppo_agent import DomainPPOAgent as PPOAgent
 from cfn_stand.algorithm.mate.environment.domain_environment import DomainEnvironment as Environment
 from cfn_stand.config import Config
@@ -46,6 +48,7 @@ class Runner(object):
         self.save_checkpoints = save_checkpoints
         self.env = Environment(
                 resource_manager=resource_manager,
+                current_topology=topology_object,
                 action_config=mate_actions,
                 phi_func=phi_func,
                 base_reward=mate_config.reward,
