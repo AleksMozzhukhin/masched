@@ -1,6 +1,7 @@
 import argparse
 import random
 import math
+import json
 from config import Config
 from data_structures import InputData
 from graph import Graph
@@ -180,25 +181,52 @@ for i in range(len(tasks)):
 # sorting by start time
 tasks = sorted(tasks, key=lambda x: x['start_time'])
 
-# creating output file
-filename = "output_" + args.experiment_folder[14:] + ".txt"
+# creating output files
+filename_tasks = "tasks_" + args.experiment_folder[14:] + ".json"
+filename_schedule = "schedule_" + args.experiment_folder[14:] + ".json"
 
-with open(filename, 'w') as output:
-    N = 0
+# writing tasks
+with open(filename_tasks, "w") as outfile:
+    outfile.write("[\n")
     for task in tasks:
-        output.write("Task: {}\n".format(N))
-        output.write("Computational complexity: {}\n".format(task['complexity']))
-        output.write("V: {}\n".format(task['V']))
-        output.write("Start node: {}\n".format(task['start_node']))
-        output.write("Start time: {}\n".format(task['start_time']))
-        output.write("Directive time: {}\n".format(task['directive_interval'][1]))
-        output.write("Target node: {}\n".format(task['target_node']))
+        if tasks[0] != task:
+            outfile.write(",\n")
+        dictionary = {
+            "start_node": str(task['start_node']),
+            "start_time": int(task['start_time']),
+            "max_response": int(task['directive_interval'][1]-task['start_time']),
+            "cpu": int(task['complexity']),
+            # "memory": 2000,
+            "size": int(task['V']),
+            # "splittable": false,
+            # "task_id": "16cb8b17-11fd-4df4-be61-f9dd675a9d61"
+        }
+
+        # serializing json
+        json_object = json.dumps(dictionary, indent=5)
+        outfile.write(json_object)
+
+    outfile.write("\n]\n")
+
+# writing extra information about the schedule
+with open(filename_schedule, "w") as outfile:
+    outfile.write("[\n")
+    for task in tasks:
+        if tasks[0] != task:
+            outfile.write(",\n")
         route = str(task['path'][0])
         for num in range(1, len(task['path'])):
             route += " -> " + task['path'][num]
-        output.write("Route: {}\n".format(route))
-        output.write("Arrival time: {}\n".format(task['directive_interval'][0]))
-        output.write("Start time of execution: {}\n".format(task['execution_time'][0]))
-        output.write("End time of execution: {}\n".format(task['execution_time'][1]))
-        output.write("_____________________________________________________________\n")
-        N += 1
+        dictionary = {
+            "target_node": str(task['target_node']),
+            "route": str(route),
+            "arrival_time": int(task['directive_interval'][0]),
+            "start_time_of_execution": int(task['execution_time'][0]),
+            "end_time_of_execution": int(task['execution_time'][1])
+        }
+
+        # serializing json
+        json_object = json.dumps(dictionary, indent=5)
+        outfile.write(json_object)
+
+    outfile.write("\n]\n")
