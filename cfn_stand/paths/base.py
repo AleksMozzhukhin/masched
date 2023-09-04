@@ -19,3 +19,11 @@ class BasePathCalculator:
                   domain_graphs: dict[str, networkx.MultiDiGraph],
                   source: str, destination: str) -> list[GraphPathElement]:
         ...
+
+    @abc.abstractmethod
+    def calculate_all(self,
+                      topology: networkx.MultiDiGraph,
+                      transit_graph: networkx.MultiDiGraph,
+                      domain_graphs: dict[str, networkx.MultiDiGraph],
+                      source: str) -> dict[str, list[GraphPathElement]]:
+        ...

@@ -5,6 +5,14 @@ from cfn_stand.paths.base import BasePathCalculator
 from cfn_stand.data_structures import GraphPathElement
 
 
+# pairwise is not in itertools until python 3.10
+def pairwise(iterable):
+    # pairwise('ABCDEFG') --> AB BC CD DE EF FG
+    a, b = itertools.tee(iterable)
+    next(b, None)
+    return zip(a, b)
+
+
 class DummyPathCalculator(BasePathCalculator):
     def __init__(self):
         self._inf_num = 1e15
@@ -29,13 +37,6 @@ class DummyPathCalculator(BasePathCalculator):
         except networkx.NetworkXNoPath:
             return []
 
-        # pairwise is not in itertools until python 3.10
-        def pairwise(iterable):
-            # pairwise('ABCDEFG') --> AB BC CD DE EF FG
-            a, b = itertools.tee(iterable)
-            next(b, None)
-            return zip(a, b)
-
         edge_path = []
         self._get_path_metric(topology)
         for node1, node2 in pairwise(path):
@@ -48,3 +49,31 @@ class DummyPathCalculator(BasePathCalculator):
             edge_path.append(GraphPathElement(node1, node2, index_min))
 
         return edge_path
+
+    def calculate_all(self,
+                      topology: networkx.MultiDiGraph,
+                      transit_graph: networkx.MultiDiGraph,
+                      domain_graphs: dict[str, networkx.MultiDiGraph],
+                      source: str) -> dict[str, list[GraphPathElement]]:
+        try:
+            paths = shortest_path(topology, source)
+        except networkx.NetworkXNoPath:
+            return {}
+
+        self._get_path_metric(topology)
+
+        all_edge_paths = {}
+        for destination, path in paths.items():
+            edge_path = []
+            for node1, node2 in pairwise(path):
+                edges = list(topology[node1][node2].keys())
+                index_min = min(edges, key=lambda m: topology[node1][node2][m]['path_metric'])
+                if index_min >= self._inf_num / 10.:
+                    # found path has infinite weight, which counts as path not found
+                    print("found path has infinite weight, so finite weight path is not found")  # DEBUG
+                    edge_path = None
+                    break
+                edge_path.append(GraphPathElement(node1, node2, index_min))
+            all_edge_paths[destination] = edge_path
+
+        return all_edge_paths

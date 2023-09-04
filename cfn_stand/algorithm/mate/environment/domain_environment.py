@@ -1,25 +1,19 @@
 import gin.tf
-import os
 import copy
 import numpy as np
-import networkx as nx
-# from collections import deque
-from collections import defaultdict
-from networkx.algorithms.shortest_paths import shortest_path
 import itertools
 import sys
-from math import ceil
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
-from cfn_stand.data_structures import Task, InputData
+from cfn_stand.data_structures import Task, GraphPathElement
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
 from typing import Generator
 
 
 @gin.configurable
-class DomainEnvironment(object):
+class BaseDomainEnvironment(object):
     def __init__(self,
                  resource_manager: ResourceManager,
                  action_config: MateActions,  # not needed now
@@ -116,52 +110,15 @@ class DomainEnvironment(object):
         graph = self._resource_manager.get_hyper_graph()
         return self.generate_graph(copy.deepcopy(graph))
 
-    def step_hg(self, action_type: str, action_value: int, task, step_back=False, last=False):
-        """
-        action_value = destination node for task
-        """
-        if action_type == 'deploy':
-            domain_dst = self._resource_manager.hyper_node_sequence[action_value]
-            domain_id = self._resource_manager.get_hyper_node_domain_id(domain_dst)
-            cur_time = task.start_time
-            self._resource_manager.perform_events(cur_time)
-            d_state = self.get_domain_state(domain_id)
-            return d_state, domain_id
-
-    def step_domain(self, domain_id: str, action_type: str, action_value: int, task, step_back=False, last=False):
-        """
-        action_value = destination node for task
-        """
-        if action_type == 'deploy':
-            task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
-            cur_time = task.start_time
-            penalty = self._resource_manager.deploy_task(cur_time, task, task_dst, step_back)
-            hg_state, next_task = self.get_hg_state()
-            reward = self._compute_reward(cur_time, penalty=penalty, last=last)
-            return hg_state, next_task, reward
-
-    def get_hg_state(self):
-        in_free_links, out_free_links = self._resource_manager.get_hyper_link_traffic()
-        cpu_remained, memory_remained = self._resource_manager.get_hyper_node_resources()
-        node_sequence = self._resource_manager.hyper_node_sequence
-        return (self._state_from_data(in_free_links, out_free_links, cpu_remained, memory_remained, node_sequence),
-                next(self.task_iter))
-
-    def get_domain_state(self, domain_id):
-        in_free_links, out_free_links = self._resource_manager.get_domain_link_traffic(domain_id)
-        cpu_remained, memory_remained = self._resource_manager.get_domain_node_resources(domain_id)
-        node_sequence = self._resource_manager.domain_node_sequence(domain_id)
-        return self._state_from_data(in_free_links, out_free_links, cpu_remained, memory_remained, node_sequence)
-
     def _state_from_data(self, in_free_links, out_free_links, cpu_remained, memory_remained, node_sequence):
         state_features = []
-        if self.in_traffic_to_states:
+        if self.in_traffic_to_states and in_free_links:
             state_features.append([in_free_links[i] for i in node_sequence])
-        if self.out_traffic_to_states:
+        if self.out_traffic_to_states and out_free_links:
             state_features.append([out_free_links[i] for i in node_sequence])
-        if self.cpu_to_states:
+        if self.cpu_to_states and cpu_remained:
             state_features.append([cpu_remained[i] for i in node_sequence])
-        if self.memory_to_states:
+        if self.memory_to_states and memory_remained:
             state_features.append([memory_remained[i] for i in node_sequence])
         if self.probs_to_states:
             state_features.append([self.p_in[i] for i in node_sequence])
@@ -200,7 +157,6 @@ class DomainEnvironment(object):
         return reward
 
     def reset(self):
-        print("env reset")
         # if self.seed_init_weights is None:
         #     self._define_init_weights()
         self._resource_manager.reset_graph_attributes()
@@ -212,3 +168,104 @@ class DomainEnvironment(object):
         self.tracker.add_value('phi_values', self.phi_history)
         self.tracker.end_iteration()
         self.phi_history.clear()
+
+
+@gin.configurable
+class GNNDomainEnvironment(BaseDomainEnvironment):
+    def step_hg(self, action_type: str, action_value: int, task, step_back=False, last=False):
+        """
+        action_value = destination node for task
+        """
+        if action_type == 'deploy':
+            domain_dst = self._resource_manager.hyper_node_sequence[action_value]
+            domain_id = self._resource_manager.get_hyper_node_domain_id(domain_dst)
+            cur_time = task.start_time
+            self._resource_manager.perform_events(cur_time)
+            d_state = self.get_domain_state(domain_id)
+            return d_state, domain_id
+
+    def step_domain(self, domain_id: str, action_type: str, action_value: int, task, step_back=False, last=False):
+        """
+        action_value = destination node for task
+        """
+        if action_type == 'deploy':
+            task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
+            cur_time = task.start_time
+            penalty = self._resource_manager.deploy_task(cur_time, task, task_dst, step_back)
+            hg_state, next_task = self.get_hg_state()
+            reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+            return hg_state, next_task, reward
+
+    def get_hg_state(self):
+        in_free_links, out_free_links = self._resource_manager.get_hyper_link_traffic()
+        cpu_remained, memory_remained = self._resource_manager.get_hyper_node_resources()
+        node_sequence = self._resource_manager.hyper_node_sequence
+        return (self._state_from_data(in_free_links, out_free_links, cpu_remained, memory_remained, node_sequence),
+                next(self.task_iter))
+
+    def get_domain_state(self, domain_id):
+        in_free_links, out_free_links = self._resource_manager.get_domain_link_traffic(domain_id)
+        cpu_remained, memory_remained = self._resource_manager.get_domain_node_resources(domain_id)
+        node_sequence = self._resource_manager.domain_node_sequence(domain_id)
+        return self._state_from_data(in_free_links, out_free_links, cpu_remained, memory_remained, node_sequence)
+
+
+@gin.configurable
+class IndependentDomainEnvironment(BaseDomainEnvironment):
+    def __init__(self, *args, **kwargs):
+        super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
+        self.all_paths: dict[str, tuple[int, list[GraphPathElement]]] = {}
+
+    def check_constraints(self, task: Task, node_index: int, domain_id: str) -> bool:
+        node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+        transfer_time, path = self.all_paths[node]
+        if transfer_time is None or transfer_time >= task.max_response:
+            return False
+        return bool(self._resource_manager.deploy_task(task.start_time, task, node, virtual=True, path=path) == 0)
+
+    def step(self, action_type: str, action_value: int, chosen_nodes: dict[str, int], task: Task,
+             step_back: bool = False, last: bool = False):
+        """
+        action_value = destination domain for task
+        """
+        if action_type == 'deploy':
+            domain_id = self._resource_manager.domain_sequence[action_value]
+            destination_node_id = chosen_nodes[domain_id]
+            destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
+            _, path = self.all_paths[destination_node]
+            cur_time = task.start_time
+            penalty = self._resource_manager.deploy_task(
+                    cur_time, task, destination_node, step_back=step_back, path=path)
+            reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+            task = self.get_next_task()
+            return reward, task
+
+    def get_hg_state(self, task: Task, chosen_nodes: dict[str, int]):
+        hg_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
+        for domain_id in self._resource_manager.domain_sequence:
+            chosen_node_index = chosen_nodes[domain_id]
+            chosen_node = self._resource_manager.domain_node_sequence(domain_id)[chosen_node_index]
+            transfer_time, _ = self.all_paths[chosen_node]
+            deadline = self._resource_manager.get_node_earliest_deadline(chosen_node)
+            if transfer_time is None:
+                transfer_time = task.max_response + 1  # TODO something better?
+            hg_state.extend((int(transfer_time), int(deadline)))
+        return hg_state
+
+    def get_next_task(self):
+        task = next(self.task_iter)
+        if task:
+            self._resource_manager.perform_events(task.start_time)
+            self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
+        return task
+
+    def get_domain_state(self, task: Task, domain_id: str):
+        domain_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
+        domain_graph = self._resource_manager.get_domain_graph(domain_id)
+        for node in self._resource_manager.domain_node_sequence(domain_id):
+            transfer_time, _ = self.all_paths[node]
+            if transfer_time is None:
+                transfer_time = task.max_response + 1  # TODO something better?
+            deadline = self._resource_manager.get_node_earliest_deadline(node)
+            domain_state.extend((int(domain_graph.nodes[node]['memory']), int(transfer_time), int(deadline)))
+        return domain_state

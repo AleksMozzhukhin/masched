@@ -89,7 +89,7 @@ class PhiCalculator:
         for rsrc in ('cpu', 'memory'):
             # print(f"phi += c_coef * {nodes_deviance_sum[rsrc]:.4f}") # DEBUG
             phi_value += cls._coef_node_avg * nodes_deviance_sum[rsrc]
-        print(f"PHI = {phi_value:.4f}") # DEBUG
+        # print(f"PHI = {phi_value:.4f}") # DEBUG
         cls._horizons_phi_values.append(phi_value)
         return phi_value
 

@@ -9,19 +9,21 @@ import tensorflow_probability as tfp
 from tensorflow import keras
 
 from cfn_stand.phi_calculator import PhiCalculator
-from cfn_stand.algorithm.mate.environment.domain_environment import DomainEnvironment
-from cfn_stand.algorithm.mate.lib.actor import Actor
-from cfn_stand.algorithm.mate.lib.critic import Critic
+from cfn_stand.algorithm.mate.environment.domain_environment import (
+    BaseDomainEnvironment, GNNDomainEnvironment, IndependentDomainEnvironment
+)
+from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
+from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
 from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
 
 
 @gin.configurable
-class DomainPPOAgent(object):
+class BaseDomainPPOAgent(object):
     """An implementation of a GNN-based PPO Agent"""
 
     def __init__(self,
-                 env: DomainEnvironment,
+                 env: BaseDomainEnvironment,
                  action_config: MateActions,
                  message_iterations,
                  plot_period=1000,
@@ -134,77 +136,8 @@ class DomainPPOAgent(object):
         return states, actions, rewards, log_probs, values, probabilities
 
     def run_episode(self):
-        self.env.reset()
-        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
-        hg_state, task = self.env.get_hg_state()
-
-        hg_states = np.zeros((n_tasks, self.number_of_domains *
-                             self.hg_actor.num_features), dtype=np.float32)
-        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
-        hg_actions = np.zeros(n_tasks, dtype=np.float32)
-        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
-        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
-        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
-        hg_probabilities = []
-
-        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
-                          for domain_id in self.env.domain_ids}
-
-        horizon_number = 0
-        while task:
-            # choosing domain
-            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions # chosen node idx
-            d_state, domain_id = self.env.step_hg(
-                    action_type, act_val, task, last=(horizon_number == n_tasks - 1)
-            )
-
-            # save data about this action in hyper graph
-            hg_probabilities.append(raw_probs)
-            hg_states[horizon_number] = hg_state
-            hg_domain_ids[horizon_number] = domain_id
-            hg_actions[horizon_number] = action
-            hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.numpy()[0]
-
-            # choose node within domain
-            d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
-            d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            action_numpy = action.numpy()
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions # chosen node idx
-            hg_state, task, d_reward = self.env.step_domain(
-                    domain_id, action_type, act_val, task, last=(horizon_number == n_tasks - 1)
-            )
-
-            # save data about this action in domain graph
-            states, actions, rewards, log_probs, values, probabilities = domain_history[domain_id]
-            probabilities.append(d_raw_probs)
-            states[horizon_number] = d_state
-            actions[horizon_number] = d_action
-            rewards[horizon_number] = d_reward
-            hg_rewards[horizon_number] = d_reward  # TODO different reward for domain action? unknown what it should be
-            log_probs[horizon_number] = d_log_prob
-            values[horizon_number] = d_value.numpy()[0]
-
-            horizon_number += 1
-
-        value = self.run_critic(self.hg_critic, hg_state)
-        last_value = value.numpy()[0]
-
-        for domain_id, history in domain_history.items():
-            d_state = self.env.get_domain_state(domain_id)
-            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            _, _, _, _, d_values, _ = history
-            d_values[-1] = d_last_value.numpy()[0]
-
-        # self.tracker.add_value('actions', hg_actions)
-        # self.tracker.add_value('rewards', hg_rewards)
-        # self.tracker.add_value('probabilities', hg_probabilities)
-        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+        # to be declared by subclasses
+        return ([], ) * 8
 
     def run_update(self, actor, critic, states, actions, returns, advantages, log_probs):
         actor_losses, critic_losses, losses = [], [], []
@@ -365,9 +298,14 @@ class DomainPPOAgent(object):
                                      episodes, episode_duration, epoch, greedy_eps))
 
             # ACTOR-CRITIC-ENV
-            state_size = 'size' + str(self.hg_actor.node_state_size)
-            iters = 'iters' + str(self.hg_actor.message_iterations)
-            aggregation = self.hg_actor.aggregation
+            try:
+                state_size = 'size' + str(self.hg_actor.node_state_size)
+                iters = 'iters' + str(self.hg_actor.message_iterations)
+                aggregation = self.hg_actor.aggregation
+            except AttributeError:
+                state_size = ''
+                iters = ''
+                aggregation = ''
             nn_size = 'nnsize' + str(self.hg_actor.final_hidden_layer_size)
             dropout = 'drop' + str(self.hg_actor.dropout_rate)
             activation = self.hg_actor.activation_fn
@@ -393,3 +331,248 @@ class DomainPPOAgent(object):
             self.experiment_identifier = os.path.join(mode, eval_env_folder, env_folder, agent_folder, function_folder,
                                                       episode)
         return self.experiment_identifier
+
+
+class GNNPPOAgent(BaseDomainPPOAgent):
+    # little hack to make type hinting work
+    def __init__(self,
+                 env: GNNDomainEnvironment,
+                 *args, **kwargs):
+        super().__init__(env, *args, **kwargs)
+        self.env = env
+
+    def run_episode(self):
+        self.env.reset()
+        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        hg_state, task = self.env.get_hg_state()
+
+        hg_states = np.zeros((n_tasks, self.number_of_domains *
+                             self.hg_actor.num_features), dtype=np.float32)
+        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
+        hg_actions = np.zeros(n_tasks, dtype=np.float32)
+        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
+        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
+        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
+        hg_probabilities = []
+
+        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
+                          for domain_id in self.env.domain_ids}
+
+        horizon_number = 0
+        while task:
+            # choosing domain
+            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
+            value = self.run_critic(self.hg_critic, hg_state)
+            action_numpy = action.numpy()
+            action_type = self.actions[action_numpy % self.num_actions]
+            act_val = action_numpy // self.num_actions # chosen node idx
+            d_state, domain_id = self.env.step_hg(
+                    action_type, act_val, task, last=(horizon_number == n_tasks - 1)
+            )
+
+            # save data about this action in hyper graph
+            hg_probabilities.append(raw_probs)
+            hg_states[horizon_number] = hg_state
+            hg_domain_ids[horizon_number] = domain_id
+            hg_actions[horizon_number] = action
+            hg_log_probs[horizon_number] = log_prob
+            hg_values[horizon_number] = value.numpy()[0]
+
+            # choose node within domain
+            d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
+            d_value = self.run_critic(self.domain_critics[domain_id], d_state)
+            action_numpy = action.numpy()
+            action_type = self.actions[action_numpy % self.num_actions]
+            act_val = action_numpy // self.num_actions # chosen node idx
+            hg_state, task, d_reward = self.env.step_domain(
+                    domain_id, action_type, act_val, task, last=(horizon_number == n_tasks - 1)
+            )
+
+            # save data about this action in domain graph
+            states, actions, rewards, log_probs, values, probabilities = domain_history[domain_id]
+            probabilities.append(d_raw_probs)
+            states[horizon_number] = d_state
+            actions[horizon_number] = d_action
+            rewards[horizon_number] = d_reward
+            hg_rewards[horizon_number] = d_reward  # TODO different reward for domain action? unknown what it should be
+            log_probs[horizon_number] = d_log_prob
+            values[horizon_number] = d_value.numpy()[0]
+
+            horizon_number += 1
+
+        value = self.run_critic(self.hg_critic, hg_state)
+        last_value = value.numpy()[0]
+
+        for domain_id, history in domain_history.items():
+            d_state = self.env.get_domain_state(domain_id)
+            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
+            _, _, _, _, d_values, _ = history
+            d_values[-1] = d_last_value.numpy()[0]
+
+        # self.tracker.add_value('actions', hg_actions)
+        # self.tracker.add_value('rewards', hg_rewards)
+        # self.tracker.add_value('probabilities', hg_probabilities)
+        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+
+
+class IndependentPPOAgent(BaseDomainPPOAgent):
+    # little hack to make type hinting work
+    def __init__(self,
+                 env: IndependentDomainEnvironment,
+                 *args, **kwargs):
+        super().__init__(env, *args, **kwargs)
+        self.env = env
+
+    def prepare_domain_history(self, n_tasks, domain_id):
+        states = np.zeros((n_tasks, self.domain_actors[domain_id].input_size), dtype=np.float32)
+        actions = np.zeros(n_tasks, dtype=np.float32)
+        rewards = np.zeros(n_tasks, dtype=np.float32)
+        log_probs = np.zeros(n_tasks, dtype=np.float32)
+        values = np.zeros(n_tasks + 1, dtype=np.float32)
+        probabilities = []
+
+        return states, actions, rewards, log_probs, values, probabilities
+
+    def _get_actor_critic_functions(self):
+        self.actions = {}
+        self.num_actions = 0
+
+        if self.action_config.deploy.action:
+            self.actions[self.num_actions] = 'deploy'
+            self.num_actions += 1
+
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=2)
+        self.hg_actor.build()
+        self.domain_actors = {}
+        for domain_id in self.env.domain_ids:
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_actor.build()
+            self.domain_actors[domain_id] = domain_actor
+
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=2)
+        self.hg_critic.build()
+        self.domain_critics = {}
+        for domain_id in self.env.domain_ids:
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_critic.build()
+            self.domain_critics[domain_id] = domain_critic
+
+    def run_episode(self):
+        self.env.reset()
+        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        task = self.env.get_next_task()
+
+        hg_states = np.zeros((n_tasks, self.hg_actor.input_size), dtype=np.float32)
+        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
+        hg_actions = np.zeros(n_tasks, dtype=np.float32)
+        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
+        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
+        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
+        hg_probabilities = []
+
+        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
+                          for domain_id in self.env.domain_ids}
+
+        horizon_number = 0
+        while task:
+            # each domain chooses a node
+            chosen_nodes = {}
+            for domain_id in self.env.domain_ids:
+                d_state = self.env.get_domain_state(task, domain_id)
+                d_value = self.run_critic(self.domain_critics[domain_id], d_state)
+                d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
+
+                logits_numpy = d_logits.numpy()
+                for try_num in range(len(logits_numpy)):
+                    d_act_val = d_action.numpy() // self.num_actions  # chosen node idx
+                    if self.env.check_constraints(task, d_act_val, domain_id):
+                        break
+                    elif try_num < len(logits_numpy) - 1:
+                        logits_numpy[d_act_val] = float('-inf')
+                        d_action, d_log_prob = self.choose_action(logits_numpy)
+                    else:
+                        # TODO all nodes failed but we need to put something as an answer
+                        #  otherwise there will be less candidates and state will have less items which is not allowed
+                        #  also unknown what to put as an action into history so algorithm can learn
+                        #  for now just put the last node as an answer... (bad)
+                        break
+                chosen_nodes[domain_id] = d_act_val
+
+                # save data about this action in domain history
+                states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
+                probabilities.append(d_raw_probs)
+                states[horizon_number] = d_state
+                actions[horizon_number] = d_action
+                log_probs[horizon_number] = d_log_prob
+                values[horizon_number] = d_value.numpy()[0]
+
+            hg_state = self.env.get_hg_state(task, chosen_nodes)
+            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
+            value = self.run_critic(self.hg_critic, hg_state)
+            action_numpy = action.numpy()
+            action_type = self.actions[action_numpy % self.num_actions]
+            act_val = action_numpy // self.num_actions  # chosen domain idx
+            reward, task = self.env.step(
+                    action_type, act_val, chosen_nodes, task, last=(horizon_number == n_tasks - 1)
+            )
+
+            # save data about this action in hyper graph
+            hg_probabilities.append(raw_probs)
+            hg_states[horizon_number] = hg_state
+            hg_actions[horizon_number] = action
+            hg_log_probs[horizon_number] = log_prob
+            hg_values[horizon_number] = value.numpy()[0]
+
+            hg_rewards[horizon_number] = reward  # TODO different reward for domain action? unknown what it should be
+            for hist in domain_history.values():
+                _, _, rewards, _, _, _ = hist
+                rewards[horizon_number] = reward
+
+            horizon_number += 1
+
+        value = self.run_critic(self.hg_critic, hg_states[-1])
+        last_value = value.numpy()[0]
+
+        for domain_id, history in domain_history.items():
+            d_states, _, _, _, d_values, _ = history
+            d_state = d_states[-1]
+            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
+            d_values[-1] = d_last_value.numpy()[0]
+
+        # self.tracker.add_value('actions', hg_actions)
+        # self.tracker.add_value('rewards', hg_rewards)
+        # self.tracker.add_value('probabilities', hg_probabilities)
+        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+
+    @tf.function
+    def act(self, actor, state):
+        logits = actor(state)
+        probs = tfp.distributions.Categorical(logits=logits)
+        probabilities = [probs.prob(x) for x in range(len(logits))]
+        if random.uniform(0, 1) > self.eps:
+            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+            # action = tf.argmax(logits)
+        else:
+            action = tf.cast(probs.sample(), tf.dtypes.int64)
+            # action = probs.sample()
+
+        # if tf.math.is_nan(logits[0]):
+        #     # 0, workaround for now, because self.actor currently tends to return nans in logits
+        #     # action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
+        #     action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
+        #     # log_probs = None
+        log_prob = probs.log_prob(action)
+        return action, log_prob, probabilities, logits
+
+    @tf.function
+    def choose_action(self, logits_numpy):
+        logits = tf.convert_to_tensor(logits_numpy)
+        probs = tfp.distributions.Categorical(logits=logits)
+        if random.uniform(0, 1) > self.eps:
+            # action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+        else:
+            # action = tf.cast(probs.sample(), tf.dtypes.int64)
+            action = tf.cast(probs.sample(), tf.dtypes.int64)
+
+        return action, probs.log_prob(action)

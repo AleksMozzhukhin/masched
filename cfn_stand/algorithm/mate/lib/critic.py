@@ -138,3 +138,62 @@ class Critic(keras.Model):
         V = self.readout(readout_input)
         V = tf.reshape(V, [-1])
         return V
+
+
+@gin.configurable
+class DomainCritic(keras.Model):
+    def __init__(self,
+                 graph: nx.MultiDiGraph,
+                 num_features,
+                 first_hidden_layer_size=128,
+                 dropout_rate=0.15,
+                 final_hidden_layer_size=64,
+                 activation_fn='tanh',
+                 final_activation_fn='linear'):
+        super(DomainCritic, self).__init__()
+        self.num_features = num_features
+        self.hidden_layer_initializer = tf.keras.initializers.Orthogonal(gain=np.sqrt(2))
+        self.final_layer_initializer = tf.keras.initializers.Orthogonal(gain=1)
+        self.activation_fn = activation_fn
+        self.final_hidden_layer_size = final_hidden_layer_size
+        self.first_hidden_layer_size = first_hidden_layer_size
+        self.dropout_rate = dropout_rate
+        self.final_activation_fn = final_activation_fn
+        self.kernel_regularizer = None
+
+        self.n_nodes = len([i for i in graph.nodes if i != 'graph_data'])
+        self.input_size = 5 + self.n_nodes * self.num_features
+
+        self.define_network()
+
+    def define_network(self):
+        # readout
+        self.readout = keras.models.Sequential(name='readout')
+        self.readout.add(
+            keras.layers.InputLayer(input_shape=(self.input_size, ))
+        )
+        self.readout.add(
+            keras.layers.Dense(self.first_hidden_layer_size, kernel_initializer=self.hidden_layer_initializer,
+                               kernel_regularizer=self.kernel_regularizer, activation=self.activation_fn))
+        self.readout.add(keras.layers.Dropout(self.dropout_rate))
+        self.readout.add(
+            keras.layers.Dense(self.final_hidden_layer_size, kernel_initializer=self.hidden_layer_initializer,
+                               kernel_regularizer=self.kernel_regularizer, activation=self.activation_fn))
+        self.readout.add(keras.layers.Dropout(self.dropout_rate))
+        self.readout.add(keras.layers.Dense(1, kernel_initializer=self.final_layer_initializer,
+                                            kernel_regularizer=self.kernel_regularizer,
+                                            activation=self.final_activation_fn))
+
+    def build(self, input_shape=None):
+        # self.readout.build(input_shape=[None, 5 + self.n_nodes * self.num_features])
+        self.readout.build()
+        self.built = True
+
+    @tf.function
+    def call(self, state):
+        input_tensor = tf.convert_to_tensor(state)
+        input_tensor = tf.reshape(input_tensor, [1, -1])
+        # input_tensor = tf.expand_dims(input_tensor, axis=1)
+        V = self.readout(input_tensor)
+        V = tf.reshape(V, [-1])
+        return V

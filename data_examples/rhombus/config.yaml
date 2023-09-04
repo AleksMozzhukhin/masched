@@ -2,11 +2,11 @@ algorithm: cfn_stand.algorithm.MateAlgorithm
 path_calculator: cfn_stand.paths.DummyPathCalculator
 phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
-iterations: 5
+iterations: 1
 plot_period: 1000
 
 log_path: ./experiment.log
-log_level: DEBUG
+log_level: INFO
 
 debug_check_cycles: 0
 
@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 3 # 2000
+  episodes: 100 # 2000
   gamma: 0.99
   gae_lambda: 0.95
   reward: phi
