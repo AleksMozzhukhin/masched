@@ -4,15 +4,6 @@ from typing import Optional
 from pydantic import BaseModel, PositiveInt
 
 
-class ActionDescription(BaseModel):
-    action: bool
-    value: float
-
-
-class MateActions(BaseModel):
-    deploy: ActionDescription
-
-
 class MateConfig(BaseModel):
     episode_duration: int
     episodes: int
@@ -25,7 +16,6 @@ class MateConfig(BaseModel):
     min_weight: float
     max_weight: float
     greedy_epsilon: float
-    actions: MateActions
     message_iterations: int = -1
 
 

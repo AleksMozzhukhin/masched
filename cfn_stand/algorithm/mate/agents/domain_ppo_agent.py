@@ -14,7 +14,6 @@ from cfn_stand.algorithm.mate.environment.domain_environment import (
 )
 from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
 from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
-from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
 
 
@@ -24,7 +23,6 @@ class BaseDomainPPOAgent(object):
 
     def __init__(self,
                  env: BaseDomainEnvironment,
-                 action_config: MateActions,
                  message_iterations,
                  plot_period=1000,
                  clip_param=0.25,
@@ -34,7 +32,6 @@ class BaseDomainPPOAgent(object):
                  max_grad_norm=1.0,
                  gamma=0.99,
                  gae_lambda=0.95,
-                 episode_duration=30000,
                  batch_size=25,
                  epochs=3,
                  eval_period=150,
@@ -48,7 +45,6 @@ class BaseDomainPPOAgent(object):
                  greedy_eplison=1):
 
         self.env = env
-        self.action_config = action_config
         self.clip_param = clip_param
 
         self.number_of_domains = self.env.number_of_domains()
@@ -62,7 +58,6 @@ class BaseDomainPPOAgent(object):
 
         self.gamma = gamma
         self.gae_lambda = gae_lambda
-        self.episode_duration = episode_duration
         self.epochs = epochs
         self.batch_size = batch_size
         self.eval_period = eval_period
@@ -79,20 +74,13 @@ class BaseDomainPPOAgent(object):
         self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
-        self.actions = {}
-        self.num_actions = 0
-
-        if self.action_config.deploy.action:
-            self.actions[self.num_actions] = 'deploy'
-            self.num_actions += 1
-
-        self.hg_actor = Actor(self.env.get_hyper_graph(), num_actions=self.num_actions, num_features=self.env.num_features,
+        self.hg_actor = Actor(self.env.get_hyper_graph(), num_actions=1, num_features=self.env.num_features,
                               message_iterations=self.message_iterations)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
             # TODO different number of message iterations for each domain
-            domain_actor = Actor(self.env.get_domain_graph(domain_id), num_actions=self.num_actions,
+            domain_actor = Actor(self.env.get_domain_graph(domain_id), num_actions=1,
                                  num_features=self.env.num_features, message_iterations=self.message_iterations)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
@@ -291,11 +279,10 @@ class BaseDomainPPOAgent(object):
             clip = 'clip' + str(self.clip_param)
             gamma = 'gamma' + str(self.gamma)
             episodes = 'episodes' + str(self.eval_period)
-            episode_duration = 'episode_duration' + str(self.episode_duration)
             epoch = 'epoch' + str(self.epochs)
             greedy_eps = 'greedyeps' + str(self.eps)
             agent_folder = '-'.join((batch, lr, epsilon, gae_lambda, clip, gamma,
-                                     episodes, episode_duration, epoch, greedy_eps))
+                                     episodes, epoch, greedy_eps))
 
             # ACTOR-CRITIC-ENV
             try:
@@ -363,12 +350,8 @@ class GNNPPOAgent(BaseDomainPPOAgent):
             # choosing domain
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions # chosen node idx
-            d_state, domain_id = self.env.step_hg(
-                    action_type, act_val, task, last=(horizon_number == n_tasks - 1)
-            )
+            action_numpy = action.numpy()  # chosen domain index
+            d_state, domain_id = self.env.step_hg(action_numpy, task, last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
@@ -381,11 +364,9 @@ class GNNPPOAgent(BaseDomainPPOAgent):
             # choose node within domain
             d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
             d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            action_numpy = action.numpy()
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions # chosen node idx
+            action_numpy = action.numpy()  # chosen node index
             hg_state, task, d_reward = self.env.step_domain(
-                    domain_id, action_type, act_val, task, last=(horizon_number == n_tasks - 1)
+                    domain_id, action_numpy, task, last=(horizon_number == n_tasks - 1)
             )
 
             # save data about this action in domain graph
@@ -434,13 +415,6 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        self.actions = {}
-        self.num_actions = 0
-
-        if self.action_config.deploy.action:
-            self.actions[self.num_actions] = 'deploy'
-            self.num_actions += 1
-
         self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=2)
         self.hg_actor.build()
         self.domain_actors = {}
@@ -484,11 +458,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
                 logits_numpy = d_logits.numpy()
                 for try_num in range(len(logits_numpy)):
-                    d_act_val = d_action.numpy() // self.num_actions  # chosen node idx
-                    if self.env.check_constraints(task, d_act_val, domain_id):
+                    d_action_numpy = d_action.numpy()  # chosen node idx
+                    if self.env.check_constraints(task, d_action_numpy, domain_id):
                         break
                     elif try_num < len(logits_numpy) - 1:
-                        logits_numpy[d_act_val] = float('-inf')
+                        logits_numpy[d_action_numpy] = float('-inf')
                         d_action, d_log_prob = self.choose_action(logits_numpy)
                     else:
                         # TODO all nodes failed but we need to put something as an answer
@@ -496,7 +470,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         #  also unknown what to put as an action into history so algorithm can learn
                         #  for now just put the last node as an answer... (bad)
                         break
-                chosen_nodes[domain_id] = d_act_val
+                chosen_nodes[domain_id] = d_action_numpy
 
                 # save data about this action in domain history
                 states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
@@ -509,12 +483,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_state = self.env.get_hg_state(task, chosen_nodes)
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions  # chosen domain idx
-            reward, task = self.env.step(
-                    action_type, act_val, chosen_nodes, task, last=(horizon_number == n_tasks - 1)
-            )
+            action_numpy = action.numpy()  # chosen candidate index
+            reward, task = self.env.step(action_numpy, chosen_nodes, task, last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)

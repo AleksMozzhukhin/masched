@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 100 # 2000
+  episodes: 1000 # 2000
   gamma: 0.99
   gae_lambda: 0.95
   reward: phi
@@ -26,7 +26,3 @@ mate:
   max_weight: 1.0
   greedy_epsilon: 0.9
   message_iterations: 2
-  actions:
-    deploy:
-      action: true
-      value: 0

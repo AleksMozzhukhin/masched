@@ -25,20 +25,3 @@ mate:
   min_weight: 1.0
   max_weight: 7.0
   greedy_epsilon: 0.9
-  actions:
-    addition:
-      action: true
-      value: 1
-    subtraction:
-      action: false
-      value: 1
-    multiplication:
-      action: true
-      value: 2
-    division:
-      action: true
-      value: 2
-    zero:
-      action: false
-      value: 0
-

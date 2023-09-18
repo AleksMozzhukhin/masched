@@ -44,12 +44,10 @@ class Runner(object):
                     'and topology does not have all links in both directions.\n'
                     'Either set message_iterations to a positive value in mate section in config '
                     'or the topology must be strongly connected in both directions.')
-        mate_actions = mate_config.actions
         self.save_checkpoints = save_checkpoints
         self.env = Environment(
                 resource_manager=resource_manager,
                 current_topology=topology_object,
-                action_config=mate_actions,
                 phi_func=phi_func,
                 base_reward=mate_config.reward,
                 reward_computation=mate_config.reward_computation,
@@ -60,11 +58,9 @@ class Runner(object):
         if algorithm == 'PPO':
             self.agent = agent(
                     self.env,
-                    mate_actions,
                     checkpoint_dir=checkpoint_dir,
                     message_iterations=message_iterations,
                     plot_period=config.plot_period,
-                    episode_duration=mate_config.episode_duration, # number of episodes is how many tasks will arrive in episode_duration ms
                     eval_period=mate_config.episodes,
                     gamma=mate_config.gamma,
                     gae_lambda=mate_config.gae_lambda,

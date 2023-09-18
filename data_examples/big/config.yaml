@@ -26,7 +26,3 @@ mate:
   max_weight: 1.0
   greedy_epsilon: 0.9
   message_iterations: 2
-  actions:
-    deploy:
-      action: true
-      value: 0

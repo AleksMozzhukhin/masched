@@ -11,7 +11,6 @@ sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task
-from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
 from cfn_stand.algorithm.mate.environment.event_manager import Event, Events
 from cfn_stand.resource_history import ResourceHistory
@@ -86,7 +85,6 @@ class Environment(object):
     def __init__(self,
                  resource_manager: ResourceManager,
                  current_topology,
-                 action_config: MateActions, # not needed now
                  phi_func,
                  cpu_to_states=True,
                  memory_to_states=True,
@@ -265,39 +263,37 @@ class Environment(object):
             for attribute in edge_attributes:
                 self.G[i][j][m][attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
 
-    def check_constraints(self, action_type: str, action_value: int, task, step_back=False, last=False) -> int:
+    def check_constraints(self, action_value: int, task, step_back=False, last=False) -> int:
         """
         action_value = destination node for task
         return: penalty, > 0 if constraints were violated
         """
         decision_delay = 50 # TODO move in different place
-        if action_type == 'deploy':
-            task_dst = self.node_labels[action_value]
-            cur_time = task.start_time
-            self.perform_events(cur_time)
-            # self.clean_task_exec_states(task_dst, cur_time)
-            # cur_time += decision_delay # TODO if it's the same for all choices of dst_node and we won't use
-            #                            # earlier time anymore, then perform events here
-            penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back, virtual=True)
-            return penalty
+        task_dst = self.node_labels[action_value]
+        cur_time = task.start_time
+        self.perform_events(cur_time)
+        # self.clean_task_exec_states(task_dst, cur_time)
+        # cur_time += decision_delay # TODO if it's the same for all choices of dst_node and we won't use
+        #                            # earlier time anymore, then perform events here
+        penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back, virtual=True)
+        return penalty
 
-    def step(self, action_type: str, action_value: int, task, step_back=False, last=False):
+    def step(self, action_value: int, task, step_back=False, last=False):
         """
         action_value = destination node for task
         """
         decision_delay = 50 # TODO move in different place
-        if action_type == 'deploy':
-            task_dst = self.node_labels[action_value]
-            cur_time = task.start_time
-            self.perform_events(cur_time)
-            # self.clean_task_exec_states(task_dst, cur_time)
-            # cur_time += decision_delay
-            penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back)
-            state, next_task = self.get_state()
-            if not self.use_penalty:
-                penalty = 0
-            reward = self._compute_reward(cur_time, penalty=penalty, last=last)
-            return state, next_task, reward
+        task_dst = self.node_labels[action_value]
+        cur_time = task.start_time
+        self.perform_events(cur_time)
+        # self.clean_task_exec_states(task_dst, cur_time)
+        # cur_time += decision_delay
+        penalty = self.deploy_task(cur_time, task, task_dst, step_back=step_back)
+        state, next_task = self.get_state()
+        if not self.use_penalty:
+            penalty = 0
+        reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+        return state, next_task, reward
 
     """
     task_remainders: task execution data for all tasks that were assigned to considered node (excluding some finished tasks)

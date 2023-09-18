@@ -12,7 +12,6 @@ from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.environment import Environment
 from cfn_stand.algorithm.mate.lib.actor import Actor
 from cfn_stand.algorithm.mate.lib.critic import Critic
-from cfn_stand.config import MateActions
 from cfn_stand.history import HistoryTracker
 
 
@@ -22,7 +21,6 @@ class PPOAgent(object):
 
     def __init__(self,
                  env: Environment,
-                 action_config: MateActions,
                  message_iterations,
                  plot_period=1000,
                  clip_param=0.25,
@@ -32,7 +30,6 @@ class PPOAgent(object):
                  max_grad_norm=1.0,
                  gamma=0.99,
                  gae_lambda=0.95,
-                 episode_duration=30000,
                  batch_size=25,
                  epochs=3,
                  eval_period=150,
@@ -46,7 +43,6 @@ class PPOAgent(object):
                  greedy_eplison=1):
 
         self.env = env
-        self.action_config = action_config
         self.clip_param = clip_param
 
         self.actor = None
@@ -60,7 +56,6 @@ class PPOAgent(object):
 
         self.gamma = gamma
         self.gae_lambda = gae_lambda
-        self.episode_duration = episode_duration
         self.epochs = epochs
         self.batch_size = batch_size
         self.eval_period = eval_period
@@ -77,16 +72,8 @@ class PPOAgent(object):
         self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
-        self.actions = {}
-        self.num_actions = 0
-
-        if self.action_config.deploy.action:
-            self.actions[self.num_actions] = 'deploy'
-            self.num_actions += 1
-
-
         print("======links dicts:", self.env.node_labels, self.env.node_indices, self.env.G.nodes()['graph_data']['incoming_nodes'], self.env.G.nodes()['graph_data']['outcoming_nodes'])
-        self.actor = Actor(self.env.G, num_actions=self.num_actions, num_features=self.env.num_features,
+        self.actor = Actor(self.env.G, num_actions=1, num_features=self.env.num_features,
                            message_iterations=self.message_iterations)
         self.actor.build()
         self.critic = Critic(self.env.G, num_features=self.env.num_features, message_iterations=self.message_iterations)
@@ -135,16 +122,14 @@ class PPOAgent(object):
                 logits_numpy = logits.numpy()
                 changed = False
                 for action2 in range(len(logits)):
-                    action_type = self.actions[action2 % self.num_actions]
-                    act_val = action2 // self.num_actions # chosen node idx
-                    test_penalty = self.env.check_constraints(action_type, act_val, task, last=(horizon_number == n_tasks - 1))
+                    test_penalty = self.env.check_constraints(action2, task, last=(horizon_number == n_tasks - 1))
                     if test_penalty > 0:
                         changed = True
                         logits_numpy[action2] = float('-inf')
                 if changed:
                     action, log_prob, raw_probs, logits = self.choose_action(logits_numpy)
 
-            action_numpy = action.numpy()
+            action_numpy = action.numpy()  # chosen node idx
             if action_numpy >= len(logits):
                 # can't deploy task on any node, but we'll still choose one (TODO different approach)
                 action_numpy = random.randint(0, len(logits)-1)
@@ -152,10 +137,8 @@ class PPOAgent(object):
             log_prob = raw_probs[action_numpy]
             print("logits", logits.numpy(), "action", action_numpy)
             print("raw_probs", [float(x.numpy()) for x in raw_probs])
-            action_type = self.actions[action_numpy % self.num_actions]
-            act_val = action_numpy // self.num_actions # chosen node idx
-            act_val_node = self.env.node_labels[act_val]
-            next_state, task, reward = self.env.step(action_type, act_val, task, last=(horizon_number == n_tasks - 1))
+            act_val_node = self.env.node_labels[action_numpy]
+            next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
             print("\n") # DEBUG
             probabilities.append(raw_probs)
             action_labels.append(act_val_node)
@@ -330,11 +313,10 @@ class PPOAgent(object):
             clip = 'clip' + str(self.clip_param)
             gamma = 'gamma' + str(self.gamma)
             episodes = 'episodes' + str(self.eval_period)
-            episode_duration = 'episode_duration' + str(self.episode_duration)
             epoch = 'epoch' + str(self.epochs)
             greedy_eps = 'greedyeps' + str(self.eps)
             agent_folder = '-'.join((batch, lr, epsilon, gae_lambda, clip, gamma,
-                                     episodes, episode_duration, epoch, greedy_eps))
+                                     episodes, epoch, greedy_eps))
 
             # ACTOR-CRITIC-ENV
             state_size = 'size' + str(self.actor.node_state_size)
