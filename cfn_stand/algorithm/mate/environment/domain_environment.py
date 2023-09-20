@@ -241,7 +241,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             chosen_node_index = chosen_nodes[domain_id]
             chosen_node = self._resource_manager.domain_node_sequence(domain_id)[chosen_node_index]
             transfer_time, _ = self.all_paths[chosen_node]
-            deadline = self._resource_manager.get_node_earliest_deadline(chosen_node)
+            deadline = self._resource_manager.get_node_earliest_deadline(chosen_node, task.start_time)
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
             hg_state.extend((int(transfer_time), int(deadline)))
@@ -261,6 +261,6 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             transfer_time, _ = self.all_paths[node]
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
-            deadline = self._resource_manager.get_node_earliest_deadline(node)
+            deadline = self._resource_manager.get_node_earliest_deadline(node, task.start_time)
             domain_state.extend((int(domain_graph.nodes[node]['memory']), int(transfer_time), int(deadline)))
         return np.fromiter(domain_state, dtype=np.int64)

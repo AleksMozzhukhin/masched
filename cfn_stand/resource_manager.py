@@ -451,9 +451,15 @@ class ResourceManager:
             memory_remained[i] = graph.nodes[i]['max_memory'] - graph.nodes[i]['memory']
         return cpu_remained, memory_remained
 
-    def get_node_earliest_deadline(self, node):
+
+    def get_node_earliest_deadline(self, node, cur_time):
+        """
+        get timestamp (relative to cur_time) of earliest deadline among tasks on node that are not finished yet
+        """
         try:
-            return min((task_exec.task.max_response for task_exec in self.tasks_exec[node].values()))
+            return min((task_exec.task.start_time + task_exec.task.max_response - cur_time
+                        for task_exec in self.tasks_exec[node].values()
+                        if task_exec.cpu_remained_at(cur_time) > 0))
         except ValueError:
             # node schedule is empty
             return 1e8  # TODO something related to experiment
@@ -525,11 +531,11 @@ class ResourceManager:
                                                           arrival_time=transfer_end_time)
         tasks_data = self.prepare_scheduler_input(cur_time, list(node_tasks_extended.values()))
         tasks_schedule, schedulable = make_schedule(cur_time, tasks_data)
-        # print("node_tasks_extended list:", node_tasks_extended.keys()) # DEBUG
-        # print("node tasks_data:", tasks_data) # DEBUG
+        # LOG.debug(f"node_tasks_extended list: {node_tasks_extended.keys()}")
+        # LOG.debug(f"node tasks_data: {tasks_data}")
         # for k, v in node_tasks_extended.items():
-        #     print(f"task {k} state:") # DEBUG
-        #     print(v.arrival_time, v.continue_time, v.node_cpu_ms, v.cpu_remained_at(cur_time)) # DEBUG
+        #     LOG.debug(f"task {k} state:")
+        #     LOG.debug(f"{v.arrival_time}, {v.continue_time}, {v.node_cpu_ms}, {v.cpu_remained_at(cur_time)}")
         for k, v in tasks_schedule.items():
             LOG.debug(f"task {k} schedule: {v}")
         LOG.debug("schedulable:", schedulable)
@@ -556,10 +562,10 @@ class ResourceManager:
         LOG.debug(f"total penalty = {penalty}")
         return penalty
 
-    # """
-    # remove completed tasks' execution states from node
-    # """
     # def clean_task_exec_states(self, node: str, cur_time: int):
+    #     """
+    #     remove completed tasks' execution states from node
+    #     """
     #     node_tasks_exec = self.tasks_exec[node]
     #     keys_to_remove = [task_id for task_id, task_exec in node_tasks_exec.items()
     #                       if task_exec.end_time is not None and task_exec.end_time <= cur_time]
@@ -575,21 +581,6 @@ class ResourceManager:
             else:
                 task_exec = node_tasks_exec[task_id]
             task_exec.pause_task(cur_time)
-
-    # def update_task_exec_states(self, node: str, cur_time: int,
-    #                             task_exec_states_extended: dict[str, TaskExecution],
-    #                             tasks_schedule: dict[str, list[tuple[int, int]]]):
-    #     node_tasks_exec = self.tasks_exec[node]
-    #     for task_id, task_exec in task_exec_states_extended.items():
-    #         if task_id not in node_tasks_exec:
-    #             node_tasks_exec[task_id] = task_exec
-    #         else:
-    #             task_exec = node_tasks_exec[task_id]
-    #         task_schedule = tasks_schedule[task_id]
-    #         continue_time, _ = task_schedule[0]
-    #         assert(continue_time >= cur_time)
-    #         assert(continue_time >= task_exec.arrival_time)
-    #         task_exec.pause_task(cur_time, continue_time)
 
     def find_path(self, source, destination) -> list[GraphPathElement]:
         return self._path_calculator.calculate(
@@ -653,9 +644,9 @@ class ResourceManager:
                 self.tasks_exec[event.data['node']].pop(event.data['task_id'])
             self._events.pop(0)
             # for node, node_data in self._global_graph.nodes(data=True):
-            #     print(f"\tnode {node}:, rsrc {node_data.get('cpu')}, {node_data.get('memory')}") # DEBUG
+            #     LOG.debug(f"\tnode {node}:, rsrc {node_data.get('cpu')}, {node_data.get('memory')}") # DEBUG
             # for i, j, m, edge_data in self._global_graph.edges(data=True, keys=True):
-            #     print(f"\tlink {(i, j, m)}: {edge_data['current_bandwidth']}") # DEBUG
+            #     LOG.debug(f"\tlink {(i, j, m)}: {edge_data['current_bandwidth']}") # DEBUG
 
     def _reserve_link_reference(self, link: GraphPathElement, bandwidth: int) -> None:
         references = self._global_graph.edges[link.from_, link.to_, link.index].get('references', [])
@@ -746,13 +737,16 @@ class ResourceManager:
         idx_to_remove = [i for i, event in enumerate(self._events.events)
                          if event.data.get('node') == node and event.t >= cur_time]
         for i in sorted(idx_to_remove, reverse=True):
-            # print(f"removed event {self.events.events[i]}") # DEBUG
+            # LOG.debug(f"removed event {self.events.events[i]}")
             self._events.pop(i)
 
-    # asserting that conflicting events were deleted before
+
     def schedule_node_resources(self, node: str,
                                tasks_states: dict[str, TaskExecution],
                                tasks_schedule: dict[str, list[tuple[int, int]]]):
+        """
+        asserting that conflicting events were deleted before
+        """
         cpu = self._global_graph.nodes[node]['max_cpu']
         for task_id, task_schedule in tasks_schedule.items():
             task_state = tasks_states[task_id]
@@ -768,6 +762,6 @@ class ResourceManager:
                                                              # 'until': task_schedule[i+1][0]}))
                 else:
                     self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id}))
-                # print(f"added event at t={t1}: +{cpu}, +{memory}") # DEBUG
-                # print(f"added event at t={t2}: -{cpu}, -{memory}") # DEBUG
+                # LOG.debug(f"added event at t={t1}: +{cpu}, +{memory}") # DEBUG
+                # LOG.debug(f"added event at t={t2}: -{cpu}, -{memory}") # DEBUG
 

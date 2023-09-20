@@ -16,6 +16,8 @@ from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
 from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
 from cfn_stand.history import HistoryTracker
 
+from logging import getLogger
+LOG = getLogger(__name__)
 
 @gin.configurable
 class BaseDomainPPOAgent(object):
@@ -152,7 +154,7 @@ class BaseDomainPPOAgent(object):
 
     def train_and_evaluate(self):
         for training_episode in range(self.eval_period):
-            print('Episode ', training_episode, '...')
+            LOG.info(f"Episode {training_episode}...")
             states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
 
             returns, advantages = self.gae_estimation(rewards, values, last_value)

@@ -25,7 +25,7 @@ class Actor(keras.Model):
         self.num_actions = num_actions
         self.num_features = num_features
         self.n_nodes = len([i for i in graph.nodes if i != 'graph_data'])
-        print("============= actor:", self.num_features, self.n_nodes)
+        # print("============= actor:", self.num_features, self.n_nodes)
         self.node_state_size = node_state_size
         self.message_hidden_layer_size = final_hidden_layer_size
         self.aggregation = aggregation
