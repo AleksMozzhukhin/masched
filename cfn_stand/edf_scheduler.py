@@ -1,8 +1,9 @@
 from collections import defaultdict
+from typing import Optional
 
 
-def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int, int]])\
-        -> tuple[dict[str, list[tuple[int, int]]], bool]:
+def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int, int]], lazy: bool = False)\
+        -> tuple[Optional[dict[str, list[tuple[int, int]]]], bool]:
     """
     build uniprocessor schedule of non-repeating tasks execution with EDF priorities and preemption
     tasks_data list of (task_id, arrival_timestamp, execution_duration, deadline_timestamp)]
@@ -34,6 +35,10 @@ def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int
                     # schedule task j in [t, non_ready_until]
                     interval_dur = min(exec_dur, non_ready_until - t) if non_ready_until is not None else exec_dur
                     tasks_intervals[task_id].append((t, t + interval_dur))
+                    if t + interval_dur > deadline:
+                        schedulable = False
+                        if lazy:
+                            return None, schedulable
                     t += interval_dur
                     tasks_data[j] = task_id, arrival_time, exec_dur - interval_dur, deadline
                     if non_ready_until is not None and t >= non_ready_until:
@@ -43,6 +48,8 @@ def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int
                     assert(len(tasks_intervals[task_id]) > 0)
                     if tasks_intervals[task_id][-1][-1] > deadline:
                         schedulable = False
+                        if lazy:
+                            return None, schedulable
                     if j == k:
                         k = j + 1
             else:

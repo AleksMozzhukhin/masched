@@ -1,4 +1,3 @@
-import copy
 import csv
 import os
 import random
@@ -13,6 +12,9 @@ from cfn_stand.algorithm.mate.environment.environment import Environment
 from cfn_stand.algorithm.mate.lib.actor import Actor
 from cfn_stand.algorithm.mate.lib.critic import Critic
 from cfn_stand.history import HistoryTracker
+
+from logging import getLogger
+LOG = getLogger(__name__)
 
 
 @gin.configurable
@@ -72,7 +74,9 @@ class PPOAgent(object):
         self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
-        print("======links dicts:", self.env.node_labels, self.env.node_indices, self.env.G.nodes()['graph_data']['incoming_nodes'], self.env.G.nodes()['graph_data']['outcoming_nodes'])
+        # LOG.debug(f"======links dicts: {self.env.node_labels}, {self.env.node_indices}, "
+        #           f"{self.env.G.nodes()['graph_data']['incoming_nodes']}, "
+        #           f"{self.env.G.nodes()['graph_data']['outcoming_nodes']}")
         self.actor = Actor(self.env.G, num_actions=1, num_features=self.env.num_features,
                            message_iterations=self.message_iterations)
         self.actor.build()
@@ -111,23 +115,30 @@ class PPOAgent(object):
         # for i, task in enumerate(current_tasks):
         horizon_number = 0
         while task:
-            print("state (in run_episode):", self.env.num_features, self.env.n_nodes, state.shape, state)
+            print()
+            LOG.debug(f"state: {self.env.num_features}, {self.env.n_nodes}, {state.shape}, {state}")
             action, log_prob, raw_probs, logits = self.act(state)
-            # print("raw_probs", len(raw_probs), raw_probs)
+            # LOG.debug(f"raw_probs {len(raw_probs)}, {raw_probs}")
             value = self.run_critic(state)
 
             if self.env.constraints == 'zero_prob':
-                # set logits to -inf for actions which would violate the constraints,
-                # then choose the actions according to new logits
+                # set logits to -inf for actions not satisfying constraints,
+                # then choose the action according to new logits
                 logits_numpy = logits.numpy()
                 changed = False
+                max_fractions = []
                 for action2 in range(len(logits)):
-                    test_penalty = self.env.check_constraints(action2, task, last=(horizon_number == n_tasks - 1))
-                    if test_penalty > 0:
+                    constraints_met, _, max_fraction = self.env.check_constraints(
+                        action2, task, last=(horizon_number == n_tasks - 1))
+                    if task.splittable:
+                        max_fractions.append(max_fraction)
+                    if not constraints_met and not task.splittable:
                         changed = True
                         logits_numpy[action2] = float('-inf')
                 if changed:
                     action, log_prob, raw_probs, logits = self.choose_action(logits_numpy)
+            else:
+                max_fractions = np.ones(len(logits))
 
             action_numpy = action.numpy()  # chosen node idx
             if action_numpy >= len(logits):
@@ -135,13 +146,20 @@ class PPOAgent(object):
                 action_numpy = random.randint(0, len(logits)-1)
                 action = tf.convert_to_tensor(action_numpy)
             log_prob = raw_probs[action_numpy]
-            print("logits", logits.numpy(), "action", action_numpy)
-            print("raw_probs", [float(x.numpy()) for x in raw_probs])
-            act_val_node = self.env.node_labels[action_numpy]
-            next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
-            print("\n") # DEBUG
+            LOG.debug(f"logits {logits.numpy()}, action {action_numpy}")
+            LOG.debug(f"raw_probs {[float(x.numpy()) for x in raw_probs]}")
+            action_node = self.env.node_labels[action_numpy]
+            if not task.splittable:
+                next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
+            else:
+                actions_to_split = list(range(len(logits)))
+                # assert(abs(sum(raw_probs) - 1.) <= 1e-5)
+                raw_probs_numpy = np.array([float(x.numpy()) for x in raw_probs])
+                fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
+                LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
+                next_state, task, reward = self.env.step_split(actions_to_split, task, fractions, last=(horizon_number == n_tasks - 1))
             probabilities.append(raw_probs)
-            action_labels.append(act_val_node)
+            action_labels.append(action_node)
             states[horizon_number] = state
             actions[horizon_number] = action
             rewards[horizon_number] = reward
@@ -179,7 +197,7 @@ class PPOAgent(object):
 
     def train_and_evaluate(self):
         for training_episode in range(self.eval_period):
-            print('Episode ', training_episode, '...')
+            LOG.info(f"Episode {training_episode} ...")
             states, actions, rewards, log_probs, values, last_value = self.run_episode()
 
             returns, advantages = self.gae_estimation(rewards, values, last_value)

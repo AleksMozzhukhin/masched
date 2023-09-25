@@ -63,16 +63,16 @@ class PhiCalculator:
                 (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
             )
             # for rsrc in ('cpu', 'memory'):
-                # print(f"timeavg_usage_ratio for node {node} ({rsrc}) at t={cur_time} = "
+                # LOG.debug(f"timeavg_usage_ratio for node {node} ({rsrc}) at t={cur_time} = "
                 #       f"{float(timeavg_usage[rsrc]):.4f} / {rsrc_cap[rsrc]:.0f}"
-                #       f" = {timeavg_usage_ratio[rsrc]:.4f}") # DEBUG
+                #       f" = {timeavg_usage_ratio[rsrc]:.4f}")
             nodes_timeavg_usages[node] = timeavg_usage
             for rsrc in ('cpu', 'memory'):
                 nodes_usage_sum[rsrc] += timeavg_usage[rsrc]
 
         # adding alpha*(...) and beta*(...) parts to phi value
         for rsrc in ('cpu', 'memory'):
-            # print(f"phi += ab_coef['{rsrc}'] * {nodes_usage_sum[rsrc]:.4f}") # DEBUG
+            # LOG.debug(f"phi += ab_coef['{rsrc}'] * {nodes_usage_sum[rsrc]:.4f}")
             phi_value += coefs[rsrc] * nodes_usage_sum[rsrc]
 
         # calculating gamma*(...) part of phi value
@@ -80,16 +80,16 @@ class PhiCalculator:
                               'memory': 0.0}
         for node in nodes:
             for rsrc in ('cpu', 'memory'):
-                # print(f"node {node} deviance['{rsrc}'] = ({nodes_timeavg_usage_ratios[node][rsrc]:.4f} - "
+                # LOG.debug(f"node {node} deviance['{rsrc}'] = ({nodes_timeavg_usage_ratios[node][rsrc]:.4f} - "
                 #       f"{nodes_usage_sum[rsrc]:.4f} / {n_nodes}) ^ 2 = "
-                #       f"{pow(nodes_timeavg_usage_ratios[node][rsrc] - nodes_usage_sum[rsrc] / n_nodes, 2):.4f}") # DEBUG
+                #       f"{pow(nodes_timeavg_usage_ratios[node][rsrc] - nodes_usage_sum[rsrc] / n_nodes, 2):.4f}")
                 nodes_deviance_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
                                           - nodes_usage_sum[rsrc] / n_nodes, 2)
 
         for rsrc in ('cpu', 'memory'):
-            # print(f"phi += c_coef * {nodes_deviance_sum[rsrc]:.4f}") # DEBUG
+            # LOG.debug(f"phi += c_coef * {nodes_deviance_sum[rsrc]:.4f}")
             phi_value += cls._coef_node_avg * nodes_deviance_sum[rsrc]
-        # print(f"PHI = {phi_value:.4f}") # DEBUG
+        LOG.debug(f"PHI = {phi_value:.4f}")
         cls._horizons_phi_values.append(phi_value)
         return phi_value
 

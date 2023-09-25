@@ -49,7 +49,9 @@ if __name__ == '__main__':
 
     phi_func = dynamic_import_function(config.phi)
     path_calculator = dynamic_import(config.path_calculator)
-    resource_manager = ResourceManager(path_calculator)
+
+    resource_manager = ResourceManager(path_calculator,
+                                       max_part_estimation_steps=config.mate.max_part_estimation_steps)
     algo = dynamic_import(
             config.algorithm,
             resource_manager=resource_manager, phi_func=phi_func, experiment_dir=result_path, model_dir=args.model

@@ -8,8 +8,13 @@ sys.path.append('./cfn_stand')
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task, GraphPathElement
 from cfn_stand.history import HistoryTracker
-from typing import Generator
+from cfn_stand.utils import divide_int, fit_task_fractions
+from typing import Generator, Optional
 
+from logging import getLogger
+LOG = getLogger(__name__)
+
+Path = list[GraphPathElement]
 
 @gin.configurable
 class BaseDomainEnvironment(object):
@@ -25,7 +30,7 @@ class BaseDomainEnvironment(object):
                  reward_computation='change',
                  current_topology=None,  # unused, added for compatibility with normal Environment
                  constraints='zero_prob',  # TODO unused
-                 use_penalty=False  # TODO unused
+                 use_penalty=True,
                  ):
         num_features = 0
         self.cpu_to_states = cpu_to_states
@@ -47,6 +52,9 @@ class BaseDomainEnvironment(object):
 
         self.base_reward = base_reward
         self.reward_computation = reward_computation
+
+        # self.constraints = constraints
+        self.use_penalty = use_penalty
 
         self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
@@ -99,6 +107,22 @@ class BaseDomainEnvironment(object):
                 incoming_nodes.append(graph_name_to_index[i])
                 outcoming_nodes.append(graph_name_to_index[j])
         return incoming_nodes, outcoming_nodes
+
+    def weights_to_fractions(self, weights_numpy: np.ndarray, max_fractions_dict: dict[str, float]):
+        min_fraction_thres = 0.05  # TODO configurable ?
+        fractions = weights_numpy / weights_numpy.sum()
+        fractions[fractions <= min_fraction_thres] = 0
+        fractions = fractions / fractions.sum()
+
+        # convert max_fractions_dict to list with same indices of domains
+        # as in weights_numpy and self._resource_manager.domain_sequence
+        max_fractions = []
+        for action_value, domain_id in enumerate(self._resource_manager.domain_sequence):
+            max_fractions.append(max_fractions_dict[domain_id])
+
+        # change fractions so they are less or equal than max_fractions
+        fractions = fit_task_fractions(fractions, max_fractions)
+        return fractions
 
     def get_domain_graph(self, domain_id):
         graph = self._resource_manager.get_domain_graph(domain_id)
@@ -155,6 +179,7 @@ class BaseDomainEnvironment(object):
         return reward
 
     def reset(self):
+        # LOG.debug("env reset")
         # if self.seed_init_weights is None:
         #     self._define_init_weights()
         self._resource_manager.reset_graph_attributes()
@@ -170,7 +195,7 @@ class BaseDomainEnvironment(object):
 
 @gin.configurable
 class GNNDomainEnvironment(BaseDomainEnvironment):
-    def step_hg(self, action_value: int, task, step_back=False, last=False):
+    def step_hg(self, action_value: int, task, last=False):
         """
         action_value = destination node for task
         """
@@ -181,13 +206,16 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
         d_state = self.get_domain_state(domain_id)
         return d_state, domain_id
 
-    def step_domain(self, domain_id: str, action_value: int, task, step_back=False, last=False):
+    def step_domain(self, domain_id: str, action_value: int, task, last=False):
         """
         action_value = destination node for task
         """
         task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
         cur_time = task.start_time
-        penalty = self._resource_manager.deploy_task(cur_time, task, task_dst, step_back)
+        _, penalty, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
+                                                           calculate_penalty=self.use_penalty)
+        if not self.use_penalty:
+            penalty = 0
         hg_state, next_task = self.get_hg_state()
         reward = self._compute_reward(cur_time, penalty=penalty, last=last)
         return hg_state, next_task, reward
@@ -210,17 +238,19 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
 class IndependentDomainEnvironment(BaseDomainEnvironment):
     def __init__(self, *args, **kwargs):
         super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
-        self.all_paths: dict[str, tuple[int, list[GraphPathElement]]] = {}
+        self.all_paths: dict[str, tuple[int, Path]] = {}
 
-    def check_constraints(self, task: Task, node_index: int, domain_id: str) -> bool:
+    def check_constraints(self, task: Task, node_index: int, domain_id: str) -> tuple[bool, int, Optional[float]]:
+        """
+        action_value = destination node for task
+        return: constraints_met (bool), penalty (non-negative integer), max_fraction (if task.splittable)
+        """
         node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
         transfer_time, path = self.all_paths[node]
-        if transfer_time is None or transfer_time >= task.max_response:
-            return False
-        return bool(self._resource_manager.deploy_task(task.start_time, task, node, virtual=True, path=path) == 0)
+        return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
+                                                  calculate_penalty=False, deploy=False)
 
-    def step(self, action_value: int, chosen_nodes: dict[str, int], task: Task,
-             step_back: bool = False, last: bool = False):
+    def step(self, action_value: int, chosen_nodes: dict[str, int], task: Task, last: bool = False):
         """
         action_value = destination domain for task
         """
@@ -229,13 +259,58 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        penalty = self._resource_manager.deploy_task(
-                cur_time, task, destination_node, step_back=step_back, path=path)
+        _, penalty, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
+                                                           calculate_penalty=self.use_penalty)
+        if not self.use_penalty:
+            penalty = 0
         reward = self._compute_reward(cur_time, penalty=penalty, last=last)
         task = self.get_next_task()
         return reward, task
 
-    def get_hg_state(self, task: Task, chosen_nodes: dict[str, int]):
+    def step_split(self, action_values: list[int], chosen_nodes: dict[str, int], task: Task,
+                   fractions: Optional[list[float]], last: bool = False):
+        """
+        action_values = destination domains for task
+        """
+        penalty_cant_split = lambda: 1.0
+
+        penalty = 0
+
+        cur_time = task.start_time
+        if fractions is not None:
+            cpu_parts = divide_int(task.cpu, fractions)
+            size_parts = divide_int(task.size, fractions)
+            LOG.debug(
+                f"splitting task {task.task_id} into {fractions}: cpu {task.cpu} -> {cpu_parts}, size {task.size} -> {size_parts}")
+            for action_value, cpu_part, size_part in zip(action_values, cpu_parts, size_parts):
+                if cpu_part == 0:
+                    continue
+
+                task_alt = copy.deepcopy(task)
+                task_alt.cpu = cpu_part
+                task_alt.size = size_part
+
+                domain_id = self._resource_manager.domain_sequence[action_value]
+                destination_node_id = chosen_nodes[domain_id]
+                # destination_node_id = chosen_nodes.get(domain_id)
+                # if destination_node_id is None:
+                #     assert(cpu_part == 0)  # DEBUG
+                #     continue
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
+                _, path = self.all_paths[destination_node]
+                constraints_met, cur_penalty, _ = self._resource_manager.deploy_task(
+                    cur_time, task_alt, destination_node, path=path, calculate_penalty=self.use_penalty)
+
+                if self.use_penalty:
+                    penalty += cur_penalty
+        else:
+            if self.use_penalty:
+                penalty += penalty_cant_split()
+        reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+        task = self.get_next_task()
+        return reward, task
+
+    def get_hg_state(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
         hg_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
         for domain_id in self._resource_manager.domain_sequence:
             chosen_node_index = chosen_nodes[domain_id]
@@ -244,7 +319,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             deadline = self._resource_manager.get_node_earliest_deadline(chosen_node, task.start_time)
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
-            hg_state.extend((int(transfer_time), int(deadline)))
+            max_frac = max_fractions[domain_id]
+            hg_state.extend((int(transfer_time), int(deadline), int(max_frac * 1000)))
         return np.fromiter(hg_state, dtype=np.int64)
 
     def get_next_task(self):
@@ -264,3 +340,4 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             deadline = self._resource_manager.get_node_earliest_deadline(node, task.start_time)
             domain_state.extend((int(domain_graph.nodes[node]['memory']), int(transfer_time), int(deadline)))
         return np.fromiter(domain_state, dtype=np.int64)
+

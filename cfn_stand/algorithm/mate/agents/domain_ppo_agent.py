@@ -1,4 +1,3 @@
-import copy
 import csv
 import os
 import random
@@ -14,7 +13,9 @@ from cfn_stand.algorithm.mate.environment.domain_environment import (
 )
 from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
 from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
+from cfn_stand.utils import get_task_fraction
 from cfn_stand.history import HistoryTracker
+from typing import Optional
 
 from logging import getLogger
 LOG = getLogger(__name__)
@@ -127,7 +128,7 @@ class BaseDomainPPOAgent(object):
 
     def run_episode(self):
         # to be declared by subclasses
-        return ([], ) * 8
+        return {}
 
     def run_update(self, actor, critic, states, actions, returns, advantages, log_probs):
         actor_losses, critic_losses, losses = [], [], []
@@ -417,7 +418,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=2)
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=3)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
@@ -425,7 +426,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=2)
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=3)
         self.hg_critic.build()
         self.domain_critics = {}
         for domain_id in self.env.domain_ids:
@@ -453,25 +454,48 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         while task:
             # each domain chooses a node
             chosen_nodes = {}
+            max_fractions = {}
+            d_action_numpy = None
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
                 logits_numpy = d_logits.numpy()
+                max_frac = None
                 for try_num in range(len(logits_numpy)):
                     d_action_numpy = d_action.numpy()  # chosen node idx
-                    if self.env.check_constraints(task, d_action_numpy, domain_id):
-                        break
-                    elif try_num < len(logits_numpy) - 1:
-                        logits_numpy[d_action_numpy] = float('-inf')
-                        d_action, d_log_prob = self.choose_action(logits_numpy)
+                    if not task.splittable:
+                        if self.env.check_constraints(task, d_action_numpy, domain_id)[0]:
+                            max_frac = 1.
+                            break
+                        elif try_num < len(logits_numpy) - 1:
+                            max_frac = 0.
+                            logits_numpy[d_action_numpy] = float('-inf')
+                            d_action, d_log_prob = self.choose_action(logits_numpy)
+                        else:
+                            # TODO all nodes failed but we need to put something as an answer
+                            #  otherwise there will be less candidates and state will have less items which is not allowed
+                            #  also unknown what to put as an action into history so algorithm can learn
+                            #  for now just put the last node as an answer... (bad)
+                            break
                     else:
-                        # TODO all nodes failed but we need to put something as an answer
-                        #  otherwise there will be less candidates and state will have less items which is not allowed
-                        #  also unknown what to put as an action into history so algorithm can learn
-                        #  for now just put the last node as an answer... (bad)
-                        break
+                        required_frac = min(1.5 / self.env.number_of_domains(), 1.) # 2. / ...
+                        task_alt = get_task_fraction(task, required_frac)
+                        task_alt.splittable = False
+                        LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
+                                  f"meets constraints:")
+                        if self.env.check_constraints(task_alt, d_action_numpy, domain_id)[0]:
+                            _, _, max_frac = self.env.check_constraints(task, d_action_numpy, domain_id)
+                            break
+                        elif try_num < len(logits_numpy) - 1:
+                            max_frac = 0.
+                            logits_numpy[d_action_numpy] = float('-inf')
+                            d_action, d_log_prob = self.choose_action(logits_numpy)
+                        else:
+                            # TODO for now put last node as answer... (bad)
+                            break
+                max_fractions[domain_id] = max_frac
                 chosen_nodes[domain_id] = d_action_numpy
 
                 # save data about this action in domain history
@@ -482,11 +506,20 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 log_probs[horizon_number] = d_log_prob
                 values[horizon_number] = d_value.numpy()[0]
 
-            hg_state = self.env.get_hg_state(task, chosen_nodes)
+            hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
             action_numpy = action.numpy()  # chosen candidate index
-            reward, task = self.env.step(action_numpy, chosen_nodes, task, last=(horizon_number == n_tasks - 1))
+            if not task.splittable:
+                reward, task = self.env.step(action_numpy, chosen_nodes, task, last=(horizon_number == n_tasks - 1))
+            else:
+                # assert(abs(sum(raw_probs) - 1.) <= 1e-5)  # DEBUG
+                raw_probs_numpy = np.array([float(x.numpy()) for x in raw_probs])
+                actions_to_split = list(range(len(logits)))
+                fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
+                LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
+                reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
+                                                   last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)

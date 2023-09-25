@@ -22,13 +22,15 @@ def init_logger(log_path: str, log_level: str, disable_list: list[str]):
       disable_existing_loggers: false
       formatters:
         simple:
-          format: '%(asctime)s.%(msecs)03d|%(levelname)-8s|%(name)40s:%(lineno)-4s|%(funcName)-35s|%(message)s'
+          format: '%(asctime)s.%(msecs)03d| %(levelname)-8s| %(name)40s:%(lineno)-4s| %(funcName)-35s| %(message)s'
           datefmt: '%Y.%m.%d-%H:%M:%S'
+        simplest:
+          format: '%(levelname)-8s| %(message)s'
       handlers:
         stdout_console:
           class: logging.StreamHandler
           level: {log_level}
-          formatter: simple
+          formatter: simplest
           stream: ext://sys.stdout
         file:
           class: logging.FileHandler

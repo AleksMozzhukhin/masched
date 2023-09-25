@@ -13,6 +13,7 @@ class MateConfig(BaseModel):
     reward_computation: str
     constraints: str
     penalty: bool
+    max_part_estimation_steps: int
     min_weight: float
     max_weight: float
     greedy_epsilon: float
