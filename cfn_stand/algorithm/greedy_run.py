@@ -2,7 +2,7 @@ import networkx as nx
 from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.data_structures import Task
 from cfn_stand.resource_manager import ResourceManager
-from typing import Callable
+from typing import Callable, Optional
 
 import logging
 
@@ -30,7 +30,7 @@ class GreedyAlgorithm(BaseAlgorithm):
         beta = 0.5  # Coefficient for memory usage
         return alpha * (c_used / C) + beta * (s_used / S)
 
-    def _place_task(self, task: Task, domain: str) -> str | None:
+    def _place_task(self, task: Task, domain: str) -> Optional[str]:
         # Get the domain graph for the current domain
         domain_graph = self._resource_manager.get_domain_graph(domain)
         machines = list(domain_graph.nodes)
@@ -65,9 +65,11 @@ class GreedyAlgorithm(BaseAlgorithm):
                 # Try to place the task in the domain
                 machine = self._place_task(task, domain)
 
-                if machine is not None and self._resource_manager.deploy_task(task.start_time, task, machine, virtual=True) == 0:
+                if machine is not None and self._resource_manager.deploy_task(
+                        task.start_time, task, machine, path=[], deploy=False, calculate_penalty=False)[0]:
                     # If the task can be placed, deploy the task and update the state of resources
-                    self._resource_manager.deploy_task(task.start_time, task, machine)
+                    self._resource_manager.deploy_task(
+                        task.start_time, task, machine, path=[], calculate_penalty=False)
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)

@@ -13,9 +13,9 @@ class Topology:
     def _check(self):
         for i in self._initial_topology.nodes:
             if self._initial_topology.nodes[i].get('cpu') is None:
-                self._initial_topology.nodes[i]['cpu'] = 0.0
+                self._initial_topology.nodes[i]['cpu'] = 0
             if self._initial_topology.nodes[i].get('memory') is None:
-                self._initial_topology.nodes[i]['memory'] = 0.0
+                self._initial_topology.nodes[i]['memory'] = 0
             assert (self._initial_topology.nodes[i].get('max_cpu') is not None)  # DEBUG
             assert (self._initial_topology.nodes[i].get('max_memory') is not None)  # DEBUG
         for i, j, m in self._initial_topology.edges:

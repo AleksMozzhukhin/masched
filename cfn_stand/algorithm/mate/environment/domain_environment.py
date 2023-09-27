@@ -108,6 +108,23 @@ class BaseDomainEnvironment(object):
                 outcoming_nodes.append(graph_name_to_index[j])
         return incoming_nodes, outcoming_nodes
 
+    def get_node_domain_id(self, node: str):
+        return self._resource_manager.get_global_graph().nodes[node]['domain_id']
+
+    def get_node_idx_in_domain(self, node: str, domain_id):
+        # TODO if used in experiments, optimize
+        for idx, node_2 in enumerate(self._resource_manager.domain_node_sequence(domain_id)):
+            if node_2 == node:
+                return idx
+        return None
+
+    def get_domain_idx(self, domain_id):
+        # TODO if used in experiments, optimize
+        for idx, domain_id_2 in enumerate(self._resource_manager.domain_sequence):
+            if domain_id_2 == domain_id:
+                return idx
+        return None
+
     def weights_to_fractions(self, weights_numpy: np.ndarray, max_fractions_dict: dict[str, float]):
         min_fraction_thres = 0.05  # TODO configurable ?
         fractions = weights_numpy / weights_numpy.sum()

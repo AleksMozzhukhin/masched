@@ -2,8 +2,6 @@ import os
 import networkx
 import matplotlib.pyplot as plt
 import numpy as np
-import json
-from collections import deque
 from cfn_stand.resource_history import ResourceHistory
 from logging import getLogger
 from cfn_stand.config import Config
@@ -17,9 +15,9 @@ class PhiCalculator:
     _plot_number = 0
     _plot_folder = './'
 
-    _coef_cpu = 1 # TODO configurable
-    _coef_memory = 1 # TODO configurable
-    _coef_node_avg = 1 # TODO configurable
+    _coef_cpu = 1. # TODO configurable
+    _coef_memory = 1. # TODO configurable
+    _coef_deviations = 1. # TODO configurable
 
     @classmethod
     def set_plot_folder(cls, path: str) -> None:
@@ -56,39 +54,41 @@ class PhiCalculator:
         nodes_usage_sum = {'cpu': 0.0,
                            'memory': 0.0}
         nodes_timeavg_usages = {}
+        # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
             rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
             timeavg_rem = resource_history._time_average(node, time_start, time_end)
             timeavg_usage = dict(
                 (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
             )
-            # for rsrc in ('cpu', 'memory'):
-                # LOG.debug(f"timeavg_usage_ratio for node {node} ({rsrc}) at t={cur_time} = "
-                #       f"{float(timeavg_usage[rsrc]):.4f} / {rsrc_cap[rsrc]:.0f}"
-                #       f" = {timeavg_usage_ratio[rsrc]:.4f}")
             nodes_timeavg_usages[node] = timeavg_usage
             for rsrc in ('cpu', 'memory'):
                 nodes_usage_sum[rsrc] += timeavg_usage[rsrc]
+                # debug_strings[rsrc].append(f"{timeavg_usage[rsrc]:.4f}")
 
         # adding alpha*(...) and beta*(...) parts to phi value
         for rsrc in ('cpu', 'memory'):
-            # LOG.debug(f"phi += ab_coef['{rsrc}'] * {nodes_usage_sum[rsrc]:.4f}")
+            # LOG.debug(f"phi({time_start}, {time_end}) += {coefs[rsrc]:.2f} * "
+            #           f"[{' + '.join(debug_strings[rsrc])}]")
+            # LOG.debug(f" = {coefs[rsrc]:.2f} * {nodes_usage_sum[rsrc]:.4f}")
             phi_value += coefs[rsrc] * nodes_usage_sum[rsrc]
 
         # calculating gamma*(...) part of phi value
         nodes_deviance_sum = {'cpu': 0.0,
                               'memory': 0.0}
+        # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
             for rsrc in ('cpu', 'memory'):
-                # LOG.debug(f"node {node} deviance['{rsrc}'] = ({nodes_timeavg_usage_ratios[node][rsrc]:.4f} - "
-                #       f"{nodes_usage_sum[rsrc]:.4f} / {n_nodes}) ^ 2 = "
-                #       f"{pow(nodes_timeavg_usage_ratios[node][rsrc] - nodes_usage_sum[rsrc] / n_nodes, 2):.4f}")
                 nodes_deviance_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
                                           - nodes_usage_sum[rsrc] / n_nodes, 2)
+                # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
+                #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
 
         for rsrc in ('cpu', 'memory'):
-            # LOG.debug(f"phi += c_coef * {nodes_deviance_sum[rsrc]:.4f}")
-            phi_value += cls._coef_node_avg * nodes_deviance_sum[rsrc]
+            # LOG.debug(f"phi({time_start}, {time_end}) += {cls._coef_deviations:.2f} * "
+            #           f"[{' + '.join(debug_strings[rsrc])}]")
+            # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviance_sum[rsrc]:.4f}")
+            phi_value += cls._coef_deviations * nodes_deviance_sum[rsrc]
         LOG.debug(f"PHI = {phi_value:.4f}")
         cls._horizons_phi_values.append(phi_value)
         return phi_value

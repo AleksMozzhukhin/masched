@@ -23,15 +23,15 @@ Path = list[GraphPathElement]
 
 class TaskExecution(object):
     """
-    Calculates how many ticks of a task on a node were executed at any moment inside particular time interval.
+    Calculates how many cpu cycles of a task on a node were executed at any moment inside particular time interval.
     This time interval is
     FROM the moment the task was paused last time (or arrived on node, if wasn't paused yet)
     TO any moment in future ASSUMING it won't be paused more.
     If it's paused once more since the interval start, then the object data needs to be updated by pause_task method,
-    after which calculation of ticks count will be correct for timestamps since the new pause time.
+    after which calculation of cycles count will be correct for timestamps since the new pause time.
     So the object contains only the following data:
-    continue_time timestamp and the number of cpu ticks remaining to execute at continue_time
-    (and arrival_time timestamp, not used for calculation of remained cpu ticks).
+    continue_time timestamp and the number of cpu cycles remaining to execute at continue_time
+    (and arrival_time timestamp, not used for calculation of remained cpu cycles).
     """
     def __init__(self, task: Task, node_cpu: float, arrival_time: int,
                  continue_time: Optional[int] = None, cpu_remained: Optional[int] = None):
@@ -40,7 +40,7 @@ class TaskExecution(object):
         self.arrival_time = arrival_time
         self.continue_time = continue_time
 
-        # how many cpu ticks remaining at continue_time
+        # how many cpu cycles remaining at continue_time
         self.cpu_remained = cpu_remained if cpu_remained is not None else task.cpu
 
         # calculated as if the task won't pause since continue_time.
@@ -52,14 +52,14 @@ class TaskExecution(object):
 
     def cpu_remained_at(self, t: int) -> int:
         """
-        Returns how many cpu ticks will be remained at time t (assuming no pauses occur since continue_time)
+        Returns how many cpu cycles will be remained at time t (assuming no pauses occur since continue_time)
         """
         if self.continue_time is None or t <= self.continue_time:
             return self.cpu_remained
         elif t >= self.end_time:
             return 0
         else:
-            return ceil((t - self.continue_time) * self.node_cpu_ms)  # node_cpu is in ticks/ms
+            return ceil(self.cpu_remained - (t - self.continue_time) * self.node_cpu_ms)  # node_cpu is in cycles/ms
 
     def pause_task(self, pause_time: int, continue_time: Optional[int] = None):
         """
@@ -530,8 +530,8 @@ class ResourceManager:
         # LOG.debug(f"node_tasks_extended list: {node_tasks_extended.keys()}")
         # LOG.debug(f"node tasks_data: {tasks_data}")
         # for k, v in node_tasks_extended.items():
-        #     LOG.debug(f"task {k} state:")
-        #     LOG.debug(v.arrival_time, v.continue_time, v.node_cpu_ms, v.cpu_remained_at(cur_time))
+        #     LOG.debug(f"task {k} state at t={cur_time}:")
+        #     LOG.debug(f"{v.arrival_time}, {v.continue_time}, {v.node_cpu_ms}, {v.cpu_remained_at(cur_time)}")
         tasks_schedule, schedulable = make_schedule(cur_time, tasks_data, lazy=not calculate_penalty)
         # if schedulable or calculate_penalty:
         #     for k, v in tasks_schedule.items():
@@ -566,17 +566,17 @@ class ResourceManager:
                 task_part, task_dst, path, cur_time, calculate_penalty=False)
             if arrival_time is None:
                 # no path
-                LOG.debug(f"EST.: task {task.task_id} on node {task_dst} max fraction is {0.0} (no path)")
+                # LOG.debug(f"EST.: task {task.task_id} on node {task_dst} max fraction is {0.0} (no path)")
                 return 0.0
             fraction_denom *= 2
             fraction_numer *= 2
             if finish_time is None:
                 # not schedulable, try smaller fraction of task
-                LOG.debug(f"EST.: task {task.task_id} on node {task_dst} fraction {fraction}: FALSE")
+                # LOG.debug(f"EST.: task {task.task_id} on node {task_dst} fraction {fraction}: FALSE")
                 fraction_numer -= 1
             else:
                 # schedulable, try bigger fraction of task
-                LOG.debug(f"EST.: task {task.task_id} on node {task_dst} fraction {fraction}: TRUE")
+                # LOG.debug(f"EST.: task {task.task_id} on node {task_dst} fraction {fraction}: TRUE")
                 if fraction > max_fraction:
                     max_fraction = fraction
                 if fraction_denom == fraction_numer:
@@ -668,8 +668,8 @@ class ResourceManager:
             # reserving links to transfer task to task_dst
             for elem in path:
                 self.reserve_link_bandwidth(elem, common_bandwidth, transfer_end_time)
-                LOG.debug(f"reserve link ({elem.from_} -> {elem.to_})[{elem.index}] by bw {common_bandwidth} until "
-                          f"{transfer_end_time}")
+                LOG.debug(f"reserve link ({elem.from_} -> {elem.to_})[{elem.index}] by bw {common_bandwidth} "
+                          f"at t={cur_time} until {transfer_end_time}")
             # reserving node resources for task execution
             LOG.debug(f"reserve node {task_dst} resources: "
                       f"memory ({self._global_graph.nodes[task_dst]['memory']} + {task.memory}) / "
@@ -687,17 +687,6 @@ class ResourceManager:
         if max_fraction is None:
             max_fraction = 0.
         return constraints_met, penalty, max_fraction
-
-
-    # def clean_task_exec_states(self, node: str, cur_time: int):
-    #     """
-    #     remove completed tasks' execution states from node
-    #     """
-    #     node_tasks_exec = self.tasks_exec[node]
-    #     keys_to_remove = [task_id for task_id, task_exec in node_tasks_exec.items()
-    #                       if task_exec.end_time is not None and task_exec.end_time <= cur_time]
-    #     for task_id in keys_to_remove:
-    #         node_tasks_exec.pop(task_id)
 
     def update_task_exec_states(self, node: str, cur_time: int,
                                 task_exec_states_extended: dict[str, TaskExecution]):
@@ -748,27 +737,27 @@ class ResourceManager:
         while len(self._events.events) > 0 and self._events.events[0].t <= current_time:
             event = self._events.events[0]
             if event.event_type == 'free_node_resource':
-                self.free_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
                 LOG.debug(f"EVENT t={event.t}: free_node_resources({event.data['node']}, {event.data['cpu']}, "
                           f"{event.data['memory']})")
+                self.free_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
             elif event.event_type == 'reserve_node_resource':
-                self.reserve_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
                 LOG.debug(f"EVENT t={event.t}: reserve_node_resources({event.data['node']}, {event.data['cpu']}, "
                           f"{event.data['memory']})")
+                self.reserve_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
             elif event.event_type == 'clear_node_resource':
                 node = event.data['node']
                 self.free_node_resources(
                         event.t, node, self._global_graph.nodes[node]['cpu'], self._global_graph.nodes[node]['memory'])
             elif event.event_type == 'free_link':
-                self.free_link_bandwidth(event.data['link'], event.data['bandwidth'])
                 LOG.debug(f"EVENT t={event.t}: free link ({event.data['link'].from_} -> {event.data['link'].to_})"
                           f"[{event.data['link'].index}] bandwidth {event.data['bandwidth']}")
+                self.free_link_bandwidth(event.data['link'], event.data['bandwidth'])
             elif event.event_type == 'resume_task':
-                self.tasks_exec[event.data['node']][event.data['task_id']].pause_task(event.t, event.t)
                 LOG.debug(f"EVENT t={event.t}: resume task on {event.data['node']}, task {event.data['task_id']}")
+                self.tasks_exec[event.data['node']][event.data['task_id']].pause_task(event.t, event.t)
             elif event.event_type == 'pause_task':
-                self.tasks_exec[event.data['node']][event.data['task_id']].pause_task(event.t)
                 LOG.debug(f"EVENT t={event.t}: pause task on {event.data['node']}, task {event.data['task_id']}")
+                self.tasks_exec[event.data['node']][event.data['task_id']].pause_task(event.t)
             elif event.event_type == 'finish_task':
                 LOG.debug(
                     f"EVENT t={event.t}: finish task on {event.data['node']}, task {event.data['task_id']} "
@@ -835,8 +824,10 @@ class ResourceManager:
         self._global_graph.nodes[node]['cpu'] += cpu
         self._global_graph.nodes[node]['memory'] += memory
         self._reserve_node_reference(node, cpu, memory)
-        # LOG.debug(f"update history at t={cur_time}")
-        self._res_hist.update_history(node, cur_time, {'cpu': cpu, 'memory': memory})
+        # LOG.debug(f"update history at t={cur_time}: node {node} -> cpu: {self._global_graph.nodes[node]['cpu']}, "
+        #           f"memory: {self._global_graph.nodes[node]['memory']}")
+        self._res_hist.update_history(node, cur_time, {'cpu': self._global_graph.nodes[node]['cpu'],
+                                                       'memory': self._global_graph.nodes[node]['memory']})
 
         assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
         assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
@@ -856,8 +847,10 @@ class ResourceManager:
         self._global_graph.nodes[node]['cpu'] -= cpu
         self._global_graph.nodes[node]['memory'] -= memory
         self._free_node_reference(node, cpu, memory)
-        # LOG.debug(f"update history at t={cur_time}")
-        self._res_hist.update_history(node, cur_time, {'cpu': cpu, 'memory': memory})
+        # LOG.debug(f"update history at t={cur_time}: node {node} -> cpu: {self._global_graph.nodes[node]['cpu']}, "
+        #           f"memory: {self._global_graph.nodes[node]['memory']}")
+        self._res_hist.update_history(node, cur_time, {'cpu': self._global_graph.nodes[node]['cpu'],
+                                                       'memory': self._global_graph.nodes[node]['memory']})
         if self._global_graph.nodes[node]['cpu'] < 0:
             LOG.debug(f"node {node}: cpu free error")
         if self._global_graph.nodes[node]['memory'] < 0:

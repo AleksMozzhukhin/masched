@@ -11,7 +11,7 @@ class MateConfig(BaseModel):
     gae_lambda: float
     reward: str
     reward_computation: str
-    constraints: str
+    constraints: str  # options: reward_penalty, zero_prob
     penalty: bool
     max_part_estimation_steps: int
     min_weight: float

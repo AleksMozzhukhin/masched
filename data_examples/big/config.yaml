@@ -20,7 +20,7 @@ mate:
   gae_lambda: 0.95
   reward: phi
   reward_computation: change
-  constraints: zero_prob # options: reward_penalty, zero_prob
+  constraints: zero_prob
   penalty: true
   max_part_estimation_steps: 4
   min_weight: 1.0

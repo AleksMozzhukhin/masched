@@ -19,8 +19,14 @@ class Task(BaseModel):
     splittable: bool = False
     task_id: str = Field(default_factory=struuid)
 
+    # used if PPOAgent = MockPPOAgent and task is not splittable
+    forced_dst_node: str = ''
+
+    # used if PPOAgent = MockPPOAgent and task is splittable
+    forced_dst_node_split: dict[str, float] = {}
+
     class Config:
-        exclude = {"task_id", "splittable"}
+        exclude = {"task_id", "splittable", "forced_dst_node", "forced_dst_node_split"}
 
 
 class InputTasks(BaseModel):

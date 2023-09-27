@@ -10,6 +10,7 @@ from networkx import diameter as graph_diameter
 # from cfn_stand.algorithm.mate.agents.ppo_agent import  PPOAgent
 # from cfn_stand.algorithm.mate.environment.environment import  Environment
 from cfn_stand.algorithm.mate.agents.domain_ppo_agent import IndependentPPOAgent as PPOAgent
+# from cfn_stand.algorithm.mate.agents.domain_ppo_agent import MockPPOAgent as PPOAgent
 from cfn_stand.algorithm.mate.environment.domain_environment import IndependentDomainEnvironment as Environment
 from cfn_stand.config import Config
 
