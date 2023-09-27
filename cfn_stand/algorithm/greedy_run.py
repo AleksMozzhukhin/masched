@@ -1,0 +1,75 @@
+import networkx as nx
+from cfn_stand.algorithm.base import BaseAlgorithm
+from cfn_stand.data_structures import Task
+from cfn_stand.resource_manager import ResourceManager
+from typing import Callable
+
+import logging
+
+LOG = logging.getLogger(__name__)
+
+
+class GreedyAlgorithm(BaseAlgorithm):
+    def __init__(
+        self,
+        resource_manager: ResourceManager,
+        phi_func: Callable,
+        experiment_dir: str,
+        model_dir: str,
+    ):
+        super().__init__(resource_manager, phi_func, experiment_dir, model_dir)
+
+    def _calculate_load(self, domain: str) -> float:
+        # Calculate the load of the domain using the formula provided
+        topology = self._resource_manager.get_domain_graph(domain)
+        c_used = sum(topology.nodes[node]["cpu"] for node in topology.nodes)
+        C = sum(topology.nodes[node]["max_cpu"] for node in topology.nodes)
+        s_used = sum(topology.nodes[node]["memory"] for node in topology.nodes)
+        S = sum(topology.nodes[node]["max_memory"] for node in topology.nodes)
+        alpha = 0.5  # Coefficient for CPU usage
+        beta = 0.5  # Coefficient for memory usage
+        return alpha * (c_used / C) + beta * (s_used / S)
+
+    def _place_task(self, task: Task, domain: str) -> str | None:
+        # Get the domain graph for the current domain
+        domain_graph = self._resource_manager.get_domain_graph(domain)
+        machines = list(domain_graph.nodes)
+
+        # Try to place the task on each machine in the domain
+        for machine in machines:
+            available_cpu = domain_graph.nodes[machine]["max_cpu"] - domain_graph.nodes[machine]["cpu"]
+            available_memory = domain_graph.nodes[machine]["max_memory"] - domain_graph.nodes[machine]["memory"]
+            if available_cpu >= task.cpu and available_memory >= task.memory:
+                # If the machine has enough resources, log the placement
+                LOG.debug("Task %s placed on machine %s in domain %s", task.task_id, machine, domain)
+                return machine
+
+        LOG.error("Failed to place task %s in domain %s", task.task_id, domain)
+        LOG.debug("Current load of domain %s: %s", domain, self._calculate_load(domain))
+        return None
+
+    def step(
+        self, topology: nx.MultiDiGraph, tasks: list[Task], iteration_num: int
+    ) -> nx.MultiDiGraph:
+
+        for task in tasks:
+            # Calculate load for each domain
+            domain_loads = {domain: self._calculate_load(domain) for domain in self._resource_manager.get_domain_ids()}
+            LOG.debug(domain_loads)
+            # Sort domains by load
+            sorted_domains = sorted(domain_loads, key=domain_loads.get)
+
+            self._resource_manager.perform_events(task.start_time)
+
+            for domain in sorted_domains:
+                # Try to place the task in the domain
+                machine = self._place_task(task, domain)
+
+                if machine is not None and self._resource_manager.deploy_task(task.start_time, task, machine, virtual=True) == 0:
+                    # If the task can be placed, deploy the task and update the state of resources
+                    self._resource_manager.deploy_task(task.start_time, task, machine)
+                    break
+            else:
+                LOG.error("Failed to place task %s", task.task_id)
+
+        return topology
