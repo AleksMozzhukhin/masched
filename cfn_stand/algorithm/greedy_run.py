@@ -3,6 +3,7 @@ from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.data_structures import Task
 from cfn_stand.resource_manager import ResourceManager
 from typing import Callable, Optional
+from functools import partial
 
 import logging
 
@@ -37,39 +38,72 @@ class GreedyAlgorithm(BaseAlgorithm):
 
         # Try to place the task on each machine in the domain
         for machine in machines:
-            available_cpu = domain_graph.nodes[machine]["max_cpu"] - domain_graph.nodes[machine]["cpu"]
-            available_memory = domain_graph.nodes[machine]["max_memory"] - domain_graph.nodes[machine]["memory"]
+            available_cpu = (
+                domain_graph.nodes[machine]["max_cpu"]
+                - domain_graph.nodes[machine]["cpu"]
+            )
+            available_memory = (
+                domain_graph.nodes[machine]["max_memory"]
+                - domain_graph.nodes[machine]["memory"]
+            )
             if available_cpu >= task.cpu and available_memory >= task.memory:
                 # If the machine has enough resources, log the placement
-                LOG.debug("Task %s placed on machine %s in domain %s", task.task_id, machine, domain)
+                LOG.debug(
+                    "Task %s placed on machine %s in domain %s",
+                    task.task_id,
+                    machine,
+                    domain,
+                )
                 return machine
 
-        LOG.error("Failed to place task %s in domain %s", task.task_id, domain)
+        LOG.debug(
+            "Failed to place task %s in domain %s; trying the next domain",
+            task.task_id,
+            domain,
+        )
         LOG.debug("Current load of domain %s: %s", domain, self._calculate_load(domain))
         return None
 
     def step(
         self, topology: nx.MultiDiGraph, tasks: list[Task], iteration_num: int
     ) -> nx.MultiDiGraph:
+        global_graph = self._resource_manager.get_global_graph()
+        transit_graph = self._resource_manager.get_transit_graph()
+        domain_graphs = self._resource_manager._domain_graphs
 
         for task in tasks:
+            task.splittable = False
             # Calculate load for each domain
-            domain_loads = {domain: self._calculate_load(domain) for domain in self._resource_manager.get_domain_ids()}
+            domain_loads = {
+                domain: self._calculate_load(domain)
+                for domain in self._resource_manager.get_domain_ids()
+            }
             LOG.debug(domain_loads)
             # Sort domains by load
             sorted_domains = sorted(domain_loads, key=domain_loads.get)
 
             self._resource_manager.perform_events(task.start_time)
 
+            paths = self._resource_manager._path_calculator.calculate_all(
+                global_graph, transit_graph, domain_graphs, task.start_node
+            )
+
             for domain in sorted_domains:
                 # Try to place the task in the domain
                 machine = self._place_task(task, domain)
 
-                if machine is not None and self._resource_manager.deploy_task(
-                        task.start_time, task, machine, path=[], deploy=False, calculate_penalty=False)[0]:
-                    # If the task can be placed, deploy the task and update the state of resources
-                    self._resource_manager.deploy_task(
-                        task.start_time, task, machine, path=[], calculate_penalty=False)
+                deploy_task_call = partial(
+                    self._resource_manager.deploy_task,
+                    task.start_time,
+                    task,
+                    machine,
+                    path=paths.get(machine, None),
+                    calculate_penalty=False,
+                )
+
+                if machine is not None and deploy_task_call(deploy=False)[0]:
+                    # If the task can be placed, deploy the task
+                    deploy_task_call()
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)

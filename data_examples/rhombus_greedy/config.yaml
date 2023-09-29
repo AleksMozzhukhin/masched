@@ -15,18 +15,15 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 3 # 2000
+  episodes: 2000
   gamma: 0.99
   gae_lambda: 0.95
   reward: phi
   reward_computation: change
   constraints: zero_prob # options: reward_penalty, zero_prob
   penalty: true
+  max_part_estimation_steps: 4
   min_weight: 1.0
   max_weight: 1.0
   greedy_epsilon: 0.9
   message_iterations: 2
-  actions:
-    deploy:
-      action: true
-      value: 0

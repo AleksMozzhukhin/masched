@@ -6,9 +6,9 @@ tensorboard<3
 tensorboard-data-server<1
 tensorboard-plugin-wit<2
 tensorboardX<3
-tensorflow<3
+tensorflow==2.13
 tensorflow-estimator<3
-tensorflow-probability<1
+tensorflow-probability==0.20.1
 matplotlib<4
 networkx<4
 PyYAML<6
