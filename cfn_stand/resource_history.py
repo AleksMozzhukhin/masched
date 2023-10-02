@@ -85,3 +85,15 @@ class ResourceHistory:
             # LOG.debug(f"= {average[rsrc]} / {duration} = {float(average[rsrc]) / duration:.4f}")
             average[rsrc] = float(average[rsrc]) / duration
         return average
+
+class PenaltyHistory:
+    def __init__(self):
+        self._penalty_hist: deque[tuple[int, float]] = deque()
+
+    def add_penalty(self, cur_time: int, penalty: float):
+        assert(len(self._penalty_hist) == 0 or self._penalty_hist[-1][0] <= cur_time)
+        self._penalty_hist.append((cur_time, float(penalty)))
+
+    def penalty_sum(self, time_start: int, time_end: int) -> float:
+        return sum([penalty for timestamp, penalty in self._penalty_hist
+                    if time_start <= timestamp <= time_end])

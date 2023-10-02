@@ -1,0 +1,30 @@
+algorithm: cfn_stand.algorithm.MateAlgorithm
+path_calculator: cfn_stand.paths.DummyPathCalculator
+phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
+
+iterations: 1
+plot_period: 1000
+
+log_path: ./experiment.log
+log_level: DEBUG
+
+debug_check_cycles: 0
+
+store_hashweights: 0
+store_nexthops: 0
+
+mate:
+  episode_duration: 20000
+  episodes: 1
+  gamma: 0.99
+  gae_lambda: 0.95
+  reward: phi
+  reward_computation: change
+  constraints: zero_prob
+  penalty: true
+  mock_actor: true
+  max_part_estimation_steps: 4
+  min_weight: 1.0
+  max_weight: 1.0
+  greedy_epsilon: 0.9
+  message_iterations: 2

@@ -8,7 +8,7 @@ from collections import defaultdict
 from cfn_stand.paths.base import BasePathCalculator
 from cfn_stand.data_structures.tasks import Task
 from cfn_stand.data_structures.paths import GraphPathElement
-from cfn_stand.resource_history import ResourceHistory
+from cfn_stand.resource_history import ResourceHistory, PenaltyHistory
 from cfn_stand.edf_scheduler import make_schedule
 from cfn_stand.utils import get_task_fraction
 from logging import getLogger
@@ -20,6 +20,15 @@ LOG = getLogger(__name__)
 TasksSchedule = dict[str, list[tuple[int, int]]]
 Path = list[GraphPathElement]
 
+# input will be by which fraction of node.max_memory the task would
+# overload its memory resource
+penalty_node_memory_overload = lambda x: x * 0.5
+
+penalty_path_unavailable = lambda: 0.2
+
+penalty_non_schedulable = lambda: 0.2
+
+penalty_cant_split = lambda: 0.2
 
 class TaskExecution(object):
     """
@@ -136,6 +145,8 @@ class ResourceManager:
         # ResourceHistory class object, initialized in initialize_topology
         self._res_hist: Optional[ResourceHistory] = None
 
+        self._penalty_hist = PenaltyHistory()
+
         self.max_part_estimation_steps = max_part_estimation_steps
 
     @property
@@ -161,6 +172,10 @@ class ResourceManager:
     @property
     def resource_history(self):
         return self._res_hist
+
+    @property
+    def penalty_history(self):
+        return self._penalty_hist
 
     @property
     def domain_sequence(self):
@@ -320,6 +335,7 @@ class ResourceManager:
         self._events = Events()
         self.tasks_exec = defaultdict(dict)
         self._res_hist = ResourceHistory(self.get_global_graph())
+        self._penalty_hist = PenaltyHistory()
 
     def _calculate_transit_graph_traffic(self):
         """
@@ -489,37 +505,47 @@ class ResourceManager:
             tasks_data.append((task.task_id, task_execution.arrival_time, execution_duration, deadline_time))
         return tasks_data
 
-    def schedule_transfer_and_execution(self, task: Task, task_dst: str, path: Optional[Path],
-                                        cur_time: int, calculate_penalty: bool = True)\
-            -> tuple[Optional[int], int, Optional[int],
-                     Optional[dict[str, TaskExecution]], Optional[TasksSchedule], Optional[int]]:
+    def schedule_transfer_and_execution(self, task: Task, task_dst: str, path: Optional[Path], cur_time: int,
+                                        bandwidth_fraction: float = 1.0,
+                                        bandwidth_to_take: Optional[int] = None,
+                                        calculate_penalty: bool = True)\
+            -> tuple[Optional[int], Optional[int], int,
+                     Optional[dict[str, TaskExecution]], Optional[TasksSchedule], Optional[float]]:
         """
-        returns: finish timestamp (of execution), arrival timestamp, common bandwidth,
-                 task states (extended with new task), tasks schedule, penalty
+        This just constructs a schedule of task transfer and execution as data, doesn't schedule
+        any events in event manager.
+        returns: arrival timestamp, finish timestamp (of execution), taken bandwidth of each link,
+                 task states (extended with new task), tasks schedule, penalty.
+        bandwidth_fraction is which fraction of available bandwidth on the path the task would take
+                           (ignored if bandwidth_to_take is specified).
+        bandwidth_to_take (if specified) is how much bandwidth on the path the task would take.
         """
-        penalty_non_schedulable = lambda: 2.0
-        penalty_links_overload = lambda: 1.0
-        penalty = 0 if calculate_penalty else None
+        penalty = 0. if calculate_penalty else None
 
         # calculating task arrival time on dst node
-        transfer_time, common_bandwidth = self.calculate_transfer_time(task, path)
+        available_bandwidth = self.calculate_available_bandwidth(path)
+        if bandwidth_to_take is None:
+            taken_bandwidth = available_bandwidth * bandwidth_fraction
+        else:
+            taken_bandwidth = bandwidth_to_take
+        transfer_time = self.calculate_transfer_time(task, taken_bandwidth, path)
 
         if transfer_time is None:
             # LOG.debug(f"CONSTRAINTS: path not found")
             if calculate_penalty:
-                penalty += penalty_links_overload()
+                penalty += penalty_path_unavailable()
                 arrival_time = cur_time
                 arrival_time_return = None
             else:
                 # no need to build task execution schedule
-                return None, 0, None, None, None, None
+                return None, None, 0, None, None, None
         else:
             arrival_time = cur_time + transfer_time
             arrival_time_return = arrival_time
 
         if arrival_time > task.start_time + task.max_response:
             if not calculate_penalty:
-                return arrival_time_return, common_bandwidth, None, None, None, None
+                return arrival_time_return, None, taken_bandwidth, None, None, None
 
         # constructing schedule
         node_tasks = self.tasks_exec[task_dst]
@@ -552,7 +578,7 @@ class ResourceManager:
         if arrival_time_return is None:
             finish_time_return = None
 
-        return arrival_time_return, common_bandwidth, finish_time_return, node_tasks_extended, tasks_schedule, penalty
+        return arrival_time_return, finish_time_return, taken_bandwidth, node_tasks_extended, tasks_schedule, penalty
 
     def estimate_max_task_part(self, task: Task, task_dst: str, path: Optional[Path],
                                cur_time: int) -> float:
@@ -562,8 +588,8 @@ class ResourceManager:
         for i in range(self.max_part_estimation_steps):
             fraction = fraction_numer / float(fraction_denom)
             task_part = get_task_fraction(task, fraction)
-            arrival_time, _, finish_time, _, _, _ = self.schedule_transfer_and_execution(
-                task_part, task_dst, path, cur_time, calculate_penalty=False)
+            arrival_time, finish_time, _, _, _, _ = self.schedule_transfer_and_execution(
+                task_part, task_dst, path, cur_time, bandwidth_fraction=fraction, calculate_penalty=False)
             if arrival_time is None:
                 # no path
                 # LOG.debug(f"EST.: task {task.task_id} on node {task_dst} max fraction is {0.0} (no path)")
@@ -584,12 +610,19 @@ class ResourceManager:
                 fraction_numer += 1
         return max_fraction
 
+    def penalty_cant_split(self, *args) -> float:
+        return penalty_cant_split(*args)
+
     def deploy_task(self, cur_time, task: Task, task_dst: str, path: Optional[Path] = None,
-                    calculate_penalty=True, deploy=True) -> tuple[bool, Optional[int], Optional[float]]:
+                    bandwidth_fraction: float = 1.0,
+                    bandwidth_to_take: Optional[int] = None,
+                    calculate_penalty=True,
+                    deploy=True) -> tuple[bool, Optional[float], Optional[float], Optional[int]]:
         """
         Check if constraints for deploying task at node task_dst are met, and if true, deploy it.
-        return: bool whether constraints are met, penalty (>= 0), max_fraction (if task.splittable and deploy = False)
+        return: bool whether constraints are met, penalty, max_fraction (if task.splittable and deploy = False)
         Penalty measures how far it is from meeting constraints.
+        If deploy = True and calculate_penalty = True, calculated penalty is added to penalty history (self._penalty_hist).
 
         If deploy = False, then deployment and isn't done.
         If calculate_penalty = False, then penalty isn't calculated, and constraints are checked until first violation.
@@ -599,13 +632,12 @@ class ResourceManager:
         If task.splittable = True and deploy = True, then input task's cpu and size are interpreted as a fraction
         to be deployed, and max_fraction calculation isn't done.
         Maximum fraction is estimated from below in config->max_part_estimation_steps steps of binary search,
-        with precision = 1/2^max_part_estimation_steps.
-        """
-        # penalty_deadline_miss = lambda x: x / 10000.0  # TODO better and/or configurable
-        # penalty_non_schedulable = lambda: 2.0
-        penalty_node_memory_overload = lambda x: x / 100.0
-        # penalty_links_overload = lambda: 1.0
+        with precision = 1/2^max_part_estimation_steps. When estimating this fraction, we take
+        the same fraction of available bandwidth on the path.
 
+        Task will take bandwidth_fraction (in [0.0, 1.0]) of available bandwidth on the found path,
+        or bandwidth_to_take bandwidth if specified.
+        """
         LOG.debug(f"{'DEPLOYING' if deploy else 'CHECKING'} task {task.task_id} at t={task.start_time} "
                   f"(max_response={task.max_response}, cpu={task.cpu}, memory={task.memory}, size={task.size}) "
                   f"from SRC {task.start_node} to DST {task_dst}")
@@ -615,6 +647,9 @@ class ResourceManager:
 
         penalty = 0. if calculate_penalty else None
         max_fraction = None
+        available_bandwidth = None
+        if not deploy:
+            available_bandwidth = self.calculate_available_bandwidth(path)
 
         # checking memory constraints
         memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
@@ -624,14 +659,15 @@ class ResourceManager:
             constraints_met = False
             LOG.debug(f"CONSTRAINTS: overload by memory {-memory_left}")
             if calculate_penalty:
-                penalty += penalty_node_memory_overload(max(-memory_left, 0))
+                penalty += penalty_node_memory_overload(
+                    max(-memory_left, 0) / self._global_graph.nodes[task_dst]['max_memory'])
 
         if not constraints_met and not calculate_penalty:
             if deploy:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction
+            return constraints_met, None, max_fraction, available_bandwidth
 
         # scheduling transfer and execution intervals
         if not deploy and task.splittable:
@@ -642,9 +678,10 @@ class ResourceManager:
                 constraints_met = False
                 LOG.debug(f"CONSTRAINTS: max_fraction < 1.0")
         else:
-            transfer_end_time, common_bandwidth, end_time, node_tasks_extended, tasks_schedule, penalty_inc = \
-                self.schedule_transfer_and_execution(task, task_dst, path, cur_time,
-                                                     calculate_penalty=calculate_penalty)
+            transfer_end_time, end_time, taken_bandwidth, \
+                node_tasks_extended, tasks_schedule, penalty_inc = self.schedule_transfer_and_execution(
+                task, task_dst, path, cur_time, bandwidth_fraction=bandwidth_fraction,
+                bandwidth_to_take=bandwidth_to_take, calculate_penalty=calculate_penalty)
             if transfer_end_time is None or end_time is None:
                 constraints_met = False
                 LOG.debug(f"CONSTRAINTS: no path or not schedulable")
@@ -658,7 +695,7 @@ class ResourceManager:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction
+            return constraints_met, None, max_fraction, available_bandwidth
 
         if not constraints_met and deploy:
             LOG.debug(f"DROPPING task {task.task_id}")
@@ -667,8 +704,8 @@ class ResourceManager:
         if deploy and constraints_met:
             # reserving links to transfer task to task_dst
             for elem in path:
-                self.reserve_link_bandwidth(elem, common_bandwidth, transfer_end_time)
-                LOG.debug(f"reserve link ({elem.from_} -> {elem.to_})[{elem.index}] by bw {common_bandwidth} "
+                self.reserve_link_bandwidth(elem, taken_bandwidth, transfer_end_time)
+                LOG.debug(f"reserve link ({elem.from_} -> {elem.to_})[{elem.index}] by bw {taken_bandwidth} "
                           f"at t={cur_time} until {transfer_end_time}")
             # reserving node resources for task execution
             LOG.debug(f"reserve node {task_dst} resources: "
@@ -683,10 +720,10 @@ class ResourceManager:
         if not calculate_penalty:
             penalty = None
         else:
-            LOG.debug(f"total penalty = {penalty}")
+            self._penalty_hist.add_penalty(cur_time, penalty)
         if max_fraction is None:
             max_fraction = 0.
-        return constraints_met, penalty, max_fraction
+        return constraints_met, penalty, max_fraction, available_bandwidth
 
     def update_task_exec_states(self, node: str, cur_time: int,
                                 task_exec_states_extended: dict[str, TaskExecution]):
@@ -704,21 +741,27 @@ class ResourceManager:
                 source, destination
         )
 
-    def calculate_transfer_time(self, task: Task, path: Optional[Path]) -> tuple[Optional[int], int]:
+    def calculate_available_bandwidth(self, path):
         if path is None:
-            return None, 0
+            return 0
         if not path:
-            return 0, 0
-        common_bandwidth = min(
-            [self._global_graph[elem.from_][elem.to_][elem.index]['bandwidth'] -
-             self._global_graph[elem.from_][elem.to_][elem.index]['current_bandwidth']
-             for elem in path])
-        # assert(isinstance(common_bandwidth, int) or np.issubdtype(type(common_bandwidth), int))  # DEBUG
-        if common_bandwidth > 0:
-            transfer_time = ceil(task.size / common_bandwidth)
+            return 0
+        available_bandwidth = min(
+            self._global_graph[elem.from_][elem.to_][elem.index]['bandwidth'] -
+            self._global_graph[elem.from_][elem.to_][elem.index]['current_bandwidth']
+            for elem in path)
+        return available_bandwidth
+
+    def calculate_transfer_time(self, task: Task, taken_bandwidth: int, path: Optional[Path]) -> Optional[int]:
+        if path is None:
+            return None
+        if not path:
+            return 0
+        if taken_bandwidth > 0:
+            transfer_time = ceil(task.size / taken_bandwidth)
         else:
             transfer_time = None
-        return transfer_time, common_bandwidth
+        return transfer_time
 
     def calculate_all_transfer_times(self, task: Task) -> dict[str, tuple[int, Path]]:
         all_paths = self._path_calculator.calculate_all(
@@ -726,7 +769,7 @@ class ResourceManager:
                 task.start_node
         )
         for destination, path in all_paths.items():
-            transfer_time, _ = self.calculate_transfer_time(task, path)
+            transfer_time = self.calculate_transfer_time(task, self.calculate_available_bandwidth(path), path)
             # noinspection PyTypeChecker
             all_paths[destination] = (transfer_time, path)
 

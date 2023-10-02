@@ -4,13 +4,9 @@ import os
 import gin.tf
 import networkx
 import tensorflow as tf
-import logging
 from networkx import diameter as graph_diameter
 
-# from cfn_stand.algorithm.mate.agents.ppo_agent import  PPOAgent
-# from cfn_stand.algorithm.mate.environment.environment import  Environment
-from cfn_stand.algorithm.mate.agents.domain_ppo_agent import IndependentPPOAgent as PPOAgent
-# from cfn_stand.algorithm.mate.agents.domain_ppo_agent import MockPPOAgent as PPOAgent
+from cfn_stand.algorithm.mate.agents.domain_ppo_agent import IndependentPPOAgent, MockPPOAgent
 from cfn_stand.algorithm.mate.environment.domain_environment import IndependentDomainEnvironment as Environment
 from cfn_stand.config import Config
 
@@ -24,6 +20,7 @@ class Runner(object):
                  resource_manager,
                  phi_func,
                  algorithm='PPO',
+                 mock_actor=False,
                  reload_model=False,
                  model_dir='checkpoints/training/gravity_1/PPO_agg_period100/clip0.2/gamma0.95/episode',
                  base_dir='cfn_stand/algorithm/mate/logs',
@@ -55,7 +52,11 @@ class Runner(object):
                 constraints=mate_config.constraints,
                 use_penalty=mate_config.penalty,
         )
-        agent = PPOAgent
+        self.mock_actor = mate_config.mock_actor
+        if not self.mock_actor:
+            agent = IndependentPPOAgent
+        else:
+            agent = MockPPOAgent
         if algorithm == 'PPO':
             self.agent = agent(
                     self.env,

@@ -2,7 +2,7 @@ import os
 import networkx
 import matplotlib.pyplot as plt
 import numpy as np
-from cfn_stand.resource_history import ResourceHistory
+from cfn_stand.resource_history import ResourceHistory, PenaltyHistory
 from logging import getLogger
 from cfn_stand.config import Config
 
@@ -10,8 +10,11 @@ LOG = getLogger(__name__)
 
 class PhiCalculator:
     _all_phi_values: list[float] = list()
+    _all_penalties: list[float] = list()
     _episodes_phi_values: list[tuple[float, list[float]]] = list()
+    _episodes_penalties: list[tuple[float, list[float]]] = list()
     _horizons_phi_values: list[float] = list()
+    _horizons_penalties: list[float] = list()  # in case if we would need to plot something related to penalties
     _plot_number = 0
     _plot_folder = './'
 
@@ -27,22 +30,30 @@ class PhiCalculator:
     def end_episode(cls) -> None:
         try:
             episode_phi_value = cls._horizons_phi_values.pop()
+            episode_penalty = cls._horizons_penalties.pop()
         except IndexError:
             return
         cls._episodes_phi_values.append((episode_phi_value, cls._horizons_phi_values))
+        cls._episodes_penalties.append((episode_penalty, cls._horizons_penalties))
         cls._horizons_phi_values.clear()
+        cls._horizons_penalties.clear()
 
     @classmethod
     def end_iteration_and_plot_graph(cls) -> None:
         phi_values = (phi for phi, _ in cls._episodes_phi_values)
+        penalties = (p for p, _ in cls._episodes_penalties)
         cls._all_phi_values.extend(phi_values)
-        cls.plot_full(all_iterations=False)
+        cls._all_penalties.extend(penalties)
+        cls.plot_full(all_iterations=False)  # not plotting anything related to penalties yet
         cls._episodes_phi_values.clear()
         cls._horizons_phi_values.clear()
+        cls._episodes_penalties.clear()
+        cls._horizons_penalties.clear()
         cls._plot_number = 0
 
     @classmethod
-    def calculate_phi(cls, resource_history: ResourceHistory, time_start: int, time_end: int) -> float:
+    def calculate_phi(cls, resource_history: ResourceHistory, penalty_history: PenaltyHistory,
+                      time_start: int, time_end: int) -> float:
         # calculate phi as it is in problem statement
         nodes = list(resource_history.nodes_capacity.keys())
         n_nodes = len(nodes)
@@ -89,8 +100,14 @@ class PhiCalculator:
             #           f"[{' + '.join(debug_strings[rsrc])}]")
             # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviance_sum[rsrc]:.4f}")
             phi_value += cls._coef_deviations * nodes_deviance_sum[rsrc]
+
+        # subtract all penalties on [time_start, time_end] from phi
+        penalty = penalty_history.penalty_sum(time_start, time_end)
+        phi_value += penalty
+        LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")
         LOG.debug(f"PHI = {phi_value:.4f}")
         cls._horizons_phi_values.append(phi_value)
+        cls._horizons_penalties.append(penalty)
         return phi_value
 
     @classmethod

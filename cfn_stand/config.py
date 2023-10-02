@@ -13,6 +13,7 @@ class MateConfig(BaseModel):
     reward_computation: str
     constraints: str  # options: reward_penalty, zero_prob
     penalty: bool
+    mock_actor: bool = False
     max_part_estimation_steps: int
     min_weight: float
     max_weight: float

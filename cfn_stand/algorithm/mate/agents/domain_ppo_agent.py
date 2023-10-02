@@ -1,6 +1,7 @@
 import csv
 import os
 import random
+import copy
 import gin.tf
 import numpy as np
 import tensorflow as tf
@@ -19,6 +20,8 @@ from typing import Optional
 
 from logging import getLogger
 LOG = getLogger(__name__)
+
+decision_time = 0  # TODO calculate it based on topology
 
 @gin.configurable
 class BaseDomainPPOAgent(object):
@@ -452,9 +455,18 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         horizon_number = 0
         while task:
+            # Modify task so that its start_time now means not its spawn timestamp, but its spawn timestamp + decision
+            # duration, i.e. timestamp when decision about this task is made.
+            # As a result, both getting domain state, checking constraints on domain level, getting hypergraph state,
+            # deploying task are all made based on environment state at the moment "task spawn + decision duration".
+            task = copy.deepcopy(task)
+            task.start_time += decision_time
+            task.max_response -= decision_time
+
             # each domain chooses a node
             chosen_nodes = {}
             max_fractions = {}
+            available_bandwidths = {}
             d_action_numpy = None
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
@@ -465,6 +477,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 max_frac = None
                 for try_num in range(len(logits_numpy)):
                     d_action_numpy = d_action.numpy()  # chosen node idx
+                    # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
                     if not task.splittable:
                         if self.env.check_constraints(task, d_action_numpy, domain_id)[0]:
                             max_frac = 1.
@@ -485,8 +498,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         task_alt.splittable = False
                         LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
                                   f"meets constraints:")
-                        if self.env.check_constraints(task_alt, d_action_numpy, domain_id)[0]:
-                            _, _, max_frac = self.env.check_constraints(task, d_action_numpy, domain_id)
+                        if self.env.check_constraints(task_alt, d_action_numpy, domain_id,
+                                                      bandwidth_fraction=required_frac)[0]:
+                            _, _, max_frac, avail_bw = self.env.check_constraints(task, d_action_numpy, domain_id)
                             break
                         elif try_num < len(logits_numpy) - 1:
                             max_frac = 0.
@@ -496,6 +510,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                             # TODO for now put last node as answer... (bad)
                             break
                 max_fractions[domain_id] = max_frac
+                available_bandwidths[domain_id] = avail_bw
                 chosen_nodes[domain_id] = d_action_numpy
 
                 # save data about this action in domain history
@@ -519,6 +534,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
                 LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
                 reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
+                                                   available_bandwidths=available_bandwidths,
                                                    last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
@@ -639,10 +655,18 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
         horizon_number = 0
         while task:
+            # Modify task so that its start_time now means not its spawn timestamp, but its spawn timestamp + decision
+            # duration, i.e. timestamp when decision about this task is made.
+            # As a result, both getting domain state, checking constraints on domain level, getting hypergraph state,
+            # deploying task are all made based on environment state at the moment "task spawn + decision duration".
+            task = copy.deepcopy(task)
+            task.start_time += decision_time
+            task.max_response -= decision_time
+
             # each domain chooses a node
             chosen_nodes = {}
             max_fractions = {}
-            d_action_numpy = None
+            available_bandwidths = {}
 
             if not task.splittable:
                 assert(task.forced_dst_node != '')
@@ -660,6 +684,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     forced_split[_forced_domain_id] = fraction
                     forced_chosen_nodes[_forced_domain_id] = node
 
+            drop_splittable_task = False
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
@@ -668,6 +693,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
                 logits_numpy = d_logits.numpy()
                 forced_node_idx = None
+                max_fractions[domain_id] = 1.
                 if not task.splittable and domain_id == forced_domain_id:
                     forced_node_idx = self.env.get_node_idx_in_domain(forced_node, domain_id)
                 elif task.splittable and domain_id in forced_chosen_nodes:
@@ -680,14 +706,14 @@ class MockPPOAgent(BaseDomainPPOAgent):
                             logits_numpy[i] = 1.
                     d_action, d_log_prob = self.choose_action(logits_numpy)
                     d_action_numpy = d_action.numpy()
-                    if not task.splittable:
-                        assert self.env.check_constraints(task, d_action_numpy, domain_id)[0]
-                    else:
-                        task_alt = get_task_fraction(task, forced_split[domain_id])
-                        task_alt.splittable = False
-                        assert self.env.check_constraints(task_alt, d_action_numpy, domain_id)[0]
+                    if task.splittable:
+                        _, _, max_frac, avail_bw = self.env.check_constraints(task, d_action_numpy, domain_id)
+                        if max_frac < forced_split[domain_id]:
+                            drop_splittable_task = True
+                        max_fractions[domain_id] = max_frac
+                        available_bandwidths[domain_id] = avail_bw
 
-                max_fractions[domain_id] = 1.
+
                 chosen_nodes[domain_id] = d_action_numpy
 
                 # save data about this action in domain history
@@ -727,7 +753,10 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     domain_idx = self.env.get_domain_idx(domain_id)
                     fractions[domain_idx] = forced_split[domain_id]
                 # fractions = fractions / fractions.sum()
+                if drop_splittable_task:
+                    fractions = None
                 reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
+                                                   available_bandwidths=available_bandwidths,
                                                    last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph

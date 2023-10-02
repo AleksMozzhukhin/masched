@@ -3,6 +3,7 @@ import copy
 import numpy as np
 import itertools
 import sys
+from math import floor
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
@@ -168,7 +169,8 @@ class BaseDomainEnvironment(object):
 
     def compute_reward_measure(self, cur_time, last=False):
         if self.base_reward == 'phi':
-            phi_value = self.phi(self._resource_manager.resource_history, 0, cur_time)
+            phi_value = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
+                                 0, cur_time)
             self.phi_history.append(phi_value)
             return phi_value
         elif self.base_reward == 'fixed':
@@ -178,7 +180,7 @@ class BaseDomainEnvironment(object):
                 return -0.1 if not last else -1
             return 0.1 if not last else 1
 
-    def _compute_reward(self, cur_time, penalty, current_reward_measure=None, last=False):
+    def _compute_reward(self, cur_time, current_reward_measure=None, last=False):
         if current_reward_measure is None:
             current_reward_measure = self.compute_reward_measure(cur_time, last=last)
         if self.reward_computation == 'value':
@@ -192,7 +194,6 @@ class BaseDomainEnvironment(object):
                 bonus = 0 if bonus < 0 else bonus
             reward = self.reward_measure - current_reward_measure + bonus
         self.reward_measure = current_reward_measure
-        reward -= penalty
         return reward
 
     def reset(self):
@@ -229,12 +230,12 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
         """
         task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
         cur_time = task.start_time
-        _, penalty, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
+        _, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
                                                            calculate_penalty=self.use_penalty)
         if not self.use_penalty:
-            penalty = 0
+            penalty = 0.
         hg_state, next_task = self.get_hg_state()
-        reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+        reward = self._compute_reward(cur_time, last=last)
         return hg_state, next_task, reward
 
     def get_hg_state(self):
@@ -257,14 +258,18 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
         self.all_paths: dict[str, tuple[int, Path]] = {}
 
-    def check_constraints(self, task: Task, node_index: int, domain_id: str) -> tuple[bool, int, Optional[float]]:
+    def check_constraints(self, task: Task, node_index: int, domain_id: str,
+                          bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
+            -> tuple[bool, Optional[float], Optional[float], Optional[int]]:
         """
         action_value = destination node for task
-        return: constraints_met (bool), penalty (non-negative integer), max_fraction (if task.splittable)
+        return: constraints_met (bool), penalty, max_fraction (if task.splittable), available bandwidth on path
         """
         node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
         transfer_time, path = self.all_paths[node]
         return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
+                                                  bandwidth_fraction=bandwidth_fraction,
+                                                  bandwidth_to_take=bandwidth_to_take,
                                                   calculate_penalty=False, deploy=False)
 
     def step(self, action_value: int, chosen_nodes: dict[str, int], task: Task, last: bool = False):
@@ -276,30 +281,33 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        _, penalty, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
+        _, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
                                                            calculate_penalty=self.use_penalty)
-        if not self.use_penalty:
-            penalty = 0
-        reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+        if self.use_penalty:
+            LOG.debug(f"total penalty = {penalty}")
+        reward = self._compute_reward(cur_time, last=last)
         task = self.get_next_task()
         return reward, task
 
     def step_split(self, action_values: list[int], chosen_nodes: dict[str, int], task: Task,
-                   fractions: Optional[list[float]], last: bool = False):
+                   fractions: Optional[list[float]],
+                   available_bandwidths: dict[str, int],
+                   last: bool = False):
         """
         action_values = destination domains for task
         """
-        penalty_cant_split = lambda: 1.0
-
-        penalty = 0
+        penalty = 0.
 
         cur_time = task.start_time
         if fractions is not None:
             cpu_parts = divide_int(task.cpu, fractions)
             size_parts = divide_int(task.size, fractions)
-            LOG.debug(
-                f"splitting task {task.task_id} into {fractions}: cpu {task.cpu} -> {cpu_parts}, size {task.size} -> {size_parts}")
-            for action_value, cpu_part, size_part in zip(action_values, cpu_parts, size_parts):
+            LOG.debug(f"splitting task {task.task_id} into {fractions}: cpu {task.cpu} -> {cpu_parts}, "
+                      f"size {task.size} -> {size_parts}")
+            LOG.debug(f"available bandwidths = {available_bandwidths}")
+
+            for action_value, cpu_part, size_part, fraction in zip(
+                    action_values, cpu_parts, size_parts, fractions):
                 if cpu_part == 0:
                     continue
 
@@ -309,21 +317,31 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
                 domain_id = self._resource_manager.domain_sequence[action_value]
                 destination_node_id = chosen_nodes[domain_id]
+                available_bandwidth = available_bandwidths[domain_id]
                 # destination_node_id = chosen_nodes.get(domain_id)
                 # if destination_node_id is None:
                 #     assert(cpu_part == 0)  # DEBUG
                 #     continue
                 destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
                 _, path = self.all_paths[destination_node]
-                constraints_met, cur_penalty, _ = self._resource_manager.deploy_task(
-                    cur_time, task_alt, destination_node, path=path, calculate_penalty=self.use_penalty)
-
+                bw_to_take = floor(available_bandwidth * fraction)
+                constraints_met, cur_penalty, _, _ = self._resource_manager.deploy_task(
+                    cur_time, task_alt, destination_node, path=path, bandwidth_to_take=bw_to_take,
+                    calculate_penalty=self.use_penalty)
                 if self.use_penalty:
                     penalty += cur_penalty
+                    if cur_penalty > 0.:
+                        LOG.debug(f"! added cur_penalty={cur_penalty} for not deploying task {task.task_id} "
+                                  f"fraction {cpu_part/task.cpu} on node {destination_node}")
+            if self.use_penalty:
+                assert(penalty == 0.)
         else:
             if self.use_penalty:
-                penalty += penalty_cant_split()
-        reward = self._compute_reward(cur_time, penalty=penalty, last=last)
+                cur_penalty = self._resource_manager.penalty_cant_split()
+                penalty += cur_penalty
+                self._resource_manager.penalty_history.add_penalty(cur_time, cur_penalty)
+                LOG.debug(f"total penalty = {penalty}")
+        reward = self._compute_reward(cur_time, last=last)
         task = self.get_next_task()
         return reward, task
 

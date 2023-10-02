@@ -6,7 +6,7 @@ iterations: 1
 plot_period: 1000
 
 log_path: ./experiment.log
-log_level: DEBUG
+log_level: INFO
 
 debug_check_cycles: 0
 
@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 1
+  episodes: 2000
   gamma: 0.99
   gae_lambda: 0.95
   reward: phi
