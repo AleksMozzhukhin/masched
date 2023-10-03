@@ -437,6 +437,65 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
+    def _check_domain_candidates(self, task, action, log_prob, logits_numpy, chosen_nodes):
+        new_log_prob = log_prob
+        new_action = action
+        for try_num in range(len(logits_numpy)):
+            new_action_numpy = new_action.numpy()  # chosen domain idx
+            if self.env.check_domain_candidate_constraints(task, new_action_numpy, chosen_nodes):
+                break
+            elif try_num < len(logits_numpy) - 1:
+                logits_numpy[new_action_numpy] = float('-inf')
+                new_action, new_log_prob = self.choose_action(logits_numpy)
+            else:
+                # TODO all nodes failed but we need to put something as an answer
+                #  otherwise there will be less candidates and state will have less items which is not allowed
+                #  also unknown what to put as an action into history so algorithm can learn
+                #  for now just put the last node as an answer... (bad)
+                break
+        return new_action, new_log_prob
+
+    def _check_node_candidates(self, task, domain_id, d_action, d_log_prob, logits_numpy):
+        max_frac = None
+        avail_bw = None
+        new_log_prob = d_log_prob
+        new_action = d_action
+        for try_num in range(len(logits_numpy)):
+            new_action_numpy = new_action.numpy()  # chosen node idx
+            # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
+            if not task.splittable:
+                if self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)[0]:
+                    max_frac = 1.
+                    break
+                elif try_num < len(logits_numpy) - 1:
+                    max_frac = 0.
+                    logits_numpy[new_action_numpy] = float('-inf')
+                    new_action, new_log_prob = self.choose_action(logits_numpy)
+                else:
+                    # TODO all nodes failed but we need to put something as an answer
+                    #  otherwise there will be less candidates and state will have less items which is not allowed
+                    #  also unknown what to put as an action into history so algorithm can learn
+                    #  for now just put the last node as an answer... (bad)
+                    break
+            else:
+                required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ...
+                task_alt = get_task_fraction(task, required_frac)
+                task_alt.splittable = False
+                LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
+                          f"meets constraints:")
+                if self.env.check_node_candidate_constraints(task_alt, new_action_numpy, domain_id,
+                                                             bandwidth_fraction=required_frac)[0]:
+                    _, _, max_frac, avail_bw = self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)
+                    break
+                elif try_num < len(logits_numpy) - 1:
+                    max_frac = 0.
+                    logits_numpy[new_action_numpy] = float('-inf')
+                    new_action, new_log_prob = self.choose_action(logits_numpy)
+                else:
+                    # TODO for now put last node as answer... (bad)
+                    break
+        return new_action, new_log_prob, max_frac, avail_bw
+
     def run_episode(self):
         self.env.reset()
         n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
@@ -467,52 +526,16 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             chosen_nodes = {}
             max_fractions = {}
             available_bandwidths = {}
-            d_action_numpy = None
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
-                logits_numpy = d_logits.numpy()
-                max_frac = None
-                avail_bw = None
-                for try_num in range(len(logits_numpy)):
-                    d_action_numpy = d_action.numpy()  # chosen node idx
-                    # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
-                    if not task.splittable:
-                        if self.env.check_constraints(task, d_action_numpy, domain_id)[0]:
-                            max_frac = 1.
-                            break
-                        elif try_num < len(logits_numpy) - 1:
-                            max_frac = 0.
-                            logits_numpy[d_action_numpy] = float('-inf')
-                            d_action, d_log_prob = self.choose_action(logits_numpy)
-                        else:
-                            # TODO all nodes failed but we need to put something as an answer
-                            #  otherwise there will be less candidates and state will have less items which is not allowed
-                            #  also unknown what to put as an action into history so algorithm can learn
-                            #  for now just put the last node as an answer... (bad)
-                            break
-                    else:
-                        required_frac = min(1.5 / self.env.number_of_domains(), 1.) # 2. / ...
-                        task_alt = get_task_fraction(task, required_frac)
-                        task_alt.splittable = False
-                        LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
-                                  f"meets constraints:")
-                        if self.env.check_constraints(task_alt, d_action_numpy, domain_id,
-                                                      bandwidth_fraction=required_frac)[0]:
-                            _, _, max_frac, avail_bw = self.env.check_constraints(task, d_action_numpy, domain_id)
-                            break
-                        elif try_num < len(logits_numpy) - 1:
-                            max_frac = 0.
-                            logits_numpy[d_action_numpy] = float('-inf')
-                            d_action, d_log_prob = self.choose_action(logits_numpy)
-                        else:
-                            # TODO for now put last node as answer... (bad)
-                            break
+                d_action, d_log_prob, max_frac, avail_bw = self._check_node_candidates(
+                        task, domain_id, d_action, d_log_prob, d_logits.numpy())
                 max_fractions[domain_id] = max_frac
                 available_bandwidths[domain_id] = avail_bw
-                chosen_nodes[domain_id] = d_action_numpy
+                chosen_nodes[domain_id] = d_action.numpy()  # chosen node index
 
                 # save data about this action in domain history
                 states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
@@ -525,9 +548,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()  # chosen candidate index
             if not task.splittable:
-                reward, task = self.env.step(action_numpy, chosen_nodes, task, last=(horizon_number == n_tasks - 1))
+                action, log_prob = self._check_domain_candidates(task, action, log_prob, logits.numpy(), chosen_nodes)
+                reward, task = self.env.step(action.numpy(), chosen_nodes, task, last=(horizon_number == n_tasks - 1))
             else:
                 # assert(abs(sum(raw_probs) - 1.) <= 1e-5)  # DEBUG
                 raw_probs_numpy = np.array([float(x.numpy()) for x in raw_probs])
@@ -709,7 +732,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     d_action, d_log_prob = self.choose_action(logits_numpy)
                     d_action_numpy = d_action.numpy()
                     if task.splittable:
-                        _, _, max_frac, avail_bw = self.env.check_constraints(task, d_action_numpy, domain_id)
+                        _, _, max_frac, avail_bw = self.env.check_node_candidate_constraints(task, d_action_numpy, domain_id)
                         if max_frac < forced_split[domain_id]:
                             drop_splittable_task = True
                         max_fractions[domain_id] = max_frac

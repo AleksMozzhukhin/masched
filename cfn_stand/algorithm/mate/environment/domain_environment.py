@@ -259,8 +259,22 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.all_paths: dict[str, tuple[int, Path]] = {}
         self.all_end_times: dict[str, int] = {}
 
-    def check_constraints(self, task: Task, node_index: int, domain_id: str,
-                          bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
+    def check_domain_candidate_constraints(self, task: Task, domain_index: int, chosen_nodes: dict[str, int]) -> bool:
+        """
+        domain_index = destination domain for task
+        return: constraints_met (bool), penalty, max_fraction (if task.splittable), available bandwidth on path
+        """
+        domain_id = self._resource_manager.domain_sequence[domain_index]
+        destination_node_id = chosen_nodes[domain_id]
+        destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
+        _, path = self.all_paths[destination_node]
+        cur_time = task.start_time
+        schedulable, _, _, _ = self._resource_manager.deploy_task(
+                cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
+        return schedulable
+
+    def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
+                                         bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
             -> tuple[bool, Optional[float], Optional[float], Optional[int]]:
         """
         action_value = destination node for task
