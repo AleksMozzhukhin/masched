@@ -242,19 +242,19 @@ class ResourceManager:
                 if not edge_path:
                     continue
 
-                # minimum bandwidth on the path
+                # minimum total bandwidth on the path
                 min_bw = None
                 for elem in edge_path:
-                    bw = domain_graph.edges[elem.from_, elem.to_, elem.index]['current_bandwidth']
+                    bw = domain_graph.edges[elem.from_, elem.to_, elem.index]['bandwidth']
                     if min_bw is None or bw < min_bw:
                         min_bw = bw
 
                 try:
                     edge_data = self._transit_graph.edges[start, end, 0]
                 except KeyError:
-                    self._transit_graph.add_edge(start, end, key=0, link_traffic=min_bw, reference=edge_path)
+                    self._transit_graph.add_edge(start, end, key=0, bandwidth=min_bw, reference=edge_path)
                 else:
-                    edge_data['current_bandwidth'] = min_bw
+                    edge_data['bandwidth'] = min_bw
                     edge_data['reference'] = edge_path
 
     def initialize_topology(self, topology: networkx.MultiDiGraph) -> None:
@@ -775,6 +775,19 @@ class ResourceManager:
 
         # noinspection PyTypeChecker
         return all_paths
+
+    def calculate_all_end_times(
+                self, task: Task, all_paths: dict[str, tuple[int, list[GraphPathElement]]]) -> dict[str, int]:
+        end_times = {}
+        for node in self._global_node_sequence:
+            _, path = all_paths[node]
+            _, _, end_time, _, _, _ = self.schedule_transfer_and_execution(
+                    task, node, path, task.start_time, calculate_penalty=False)
+            if end_time is None:
+                end_times[node] = task.start_time + task.max_response + 1  # TODO something better?
+            else:
+                end_times[node] = end_time
+        return end_times
 
     def perform_events(self, current_time) -> None:
         while len(self._events.events) > 0 and self._events.events[0].t <= current_time:

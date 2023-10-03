@@ -425,7 +425,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=2)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
@@ -433,7 +433,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         self.hg_critic.build()
         self.domain_critics = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=2)
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
@@ -625,7 +625,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=2)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
@@ -633,7 +633,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
         self.hg_critic.build()
         self.domain_critics = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=3)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=2)
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 

@@ -257,6 +257,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
     def __init__(self, *args, **kwargs):
         super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
         self.all_paths: dict[str, tuple[int, Path]] = {}
+        self.all_end_times: dict[str, int] = {}
 
     def check_constraints(self, task: Task, node_index: int, domain_id: str,
                           bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
@@ -351,11 +352,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             chosen_node_index = chosen_nodes[domain_id]
             chosen_node = self._resource_manager.domain_node_sequence(domain_id)[chosen_node_index]
             transfer_time, _ = self.all_paths[chosen_node]
-            deadline = self._resource_manager.get_node_earliest_deadline(chosen_node, task.start_time)
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
             max_frac = max_fractions[domain_id]
-            hg_state.extend((int(transfer_time), int(deadline), int(max_frac * 1000)))
+            hg_state.extend((int(transfer_time), int(self.all_end_times[chosen_node]), int(max_frac * 1000)))
         return np.fromiter(hg_state, dtype=np.int64)
 
     def get_next_task(self):
@@ -363,16 +363,15 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         if task:
             self._resource_manager.perform_events(task.start_time)
             self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
+            self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
         domain_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
-        domain_graph = self._resource_manager.get_domain_graph(domain_id)
         for node in self._resource_manager.domain_node_sequence(domain_id):
             transfer_time, _ = self.all_paths[node]
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
-            deadline = self._resource_manager.get_node_earliest_deadline(node, task.start_time)
-            domain_state.extend((int(domain_graph.nodes[node]['memory']), int(transfer_time), int(deadline)))
+            domain_state.extend((int(transfer_time), int(self.all_end_times[node])))
         return np.fromiter(domain_state, dtype=np.int64)
 
