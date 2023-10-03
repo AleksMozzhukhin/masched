@@ -1,0 +1,5742 @@
+[
+{
+        "start_node": "20",
+        "start_time": 0,
+        "max_response": 2598,
+        "cpu": 49930347,
+        "memory": 25324,
+        "size": 2101247,
+        "splittable": false,
+        "task_id": "109"
+},
+{
+        "start_node": "35",
+        "start_time": 4,
+        "max_response": 2540,
+        "cpu": 45796726,
+        "memory": 33504,
+        "size": 1385349,
+        "splittable": false,
+        "task_id": "556"
+},
+{
+        "start_node": "8",
+        "start_time": 8,
+        "max_response": 2491,
+        "cpu": 78901155,
+        "memory": 20608,
+        "size": 1864791,
+        "splittable": false,
+        "task_id": "466"
+},
+{
+        "start_node": "44",
+        "start_time": 8,
+        "max_response": 2493,
+        "cpu": 45202210,
+        "memory": 27188,
+        "size": 1687777,
+        "splittable": false,
+        "task_id": "123"
+},
+{
+        "start_node": "22",
+        "start_time": 13,
+        "max_response": 2435,
+        "cpu": 48645151,
+        "memory": 29940,
+        "size": 1735248,
+        "splittable": false,
+        "task_id": "522"
+},
+{
+        "start_node": "93",
+        "start_time": 14,
+        "max_response": 2431,
+        "cpu": 63191716,
+        "memory": 30906,
+        "size": 1184051,
+        "splittable": false,
+        "task_id": "391"
+},
+{
+        "start_node": "40",
+        "start_time": 16,
+        "max_response": 2395,
+        "cpu": 51046815,
+        "memory": 28690,
+        "size": 1951833,
+        "splittable": false,
+        "task_id": "5"
+},
+{
+        "start_node": "122",
+        "start_time": 16,
+        "max_response": 2402,
+        "cpu": 57920106,
+        "memory": 28284,
+        "size": 1033645,
+        "splittable": false,
+        "task_id": "143"
+},
+{
+        "start_node": "79",
+        "start_time": 19,
+        "max_response": 2365,
+        "cpu": 69096244,
+        "memory": 19713,
+        "size": 2157611,
+        "splittable": false,
+        "task_id": "319"
+},
+{
+        "start_node": "76",
+        "start_time": 19,
+        "max_response": 2371,
+        "cpu": 46771734,
+        "memory": 33932,
+        "size": 1829594,
+        "splittable": false,
+        "task_id": "152"
+},
+{
+        "start_node": "47",
+        "start_time": 20,
+        "max_response": 2355,
+        "cpu": 67191797,
+        "memory": 30615,
+        "size": 1316138,
+        "splittable": false,
+        "task_id": "552"
+},
+{
+        "start_node": "90",
+        "start_time": 24,
+        "max_response": 2311,
+        "cpu": 60025871,
+        "memory": 29471,
+        "size": 1442845,
+        "splittable": false,
+        "task_id": "357"
+},
+{
+        "start_node": "18",
+        "start_time": 26,
+        "max_response": 2284,
+        "cpu": 71699622,
+        "memory": 18360,
+        "size": 1606205,
+        "splittable": false,
+        "task_id": "395"
+},
+{
+        "start_node": "43",
+        "start_time": 27,
+        "max_response": 2269,
+        "cpu": 67434684,
+        "memory": 27444,
+        "size": 2250693,
+        "splittable": false,
+        "task_id": "296"
+},
+{
+        "start_node": "21",
+        "start_time": 28,
+        "max_response": 2253,
+        "cpu": 38547909,
+        "memory": 29656,
+        "size": 1125797,
+        "splittable": false,
+        "task_id": "400"
+},
+{
+        "start_node": "3",
+        "start_time": 28,
+        "max_response": 2258,
+        "cpu": 68038823,
+        "memory": 31520,
+        "size": 1070373,
+        "splittable": false,
+        "task_id": "191"
+},
+{
+        "start_node": "80",
+        "start_time": 29,
+        "max_response": 2239,
+        "cpu": 62170096,
+        "memory": 27394,
+        "size": 2104429,
+        "splittable": false,
+        "task_id": "414"
+},
+{
+        "start_node": "22",
+        "start_time": 29,
+        "max_response": 2246,
+        "cpu": 66807701,
+        "memory": 18864,
+        "size": 2056803,
+        "splittable": false,
+        "task_id": "212"
+},
+{
+        "start_node": "8",
+        "start_time": 29,
+        "max_response": 2247,
+        "cpu": 74416117,
+        "memory": 25161,
+        "size": 2294100,
+        "splittable": false,
+        "task_id": "131"
+},
+{
+        "start_node": "98",
+        "start_time": 30,
+        "max_response": 2227,
+        "cpu": 52889546,
+        "memory": 35352,
+        "size": 2026214,
+        "splittable": false,
+        "task_id": "301"
+},
+{
+        "start_node": "0",
+        "start_time": 30,
+        "max_response": 2230,
+        "cpu": 56840382,
+        "memory": 35136,
+        "size": 1803941,
+        "splittable": false,
+        "task_id": "29"
+},
+{
+        "start_node": "2",
+        "start_time": 31,
+        "max_response": 2216,
+        "cpu": 38994270,
+        "memory": 21292,
+        "size": 1540883,
+        "splittable": false,
+        "task_id": "305"
+},
+{
+        "start_node": "35",
+        "start_time": 31,
+        "max_response": 2218,
+        "cpu": 59000970,
+        "memory": 25529,
+        "size": 1943931,
+        "splittable": false,
+        "task_id": "499"
+},
+{
+        "start_node": "113",
+        "start_time": 31,
+        "max_response": 2226,
+        "cpu": 73746506,
+        "memory": 22234,
+        "size": 1782452,
+        "splittable": false,
+        "task_id": "259"
+},
+{
+        "start_node": "22",
+        "start_time": 32,
+        "max_response": 2210,
+        "cpu": 54336157,
+        "memory": 27598,
+        "size": 1486496,
+        "splittable": false,
+        "task_id": "127"
+},
+{
+        "start_node": "10",
+        "start_time": 32,
+        "max_response": 2210,
+        "cpu": 52286233,
+        "memory": 29151,
+        "size": 1215423,
+        "splittable": false,
+        "task_id": "92"
+},
+{
+        "start_node": "78",
+        "start_time": 32,
+        "max_response": 2212,
+        "cpu": 57305889,
+        "memory": 26448,
+        "size": 2220635,
+        "splittable": false,
+        "task_id": "479"
+},
+{
+        "start_node": "46",
+        "start_time": 32,
+        "max_response": 2214,
+        "cpu": 54338109,
+        "memory": 30504,
+        "size": 1404398,
+        "splittable": false,
+        "task_id": "44"
+},
+{
+        "start_node": "91",
+        "start_time": 33,
+        "max_response": 2202,
+        "cpu": 45016035,
+        "memory": 23863,
+        "size": 1600192,
+        "splittable": false,
+        "task_id": "105"
+},
+{
+        "start_node": "23",
+        "start_time": 34,
+        "max_response": 2186,
+        "cpu": 62092405,
+        "memory": 27516,
+        "size": 1568039,
+        "splittable": false,
+        "task_id": "78"
+},
+{
+        "start_node": "13",
+        "start_time": 35,
+        "max_response": 2179,
+        "cpu": 63760172,
+        "memory": 32854,
+        "size": 1319312,
+        "splittable": false,
+        "task_id": "199"
+},
+{
+        "start_node": "73",
+        "start_time": 36,
+        "max_response": 2163,
+        "cpu": 64200252,
+        "memory": 20118,
+        "size": 2463560,
+        "splittable": false,
+        "task_id": "176"
+},
+{
+        "start_node": "47",
+        "start_time": 36,
+        "max_response": 2166,
+        "cpu": 42492643,
+        "memory": 34706,
+        "size": 2086580,
+        "splittable": false,
+        "task_id": "135"
+},
+{
+        "start_node": "9",
+        "start_time": 37,
+        "max_response": 2143,
+        "cpu": 58797344,
+        "memory": 34298,
+        "size": 1814132,
+        "splittable": false,
+        "task_id": "409"
+},
+{
+        "start_node": "59",
+        "start_time": 38,
+        "max_response": 2132,
+        "cpu": 68138589,
+        "memory": 23572,
+        "size": 1873627,
+        "splittable": false,
+        "task_id": "386"
+},
+{
+        "start_node": "87",
+        "start_time": 41,
+        "max_response": 2103,
+        "cpu": 56209556,
+        "memory": 27070,
+        "size": 1778138,
+        "splittable": false,
+        "task_id": "508"
+},
+{
+        "start_node": "24",
+        "start_time": 45,
+        "max_response": 2050,
+        "cpu": 66535865,
+        "memory": 33444,
+        "size": 2126087,
+        "splittable": false,
+        "task_id": "560"
+},
+{
+        "start_node": "118",
+        "start_time": 46,
+        "max_response": 2036,
+        "cpu": 55065771,
+        "memory": 32552,
+        "size": 1487524,
+        "splittable": false,
+        "task_id": "63"
+},
+{
+        "start_node": "28",
+        "start_time": 46,
+        "max_response": 2036,
+        "cpu": 62079197,
+        "memory": 19735,
+        "size": 1679562,
+        "splittable": false,
+        "task_id": "332"
+},
+{
+        "start_node": "44",
+        "start_time": 47,
+        "max_response": 2025,
+        "cpu": 43303170,
+        "memory": 25353,
+        "size": 2369004,
+        "splittable": false,
+        "task_id": "451"
+},
+{
+        "start_node": "47",
+        "start_time": 47,
+        "max_response": 2030,
+        "cpu": 52856723,
+        "memory": 22618,
+        "size": 1059327,
+        "splittable": false,
+        "task_id": "204"
+},
+{
+        "start_node": "2",
+        "start_time": 47,
+        "max_response": 2033,
+        "cpu": 55200201,
+        "memory": 19348,
+        "size": 2283554,
+        "splittable": false,
+        "task_id": "250"
+},
+{
+        "start_node": "16",
+        "start_time": 48,
+        "max_response": 2012,
+        "cpu": 43854211,
+        "memory": 19476,
+        "size": 1506134,
+        "splittable": false,
+        "task_id": "292"
+},
+{
+        "start_node": "122",
+        "start_time": 48,
+        "max_response": 2016,
+        "cpu": 47650284,
+        "memory": 31050,
+        "size": 1633489,
+        "splittable": false,
+        "task_id": "118"
+},
+{
+        "start_node": "63",
+        "start_time": 48,
+        "max_response": 2018,
+        "cpu": 36275550,
+        "memory": 28070,
+        "size": 1310925,
+        "splittable": false,
+        "task_id": "222"
+},
+{
+        "start_node": "61",
+        "start_time": 48,
+        "max_response": 2020,
+        "cpu": 58526235,
+        "memory": 32202,
+        "size": 1558817,
+        "splittable": false,
+        "task_id": "327"
+},
+{
+        "start_node": "87",
+        "start_time": 50,
+        "max_response": 1993,
+        "cpu": 56836683,
+        "memory": 29298,
+        "size": 2433307,
+        "splittable": false,
+        "task_id": "512"
+},
+{
+        "start_node": "41",
+        "start_time": 50,
+        "max_response": 1994,
+        "cpu": 54340046,
+        "memory": 35143,
+        "size": 1508938,
+        "splittable": false,
+        "task_id": "208"
+},
+{
+        "start_node": "33",
+        "start_time": 52,
+        "max_response": 1971,
+        "cpu": 40184022,
+        "memory": 20352,
+        "size": 2469822,
+        "splittable": false,
+        "task_id": "53"
+},
+{
+        "start_node": "101",
+        "start_time": 53,
+        "max_response": 1961,
+        "cpu": 46680434,
+        "memory": 27903,
+        "size": 1300657,
+        "splittable": false,
+        "task_id": "372"
+},
+{
+        "start_node": "75",
+        "start_time": 54,
+        "max_response": 1939,
+        "cpu": 47837373,
+        "memory": 33581,
+        "size": 2005462,
+        "splittable": false,
+        "task_id": "58"
+},
+{
+        "start_node": "8",
+        "start_time": 54,
+        "max_response": 1940,
+        "cpu": 47571073,
+        "memory": 30458,
+        "size": 2088163,
+        "splittable": false,
+        "task_id": "436"
+},
+{
+        "start_node": "88",
+        "start_time": 54,
+        "max_response": 1942,
+        "cpu": 52191327,
+        "memory": 21227,
+        "size": 1176450,
+        "splittable": false,
+        "task_id": "166"
+},
+{
+        "start_node": "72",
+        "start_time": 57,
+        "max_response": 1910,
+        "cpu": 52708179,
+        "memory": 28305,
+        "size": 1223478,
+        "splittable": false,
+        "task_id": "237"
+},
+{
+        "start_node": "54",
+        "start_time": 59,
+        "max_response": 1882,
+        "cpu": 40106809,
+        "memory": 32530,
+        "size": 1969096,
+        "splittable": false,
+        "task_id": "564"
+},
+{
+        "start_node": "65",
+        "start_time": 59,
+        "max_response": 1890,
+        "cpu": 45784059,
+        "memory": 31498,
+        "size": 1236950,
+        "splittable": false,
+        "task_id": "73"
+},
+{
+        "start_node": "92",
+        "start_time": 60,
+        "max_response": 1866,
+        "cpu": 46378928,
+        "memory": 22680,
+        "size": 2186726,
+        "splittable": false,
+        "task_id": "310"
+},
+{
+        "start_node": "95",
+        "start_time": 60,
+        "max_response": 1873,
+        "cpu": 39794444,
+        "memory": 23004,
+        "size": 2102395,
+        "splittable": false,
+        "task_id": "367"
+},
+{
+        "start_node": "110",
+        "start_time": 61,
+        "max_response": 1858,
+        "cpu": 37074730,
+        "memory": 34208,
+        "size": 2294289,
+        "splittable": false,
+        "task_id": "542"
+},
+{
+        "start_node": "109",
+        "start_time": 61,
+        "max_response": 1862,
+        "cpu": 45658347,
+        "memory": 33022,
+        "size": 2261742,
+        "splittable": false,
+        "task_id": "227"
+},
+{
+        "start_node": "23",
+        "start_time": 61,
+        "max_response": 1868,
+        "cpu": 49076150,
+        "memory": 26877,
+        "size": 1247967,
+        "splittable": false,
+        "task_id": "25"
+},
+{
+        "start_node": "108",
+        "start_time": 62,
+        "max_response": 1844,
+        "cpu": 45719505,
+        "memory": 20205,
+        "size": 1861516,
+        "splittable": false,
+        "task_id": "246"
+},
+{
+        "start_node": "59",
+        "start_time": 62,
+        "max_response": 1845,
+        "cpu": 48013010,
+        "memory": 33039,
+        "size": 2239346,
+        "splittable": false,
+        "task_id": "537"
+},
+{
+        "start_node": "64",
+        "start_time": 62,
+        "max_response": 1845,
+        "cpu": 52590671,
+        "memory": 18092,
+        "size": 2278359,
+        "splittable": false,
+        "task_id": "441"
+},
+{
+        "start_node": "32",
+        "start_time": 64,
+        "max_response": 1829,
+        "cpu": 55875245,
+        "memory": 32807,
+        "size": 1264216,
+        "splittable": false,
+        "task_id": "405"
+},
+{
+        "start_node": "22",
+        "start_time": 65,
+        "max_response": 1816,
+        "cpu": 57124605,
+        "memory": 32808,
+        "size": 1503037,
+        "splittable": false,
+        "task_id": "254"
+},
+{
+        "start_node": "23",
+        "start_time": 66,
+        "max_response": 1805,
+        "cpu": 36323078,
+        "memory": 30213,
+        "size": 1321430,
+        "splittable": false,
+        "task_id": "323"
+},
+{
+        "start_node": "56",
+        "start_time": 66,
+        "max_response": 1806,
+        "cpu": 38944192,
+        "memory": 28932,
+        "size": 1990750,
+        "splittable": false,
+        "task_id": "263"
+},
+{
+        "start_node": "73",
+        "start_time": 67,
+        "max_response": 1781,
+        "cpu": 35416899,
+        "memory": 33236,
+        "size": 1909481,
+        "splittable": false,
+        "task_id": "272"
+},
+{
+        "start_node": "31",
+        "start_time": 67,
+        "max_response": 1788,
+        "cpu": 30877690,
+        "memory": 28629,
+        "size": 1489942,
+        "splittable": false,
+        "task_id": "531"
+},
+{
+        "start_node": "70",
+        "start_time": 67,
+        "max_response": 1792,
+        "cpu": 36269463,
+        "memory": 25330,
+        "size": 1752259,
+        "splittable": false,
+        "task_id": "569"
+},
+{
+        "start_node": "49",
+        "start_time": 67,
+        "max_response": 1795,
+        "cpu": 49036367,
+        "memory": 32515,
+        "size": 1783893,
+        "splittable": false,
+        "task_id": "337"
+},
+{
+        "start_node": "73",
+        "start_time": 68,
+        "max_response": 1778,
+        "cpu": 45693612,
+        "memory": 24233,
+        "size": 1994339,
+        "splittable": false,
+        "task_id": "217"
+},
+{
+        "start_node": "50",
+        "start_time": 68,
+        "max_response": 1784,
+        "cpu": 36066396,
+        "memory": 33975,
+        "size": 1066103,
+        "splittable": false,
+        "task_id": "470"
+},
+{
+        "start_node": "19",
+        "start_time": 69,
+        "max_response": 1768,
+        "cpu": 31293358,
+        "memory": 28641,
+        "size": 1388690,
+        "splittable": false,
+        "task_id": "342"
+},
+{
+        "start_node": "99",
+        "start_time": 69,
+        "max_response": 1770,
+        "cpu": 46463498,
+        "memory": 20457,
+        "size": 1925855,
+        "splittable": false,
+        "task_id": "161"
+},
+{
+        "start_node": "56",
+        "start_time": 72,
+        "max_response": 1734,
+        "cpu": 53875862,
+        "memory": 19907,
+        "size": 2098174,
+        "splittable": false,
+        "task_id": "474"
+},
+{
+        "start_node": "110",
+        "start_time": 73,
+        "max_response": 1722,
+        "cpu": 39139309,
+        "memory": 30001,
+        "size": 1024486,
+        "splittable": false,
+        "task_id": "268"
+},
+{
+        "start_node": "58",
+        "start_time": 74,
+        "max_response": 1701,
+        "cpu": 53136206,
+        "memory": 19455,
+        "size": 1576847,
+        "splittable": false,
+        "task_id": "418"
+},
+{
+        "start_node": "65",
+        "start_time": 76,
+        "max_response": 1677,
+        "cpu": 33408813,
+        "memory": 24462,
+        "size": 1162208,
+        "splittable": false,
+        "task_id": "139"
+},
+{
+        "start_node": "48",
+        "start_time": 76,
+        "max_response": 1682,
+        "cpu": 33471554,
+        "memory": 25115,
+        "size": 2362677,
+        "splittable": false,
+        "task_id": "427"
+},
+{
+        "start_node": "43",
+        "start_time": 76,
+        "max_response": 1686,
+        "cpu": 38105597,
+        "memory": 31791,
+        "size": 1332957,
+        "splittable": false,
+        "task_id": "456"
+},
+{
+        "start_node": "63",
+        "start_time": 80,
+        "max_response": 1634,
+        "cpu": 27265522,
+        "memory": 19665,
+        "size": 1227674,
+        "splittable": false,
+        "task_id": "484"
+},
+{
+        "start_node": "4",
+        "start_time": 81,
+        "max_response": 1617,
+        "cpu": 28369679,
+        "memory": 34011,
+        "size": 1727854,
+        "splittable": false,
+        "task_id": "347"
+},
+{
+        "start_node": "89",
+        "start_time": 81,
+        "max_response": 1617,
+        "cpu": 28137386,
+        "memory": 35251,
+        "size": 2362985,
+        "splittable": false,
+        "task_id": "20"
+},
+{
+        "start_node": "19",
+        "start_time": 81,
+        "max_response": 1620,
+        "cpu": 38442968,
+        "memory": 27992,
+        "size": 1512531,
+        "splittable": false,
+        "task_id": "156"
+},
+{
+        "start_node": "7",
+        "start_time": 81,
+        "max_response": 1622,
+        "cpu": 39702488,
+        "memory": 22406,
+        "size": 2424593,
+        "splittable": false,
+        "task_id": "100"
+},
+{
+        "start_node": "74",
+        "start_time": 82,
+        "max_response": 1608,
+        "cpu": 27388774,
+        "memory": 24732,
+        "size": 2068518,
+        "splittable": false,
+        "task_id": "287"
+},
+{
+        "start_node": "63",
+        "start_time": 83,
+        "max_response": 1593,
+        "cpu": 50551382,
+        "memory": 35073,
+        "size": 1061658,
+        "splittable": false,
+        "task_id": "277"
+},
+{
+        "start_node": "60",
+        "start_time": 83,
+        "max_response": 1599,
+        "cpu": 52149428,
+        "memory": 34824,
+        "size": 1916757,
+        "splittable": false,
+        "task_id": "494"
+},
+{
+        "start_node": "9",
+        "start_time": 83,
+        "max_response": 1602,
+        "cpu": 32896537,
+        "memory": 18354,
+        "size": 1651436,
+        "splittable": false,
+        "task_id": "181"
+},
+{
+        "start_node": "51",
+        "start_time": 87,
+        "max_response": 1545,
+        "cpu": 50737602,
+        "memory": 23083,
+        "size": 1185961,
+        "splittable": false,
+        "task_id": "96"
+},
+{
+        "start_node": "115",
+        "start_time": 87,
+        "max_response": 1555,
+        "cpu": 26562703,
+        "memory": 30962,
+        "size": 1370448,
+        "splittable": false,
+        "task_id": "547"
+},
+{
+        "start_node": "35",
+        "start_time": 90,
+        "max_response": 1513,
+        "cpu": 45927101,
+        "memory": 20555,
+        "size": 1198546,
+        "splittable": false,
+        "task_id": "382"
+},
+{
+        "start_node": "52",
+        "start_time": 91,
+        "max_response": 1501,
+        "cpu": 29607595,
+        "memory": 21228,
+        "size": 2181078,
+        "splittable": false,
+        "task_id": "39"
+},
+{
+        "start_node": "62",
+        "start_time": 92,
+        "max_response": 1483,
+        "cpu": 36110806,
+        "memory": 30491,
+        "size": 1891811,
+        "splittable": false,
+        "task_id": "503"
+},
+{
+        "start_node": "122",
+        "start_time": 92,
+        "max_response": 1485,
+        "cpu": 44700098,
+        "memory": 28390,
+        "size": 1993454,
+        "splittable": false,
+        "task_id": "113"
+},
+{
+        "start_node": "28",
+        "start_time": 93,
+        "max_response": 1473,
+        "cpu": 43885243,
+        "memory": 31246,
+        "size": 2155711,
+        "splittable": false,
+        "task_id": "517"
+},
+{
+        "start_node": "62",
+        "start_time": 93,
+        "max_response": 1473,
+        "cpu": 37802645,
+        "memory": 23236,
+        "size": 1687651,
+        "splittable": false,
+        "task_id": "352"
+},
+{
+        "start_node": "56",
+        "start_time": 93,
+        "max_response": 1474,
+        "cpu": 27025624,
+        "memory": 28566,
+        "size": 2428601,
+        "splittable": false,
+        "task_id": "147"
+},
+{
+        "start_node": "16",
+        "start_time": 94,
+        "max_response": 1459,
+        "cpu": 42249674,
+        "memory": 34448,
+        "size": 2073548,
+        "splittable": false,
+        "task_id": "232"
+},
+{
+        "start_node": "120",
+        "start_time": 94,
+        "max_response": 1464,
+        "cpu": 25294028,
+        "memory": 30240,
+        "size": 1619766,
+        "splittable": false,
+        "task_id": "195"
+},
+{
+        "start_node": "99",
+        "start_time": 94,
+        "max_response": 1466,
+        "cpu": 46079631,
+        "memory": 30138,
+        "size": 1220263,
+        "splittable": false,
+        "task_id": "186"
+},
+{
+        "start_node": "80",
+        "start_time": 94,
+        "max_response": 1468,
+        "cpu": 48594575,
+        "memory": 33289,
+        "size": 2218075,
+        "splittable": false,
+        "task_id": "82"
+},
+{
+        "start_node": "23",
+        "start_time": 94,
+        "max_response": 1469,
+        "cpu": 44192562,
+        "memory": 18025,
+        "size": 2041708,
+        "splittable": false,
+        "task_id": "314"
+},
+{
+        "start_node": "55",
+        "start_time": 96,
+        "max_response": 1445,
+        "cpu": 41491094,
+        "memory": 34583,
+        "size": 1655729,
+        "splittable": false,
+        "task_id": "526"
+},
+{
+        "start_node": "71",
+        "start_time": 97,
+        "max_response": 1425,
+        "cpu": 32924769,
+        "memory": 28399,
+        "size": 1990740,
+        "splittable": false,
+        "task_id": "10"
+},
+{
+        "start_node": "0",
+        "start_time": 99,
+        "max_response": 1398,
+        "cpu": 31394056,
+        "memory": 24121,
+        "size": 2413916,
+        "splittable": false,
+        "task_id": "241"
+},
+{
+        "start_node": "47",
+        "start_time": 99,
+        "max_response": 1407,
+        "cpu": 29355308,
+        "memory": 31122,
+        "size": 1869154,
+        "splittable": false,
+        "task_id": "446"
+},
+{
+        "start_node": "37",
+        "start_time": 100,
+        "max_response": 1389,
+        "cpu": 33411899,
+        "memory": 35394,
+        "size": 2170482,
+        "splittable": false,
+        "task_id": "87"
+},
+{
+        "start_node": "87",
+        "start_time": 100,
+        "max_response": 1397,
+        "cpu": 24867235,
+        "memory": 33029,
+        "size": 2354372,
+        "splittable": false,
+        "task_id": "489"
+},
+{
+        "start_node": "95",
+        "start_time": 101,
+        "max_response": 1378,
+        "cpu": 33849941,
+        "memory": 32213,
+        "size": 2211044,
+        "splittable": false,
+        "task_id": "461"
+},
+{
+        "start_node": "80",
+        "start_time": 101,
+        "max_response": 1386,
+        "cpu": 30188759,
+        "memory": 22262,
+        "size": 1036252,
+        "splittable": false,
+        "task_id": "48"
+},
+{
+        "start_node": "110",
+        "start_time": 103,
+        "max_response": 1363,
+        "cpu": 38463946,
+        "memory": 31216,
+        "size": 1486962,
+        "splittable": false,
+        "task_id": "171"
+},
+{
+        "start_node": "96",
+        "start_time": 104,
+        "max_response": 1344,
+        "cpu": 33874933,
+        "memory": 28542,
+        "size": 1661421,
+        "splittable": false,
+        "task_id": "15"
+},
+{
+        "start_node": "89",
+        "start_time": 106,
+        "max_response": 1317,
+        "cpu": 23773260,
+        "memory": 20140,
+        "size": 1041231,
+        "splittable": false,
+        "task_id": "362"
+},
+{
+        "start_node": "31",
+        "start_time": 109,
+        "max_response": 1281,
+        "cpu": 24019835,
+        "memory": 26967,
+        "size": 1411023,
+        "splittable": false,
+        "task_id": "0"
+},
+{
+        "start_node": "81",
+        "start_time": 112,
+        "max_response": 1255,
+        "cpu": 23994863,
+        "memory": 26287,
+        "size": 1131944,
+        "splittable": false,
+        "task_id": "68"
+},
+{
+        "start_node": "59",
+        "start_time": 113,
+        "max_response": 1232,
+        "cpu": 24721702,
+        "memory": 29537,
+        "size": 2322259,
+        "splittable": false,
+        "task_id": "431"
+},
+{
+        "start_node": "118",
+        "start_time": 113,
+        "max_response": 1236,
+        "cpu": 32550979,
+        "memory": 23853,
+        "size": 1435609,
+        "splittable": false,
+        "task_id": "422"
+},
+{
+        "start_node": "79",
+        "start_time": 113,
+        "max_response": 1243,
+        "cpu": 29859869,
+        "memory": 28388,
+        "size": 1427581,
+        "splittable": false,
+        "task_id": "34"
+},
+{
+        "start_node": "44",
+        "start_time": 114,
+        "max_response": 1218,
+        "cpu": 22599190,
+        "memory": 27869,
+        "size": 2418927,
+        "splittable": false,
+        "task_id": "377"
+},
+{
+        "start_node": "56",
+        "start_time": 114,
+        "max_response": 1230,
+        "cpu": 40189615,
+        "memory": 35955,
+        "size": 1086178,
+        "splittable": false,
+        "task_id": "282"
+},
+{
+        "start_node": "0",
+        "start_time": 1293,
+        "max_response": 2284,
+        "cpu": 42401451,
+        "memory": 27869,
+        "size": 1404811,
+        "splittable": false,
+        "task_id": "378"
+},
+{
+        "start_node": "10",
+        "start_time": 1313,
+        "max_response": 2257,
+        "cpu": 59509564,
+        "memory": 23853,
+        "size": 1915873,
+        "splittable": false,
+        "task_id": "423"
+},
+{
+        "start_node": "13",
+        "start_time": 1320,
+        "max_response": 2120,
+        "cpu": 42578988,
+        "memory": 29537,
+        "size": 2450075,
+        "splittable": false,
+        "task_id": "432"
+},
+{
+        "start_node": "25",
+        "start_time": 1325,
+        "max_response": 2042,
+        "cpu": 66766427,
+        "memory": 35955,
+        "size": 2241785,
+        "splittable": false,
+        "task_id": "283"
+},
+{
+        "start_node": "38",
+        "start_time": 1374,
+        "max_response": 2099,
+        "cpu": 39352075,
+        "memory": 26967,
+        "size": 1474355,
+        "splittable": false,
+        "task_id": "1"
+},
+{
+        "start_node": "19",
+        "start_time": 1384,
+        "max_response": 1648,
+        "cpu": 31511344,
+        "memory": 26287,
+        "size": 1114477,
+        "splittable": false,
+        "task_id": "69"
+},
+{
+        "start_node": "90",
+        "start_time": 1394,
+        "max_response": 1385,
+        "cpu": 33251611,
+        "memory": 28388,
+        "size": 1086885,
+        "splittable": false,
+        "task_id": "35"
+},
+{
+        "start_node": "117",
+        "start_time": 1396,
+        "max_response": 2277,
+        "cpu": 41111557,
+        "memory": 20140,
+        "size": 2412515,
+        "splittable": false,
+        "task_id": "363"
+},
+{
+        "start_node": "122",
+        "start_time": 1457,
+        "max_response": 2317,
+        "cpu": 56925605,
+        "memory": 32213,
+        "size": 2260291,
+        "splittable": false,
+        "task_id": "462"
+},
+{
+        "start_node": "97",
+        "start_time": 1457,
+        "max_response": 2133,
+        "cpu": 60195946,
+        "memory": 31216,
+        "size": 1416069,
+        "splittable": false,
+        "task_id": "172"
+},
+{
+        "start_node": "36",
+        "start_time": 1476,
+        "max_response": 1656,
+        "cpu": 41767203,
+        "memory": 28542,
+        "size": 2312071,
+        "splittable": false,
+        "task_id": "16"
+},
+{
+        "start_node": "53",
+        "start_time": 1517,
+        "max_response": 1735,
+        "cpu": 41722402,
+        "memory": 35394,
+        "size": 1188806,
+        "splittable": false,
+        "task_id": "88"
+},
+{
+        "start_node": "66",
+        "start_time": 1543,
+        "max_response": 1375,
+        "cpu": 29969091,
+        "memory": 22262,
+        "size": 1189978,
+        "splittable": false,
+        "task_id": "49"
+},
+{
+        "start_node": "114",
+        "start_time": 1549,
+        "max_response": 2280,
+        "cpu": 39407079,
+        "memory": 30240,
+        "size": 2161360,
+        "splittable": false,
+        "task_id": "196"
+},
+{
+        "start_node": "2",
+        "start_time": 1549,
+        "max_response": 1456,
+        "cpu": 32684443,
+        "memory": 24121,
+        "size": 1116119,
+        "splittable": false,
+        "task_id": "242"
+},
+{
+        "start_node": "32",
+        "start_time": 1552,
+        "max_response": 1404,
+        "cpu": 25000100,
+        "memory": 33029,
+        "size": 2248142,
+        "splittable": false,
+        "task_id": "490"
+},
+{
+        "start_node": "27",
+        "start_time": 1558,
+        "max_response": 1456,
+        "cpu": 30388001,
+        "memory": 31122,
+        "size": 1678900,
+        "splittable": false,
+        "task_id": "447"
+},
+{
+        "start_node": "17",
+        "start_time": 1560,
+        "max_response": 1917,
+        "cpu": 55057103,
+        "memory": 34583,
+        "size": 1722698,
+        "splittable": false,
+        "task_id": "527"
+},
+{
+        "start_node": "16",
+        "start_time": 1572,
+        "max_response": 2616,
+        "cpu": 79450396,
+        "memory": 20555,
+        "size": 1799587,
+        "splittable": false,
+        "task_id": "383"
+},
+{
+        "start_node": "90",
+        "start_time": 1576,
+        "max_response": 1970,
+        "cpu": 61966549,
+        "memory": 30138,
+        "size": 2109876,
+        "splittable": false,
+        "task_id": "187"
+},
+{
+        "start_node": "95",
+        "start_time": 1578,
+        "max_response": 2040,
+        "cpu": 60810752,
+        "memory": 31246,
+        "size": 1527428,
+        "splittable": false,
+        "task_id": "518"
+},
+{
+        "start_node": "58",
+        "start_time": 1583,
+        "max_response": 2112,
+        "cpu": 51438666,
+        "memory": 30491,
+        "size": 1613031,
+        "splittable": false,
+        "task_id": "504"
+},
+{
+        "start_node": "98",
+        "start_time": 1592,
+        "max_response": 1279,
+        "cpu": 29544880,
+        "memory": 28399,
+        "size": 1420145,
+        "splittable": false,
+        "task_id": "11"
+},
+{
+        "start_node": "48",
+        "start_time": 1606,
+        "max_response": 1539,
+        "cpu": 44545156,
+        "memory": 34448,
+        "size": 1250468,
+        "splittable": false,
+        "task_id": "233"
+},
+{
+        "start_node": "37",
+        "start_time": 1606,
+        "max_response": 1649,
+        "cpu": 54582895,
+        "memory": 33289,
+        "size": 1533447,
+        "splittable": false,
+        "task_id": "83"
+},
+{
+        "start_node": "34",
+        "start_time": 1621,
+        "max_response": 1538,
+        "cpu": 39453995,
+        "memory": 23236,
+        "size": 1512439,
+        "splittable": false,
+        "task_id": "353"
+},
+{
+        "start_node": "99",
+        "start_time": 1625,
+        "max_response": 1638,
+        "cpu": 49298303,
+        "memory": 28390,
+        "size": 1273508,
+        "splittable": false,
+        "task_id": "114"
+},
+{
+        "start_node": "45",
+        "start_time": 1629,
+        "max_response": 2330,
+        "cpu": 76534154,
+        "memory": 23083,
+        "size": 1656879,
+        "splittable": false,
+        "task_id": "97"
+},
+{
+        "start_node": "77",
+        "start_time": 1632,
+        "max_response": 1346,
+        "cpu": 40492704,
+        "memory": 18025,
+        "size": 1846500,
+        "splittable": false,
+        "task_id": "315"
+},
+{
+        "start_node": "26",
+        "start_time": 1639,
+        "max_response": 1335,
+        "cpu": 24446269,
+        "memory": 28566,
+        "size": 2040879,
+        "splittable": false,
+        "task_id": "148"
+},
+{
+        "start_node": "44",
+        "start_time": 1658,
+        "max_response": 1435,
+        "cpu": 28303144,
+        "memory": 21228,
+        "size": 1692563,
+        "splittable": false,
+        "task_id": "40"
+},
+{
+        "start_node": "58",
+        "start_time": 1696,
+        "max_response": 2319,
+        "cpu": 39507350,
+        "memory": 24732,
+        "size": 1685669,
+        "splittable": false,
+        "task_id": "288"
+},
+{
+        "start_node": "23",
+        "start_time": 1714,
+        "max_response": 1436,
+        "cpu": 24519182,
+        "memory": 30962,
+        "size": 1052462,
+        "splittable": false,
+        "task_id": "548"
+},
+{
+        "start_node": "69",
+        "start_time": 1719,
+        "max_response": 2159,
+        "cpu": 37891087,
+        "memory": 34011,
+        "size": 1097116,
+        "splittable": false,
+        "task_id": "348"
+},
+{
+        "start_node": "8",
+        "start_time": 1725,
+        "max_response": 1851,
+        "cpu": 60389041,
+        "memory": 34824,
+        "size": 1384483,
+        "splittable": false,
+        "task_id": "495"
+},
+{
+        "start_node": "2",
+        "start_time": 1742,
+        "max_response": 1913,
+        "cpu": 45387219,
+        "memory": 27992,
+        "size": 1705476,
+        "splittable": false,
+        "task_id": "157"
+},
+{
+        "start_node": "46",
+        "start_time": 1742,
+        "max_response": 1888,
+        "cpu": 32841687,
+        "memory": 35251,
+        "size": 1522537,
+        "splittable": false,
+        "task_id": "21"
+},
+{
+        "start_node": "18",
+        "start_time": 1750,
+        "max_response": 1492,
+        "cpu": 47346394,
+        "memory": 35073,
+        "size": 1100897,
+        "splittable": false,
+        "task_id": "278"
+},
+{
+        "start_node": "38",
+        "start_time": 1758,
+        "max_response": 1741,
+        "cpu": 42638716,
+        "memory": 22406,
+        "size": 1138605,
+        "splittable": false,
+        "task_id": "101"
+},
+{
+        "start_node": "98",
+        "start_time": 1762,
+        "max_response": 2685,
+        "cpu": 83902427,
+        "memory": 19455,
+        "size": 2113210,
+        "splittable": false,
+        "task_id": "419"
+},
+{
+        "start_node": "116",
+        "start_time": 1773,
+        "max_response": 1318,
+        "cpu": 27056580,
+        "memory": 18354,
+        "size": 1191639,
+        "splittable": false,
+        "task_id": "182"
+},
+{
+        "start_node": "47",
+        "start_time": 1776,
+        "max_response": 1682,
+        "cpu": 28075468,
+        "memory": 19665,
+        "size": 1390300,
+        "splittable": false,
+        "task_id": "485"
+},
+{
+        "start_node": "119",
+        "start_time": 1783,
+        "max_response": 2148,
+        "cpu": 42788254,
+        "memory": 24462,
+        "size": 1790706,
+        "splittable": false,
+        "task_id": "140"
+},
+{
+        "start_node": "89",
+        "start_time": 1808,
+        "max_response": 2397,
+        "cpu": 54503591,
+        "memory": 30001,
+        "size": 1145181,
+        "splittable": false,
+        "task_id": "269"
+},
+{
+        "start_node": "100",
+        "start_time": 1816,
+        "max_response": 1800,
+        "cpu": 35822046,
+        "memory": 25115,
+        "size": 1300697,
+        "splittable": false,
+        "task_id": "428"
+},
+{
+        "start_node": "13",
+        "start_time": 1832,
+        "max_response": 1667,
+        "cpu": 37668657,
+        "memory": 31791,
+        "size": 2115104,
+        "splittable": false,
+        "task_id": "457"
+},
+{
+        "start_node": "61",
+        "start_time": 1881,
+        "max_response": 2209,
+        "cpu": 56812507,
+        "memory": 24233,
+        "size": 1868637,
+        "splittable": false,
+        "task_id": "218"
+},
+{
+        "start_node": "99",
+        "start_time": 1885,
+        "max_response": 2079,
+        "cpu": 54569410,
+        "memory": 20457,
+        "size": 1064176,
+        "splittable": false,
+        "task_id": "162"
+},
+{
+        "start_node": "6",
+        "start_time": 1900,
+        "max_response": 1447,
+        "cpu": 44931411,
+        "memory": 19907,
+        "size": 1649144,
+        "splittable": false,
+        "task_id": "475"
+},
+{
+        "start_node": "42",
+        "start_time": 1901,
+        "max_response": 2318,
+        "cpu": 46652881,
+        "memory": 30213,
+        "size": 1893190,
+        "splittable": false,
+        "task_id": "324"
+},
+{
+        "start_node": "54",
+        "start_time": 1911,
+        "max_response": 1939,
+        "cpu": 39209330,
+        "memory": 33975,
+        "size": 1173592,
+        "splittable": false,
+        "task_id": "471"
+},
+{
+        "start_node": "106",
+        "start_time": 1916,
+        "max_response": 1973,
+        "cpu": 39949797,
+        "memory": 25330,
+        "size": 1399851,
+        "splittable": false,
+        "task_id": "570"
+},
+{
+        "start_node": "63",
+        "start_time": 1923,
+        "max_response": 2353,
+        "cpu": 71898560,
+        "memory": 32807,
+        "size": 2265150,
+        "splittable": false,
+        "task_id": "406"
+},
+{
+        "start_node": "42",
+        "start_time": 1934,
+        "max_response": 1623,
+        "cpu": 32255891,
+        "memory": 33236,
+        "size": 2344315,
+        "splittable": false,
+        "task_id": "273"
+},
+{
+        "start_node": "79",
+        "start_time": 1936,
+        "max_response": 1911,
+        "cpu": 41232296,
+        "memory": 28932,
+        "size": 1418059,
+        "splittable": false,
+        "task_id": "264"
+},
+{
+        "start_node": "109",
+        "start_time": 1938,
+        "max_response": 1748,
+        "cpu": 47745253,
+        "memory": 32515,
+        "size": 1187773,
+        "splittable": false,
+        "task_id": "338"
+},
+{
+        "start_node": "65",
+        "start_time": 1942,
+        "max_response": 2312,
+        "cpu": 57324938,
+        "memory": 20205,
+        "size": 1884286,
+        "splittable": false,
+        "task_id": "247"
+},
+{
+        "start_node": "37",
+        "start_time": 1944,
+        "max_response": 1336,
+        "cpu": 23647320,
+        "memory": 28641,
+        "size": 1916908,
+        "splittable": false,
+        "task_id": "343"
+},
+{
+        "start_node": "100",
+        "start_time": 1949,
+        "max_response": 1882,
+        "cpu": 59190929,
+        "memory": 32808,
+        "size": 1748505,
+        "splittable": false,
+        "task_id": "255"
+},
+{
+        "start_node": "122",
+        "start_time": 1955,
+        "max_response": 1454,
+        "cpu": 25107174,
+        "memory": 28629,
+        "size": 1631458,
+        "splittable": false,
+        "task_id": "532"
+},
+{
+        "start_node": "28",
+        "start_time": 1979,
+        "max_response": 2090,
+        "cpu": 51276768,
+        "memory": 33022,
+        "size": 1713727,
+        "splittable": false,
+        "task_id": "228"
+},
+{
+        "start_node": "57",
+        "start_time": 1984,
+        "max_response": 2095,
+        "cpu": 52066720,
+        "memory": 22680,
+        "size": 1289036,
+        "splittable": false,
+        "task_id": "311"
+},
+{
+        "start_node": "54",
+        "start_time": 1997,
+        "max_response": 2478,
+        "cpu": 68414433,
+        "memory": 28305,
+        "size": 1381140,
+        "splittable": false,
+        "task_id": "238"
+},
+{
+        "start_node": "109",
+        "start_time": 2000,
+        "max_response": 1628,
+        "cpu": 42361904,
+        "memory": 33039,
+        "size": 2272299,
+        "splittable": false,
+        "task_id": "538"
+},
+{
+        "start_node": "70",
+        "start_time": 2000,
+        "max_response": 1922,
+        "cpu": 50512400,
+        "memory": 26877,
+        "size": 1418738,
+        "splittable": false,
+        "task_id": "26"
+},
+{
+        "start_node": "0",
+        "start_time": 2025,
+        "max_response": 1335,
+        "cpu": 38034242,
+        "memory": 18092,
+        "size": 1755216,
+        "splittable": false,
+        "task_id": "442"
+},
+{
+        "start_node": "74",
+        "start_time": 2033,
+        "max_response": 1577,
+        "cpu": 33494763,
+        "memory": 23004,
+        "size": 1623494,
+        "splittable": false,
+        "task_id": "368"
+},
+{
+        "start_node": "118",
+        "start_time": 2046,
+        "max_response": 1243,
+        "cpu": 24777877,
+        "memory": 34208,
+        "size": 1418453,
+        "splittable": false,
+        "task_id": "543"
+},
+{
+        "start_node": "18",
+        "start_time": 2058,
+        "max_response": 1410,
+        "cpu": 30014231,
+        "memory": 32530,
+        "size": 1398629,
+        "splittable": false,
+        "task_id": "565"
+},
+{
+        "start_node": "67",
+        "start_time": 2068,
+        "max_response": 1385,
+        "cpu": 33528227,
+        "memory": 31498,
+        "size": 2358950,
+        "splittable": false,
+        "task_id": "74"
+},
+{
+        "start_node": "1",
+        "start_time": 2092,
+        "max_response": 1702,
+        "cpu": 41990966,
+        "memory": 33581,
+        "size": 1320786,
+        "splittable": false,
+        "task_id": "59"
+},
+{
+        "start_node": "13",
+        "start_time": 2108,
+        "max_response": 2192,
+        "cpu": 59753990,
+        "memory": 35143,
+        "size": 1462469,
+        "splittable": false,
+        "task_id": "209"
+},
+{
+        "start_node": "85",
+        "start_time": 2116,
+        "max_response": 1438,
+        "cpu": 35243232,
+        "memory": 30458,
+        "size": 1503881,
+        "splittable": false,
+        "task_id": "437"
+},
+{
+        "start_node": "56",
+        "start_time": 2123,
+        "max_response": 1373,
+        "cpu": 36870290,
+        "memory": 21227,
+        "size": 1553814,
+        "splittable": false,
+        "task_id": "167"
+},
+{
+        "start_node": "105",
+        "start_time": 2126,
+        "max_response": 2687,
+        "cpu": 87192263,
+        "memory": 33444,
+        "size": 2026462,
+        "splittable": false,
+        "task_id": "561"
+},
+{
+        "start_node": "76",
+        "start_time": 2126,
+        "max_response": 2303,
+        "cpu": 66747631,
+        "memory": 32202,
+        "size": 1626376,
+        "splittable": false,
+        "task_id": "328"
+},
+{
+        "start_node": "122",
+        "start_time": 2127,
+        "max_response": 2416,
+        "cpu": 62952210,
+        "memory": 22618,
+        "size": 1362967,
+        "splittable": false,
+        "task_id": "205"
+},
+{
+        "start_node": "98",
+        "start_time": 2132,
+        "max_response": 2147,
+        "cpu": 46790173,
+        "memory": 19476,
+        "size": 1342241,
+        "splittable": false,
+        "task_id": "293"
+},
+{
+        "start_node": "0",
+        "start_time": 2140,
+        "max_response": 1406,
+        "cpu": 33442940,
+        "memory": 27903,
+        "size": 2213557,
+        "splittable": false,
+        "task_id": "373"
+},
+{
+        "start_node": "89",
+        "start_time": 2149,
+        "max_response": 1411,
+        "cpu": 28767920,
+        "memory": 20352,
+        "size": 1488691,
+        "splittable": false,
+        "task_id": "54"
+},
+{
+        "start_node": "63",
+        "start_time": 2155,
+        "max_response": 2026,
+        "cpu": 43313157,
+        "memory": 25353,
+        "size": 2447525,
+        "splittable": false,
+        "task_id": "452"
+},
+{
+        "start_node": "75",
+        "start_time": 2155,
+        "max_response": 2156,
+        "cpu": 58309699,
+        "memory": 32552,
+        "size": 1913420,
+        "splittable": false,
+        "task_id": "64"
+},
+{
+        "start_node": "99",
+        "start_time": 2159,
+        "max_response": 1559,
+        "cpu": 44472353,
+        "memory": 29298,
+        "size": 1029166,
+        "splittable": false,
+        "task_id": "513"
+},
+{
+        "start_node": "68",
+        "start_time": 2161,
+        "max_response": 2044,
+        "cpu": 55518483,
+        "memory": 19348,
+        "size": 1469932,
+        "splittable": false,
+        "task_id": "251"
+},
+{
+        "start_node": "46",
+        "start_time": 2183,
+        "max_response": 1592,
+        "cpu": 28609586,
+        "memory": 28070,
+        "size": 1641106,
+        "splittable": false,
+        "task_id": "223"
+},
+{
+        "start_node": "47",
+        "start_time": 2189,
+        "max_response": 1495,
+        "cpu": 35341594,
+        "memory": 31050,
+        "size": 1991589,
+        "splittable": false,
+        "task_id": "119"
+},
+{
+        "start_node": "111",
+        "start_time": 2207,
+        "max_response": 1546,
+        "cpu": 47110016,
+        "memory": 19735,
+        "size": 2019436,
+        "splittable": false,
+        "task_id": "333"
+},
+{
+        "start_node": "52",
+        "start_time": 2246,
+        "max_response": 1891,
+        "cpu": 50551960,
+        "memory": 27070,
+        "size": 1597974,
+        "splittable": false,
+        "task_id": "509"
+},
+{
+        "start_node": "10",
+        "start_time": 2264,
+        "max_response": 2474,
+        "cpu": 48547331,
+        "memory": 34706,
+        "size": 2063700,
+        "splittable": false,
+        "task_id": "136"
+},
+{
+        "start_node": "104",
+        "start_time": 2288,
+        "max_response": 2633,
+        "cpu": 53833043,
+        "memory": 23863,
+        "size": 2071372,
+        "splittable": false,
+        "task_id": "106"
+},
+{
+        "start_node": "109",
+        "start_time": 2292,
+        "max_response": 2304,
+        "cpu": 67407603,
+        "memory": 32854,
+        "size": 2459333,
+        "splittable": false,
+        "task_id": "200"
+},
+{
+        "start_node": "102",
+        "start_time": 2310,
+        "max_response": 1504,
+        "cpu": 48064599,
+        "memory": 23572,
+        "size": 1485515,
+        "splittable": false,
+        "task_id": "387"
+},
+{
+        "start_node": "88",
+        "start_time": 2317,
+        "max_response": 2386,
+        "cpu": 58659359,
+        "memory": 27598,
+        "size": 1682892,
+        "splittable": false,
+        "task_id": "128"
+},
+{
+        "start_node": "94",
+        "start_time": 2322,
+        "max_response": 2035,
+        "cpu": 57803130,
+        "memory": 27516,
+        "size": 2241547,
+        "splittable": false,
+        "task_id": "79"
+},
+{
+        "start_node": "42",
+        "start_time": 2322,
+        "max_response": 1504,
+        "cpu": 41245716,
+        "memory": 34298,
+        "size": 1133096,
+        "splittable": false,
+        "task_id": "410"
+},
+{
+        "start_node": "5",
+        "start_time": 2338,
+        "max_response": 2346,
+        "cpu": 55721924,
+        "memory": 35352,
+        "size": 1062739,
+        "splittable": false,
+        "task_id": "302"
+},
+{
+        "start_node": "11",
+        "start_time": 2341,
+        "max_response": 2197,
+        "cpu": 58444569,
+        "memory": 25529,
+        "size": 1641364,
+        "splittable": false,
+        "task_id": "500"
+},
+{
+        "start_node": "122",
+        "start_time": 2343,
+        "max_response": 2080,
+        "cpu": 49188797,
+        "memory": 29151,
+        "size": 1869903,
+        "splittable": false,
+        "task_id": "93"
+},
+{
+        "start_node": "8",
+        "start_time": 2347,
+        "max_response": 1437,
+        "cpu": 42651473,
+        "memory": 20118,
+        "size": 2393414,
+        "splittable": false,
+        "task_id": "177"
+},
+{
+        "start_node": "53",
+        "start_time": 2353,
+        "max_response": 2316,
+        "cpu": 64314115,
+        "memory": 27394,
+        "size": 1929713,
+        "splittable": false,
+        "task_id": "415"
+},
+{
+        "start_node": "75",
+        "start_time": 2354,
+        "max_response": 2023,
+        "cpu": 35593876,
+        "memory": 21292,
+        "size": 2259842,
+        "splittable": false,
+        "task_id": "306"
+},
+{
+        "start_node": "92",
+        "start_time": 2354,
+        "max_response": 2203,
+        "cpu": 56152639,
+        "memory": 35136,
+        "size": 2073431,
+        "splittable": false,
+        "task_id": "30"
+},
+{
+        "start_node": "82",
+        "start_time": 2363,
+        "max_response": 2034,
+        "cpu": 67372660,
+        "memory": 22234,
+        "size": 1905161,
+        "splittable": false,
+        "task_id": "260"
+},
+{
+        "start_node": "64",
+        "start_time": 2366,
+        "max_response": 1855,
+        "cpu": 45496154,
+        "memory": 30504,
+        "size": 1779091,
+        "splittable": false,
+        "task_id": "45"
+},
+{
+        "start_node": "92",
+        "start_time": 2395,
+        "max_response": 1481,
+        "cpu": 38362614,
+        "memory": 26448,
+        "size": 1876628,
+        "splittable": false,
+        "task_id": "480"
+},
+{
+        "start_node": "72",
+        "start_time": 2411,
+        "max_response": 1860,
+        "cpu": 56043598,
+        "memory": 31520,
+        "size": 2343860,
+        "splittable": false,
+        "task_id": "192"
+},
+{
+        "start_node": "103",
+        "start_time": 2417,
+        "max_response": 1658,
+        "cpu": 54898725,
+        "memory": 25161,
+        "size": 1150272,
+        "splittable": false,
+        "task_id": "132"
+},
+{
+        "start_node": "39",
+        "start_time": 2430,
+        "max_response": 1766,
+        "cpu": 52488548,
+        "memory": 27444,
+        "size": 1131997,
+        "splittable": false,
+        "task_id": "297"
+},
+{
+        "start_node": "34",
+        "start_time": 2440,
+        "max_response": 1448,
+        "cpu": 24755239,
+        "memory": 29656,
+        "size": 1533817,
+        "splittable": false,
+        "task_id": "401"
+},
+{
+        "start_node": "50",
+        "start_time": 2452,
+        "max_response": 1225,
+        "cpu": 36407814,
+        "memory": 18864,
+        "size": 1120592,
+        "splittable": false,
+        "task_id": "213"
+},
+{
+        "start_node": "47",
+        "start_time": 2457,
+        "max_response": 1635,
+        "cpu": 51291468,
+        "memory": 18360,
+        "size": 1638356,
+        "splittable": false,
+        "task_id": "396"
+},
+{
+        "start_node": "24",
+        "start_time": 2468,
+        "max_response": 2506,
+        "cpu": 73212436,
+        "memory": 19713,
+        "size": 2438414,
+        "splittable": false,
+        "task_id": "320"
+},
+{
+        "start_node": "78",
+        "start_time": 2481,
+        "max_response": 2225,
+        "cpu": 63511566,
+        "memory": 30615,
+        "size": 1757610,
+        "splittable": false,
+        "task_id": "553"
+},
+{
+        "start_node": "84",
+        "start_time": 2505,
+        "max_response": 1408,
+        "cpu": 36537923,
+        "memory": 29471,
+        "size": 1142695,
+        "splittable": false,
+        "task_id": "358"
+},
+{
+        "start_node": "46",
+        "start_time": 2506,
+        "max_response": 2132,
+        "cpu": 42052181,
+        "memory": 33932,
+        "size": 2419466,
+        "splittable": false,
+        "task_id": "153"
+},
+{
+        "start_node": "49",
+        "start_time": 2534,
+        "max_response": 2173,
+        "cpu": 52422003,
+        "memory": 28284,
+        "size": 2238829,
+        "splittable": false,
+        "task_id": "144"
+},
+{
+        "start_node": "93",
+        "start_time": 2537,
+        "max_response": 2561,
+        "cpu": 51164634,
+        "memory": 29940,
+        "size": 2300162,
+        "splittable": false,
+        "task_id": "523"
+},
+{
+        "start_node": "60",
+        "start_time": 2570,
+        "max_response": 2120,
+        "cpu": 55082358,
+        "memory": 30906,
+        "size": 1524400,
+        "splittable": false,
+        "task_id": "392"
+},
+{
+        "start_node": "22",
+        "start_time": 2596,
+        "max_response": 1358,
+        "cpu": 28918874,
+        "memory": 28690,
+        "size": 1248029,
+        "splittable": false,
+        "task_id": "6"
+},
+{
+        "start_node": "63",
+        "start_time": 2633,
+        "max_response": 2144,
+        "cpu": 38844360,
+        "memory": 27188,
+        "size": 2107247,
+        "splittable": false,
+        "task_id": "124"
+},
+{
+        "start_node": "98",
+        "start_time": 2668,
+        "max_response": 2308,
+        "cpu": 41604416,
+        "memory": 33504,
+        "size": 1124507,
+        "splittable": false,
+        "task_id": "557"
+},
+{
+        "start_node": "113",
+        "start_time": 2679,
+        "max_response": 1568,
+        "cpu": 49648571,
+        "memory": 20608,
+        "size": 1418700,
+        "splittable": false,
+        "task_id": "467"
+},
+{
+        "start_node": "43",
+        "start_time": 2766,
+        "max_response": 2198,
+        "cpu": 52818365,
+        "memory": 28388,
+        "size": 1728989,
+        "splittable": false,
+        "task_id": "36"
+},
+{
+        "start_node": "22",
+        "start_time": 2782,
+        "max_response": 1659,
+        "cpu": 31873176,
+        "memory": 25324,
+        "size": 1430338,
+        "splittable": false,
+        "task_id": "110"
+},
+{
+        "start_node": "5",
+        "start_time": 2899,
+        "max_response": 1553,
+        "cpu": 35894513,
+        "memory": 28399,
+        "size": 1264071,
+        "splittable": false,
+        "task_id": "12"
+},
+{
+        "start_node": "13",
+        "start_time": 2933,
+        "max_response": 1855,
+        "cpu": 40430839,
+        "memory": 22262,
+        "size": 2250249,
+        "splittable": false,
+        "task_id": "50"
+},
+{
+        "start_node": "116",
+        "start_time": 2967,
+        "max_response": 1957,
+        "cpu": 34840509,
+        "memory": 33029,
+        "size": 2006623,
+        "splittable": false,
+        "task_id": "491"
+},
+{
+        "start_node": "117",
+        "start_time": 2995,
+        "max_response": 1721,
+        "cpu": 31538708,
+        "memory": 28566,
+        "size": 1847176,
+        "splittable": false,
+        "task_id": "149"
+},
+{
+        "start_node": "12",
+        "start_time": 3013,
+        "max_response": 1574,
+        "cpu": 47339483,
+        "memory": 18025,
+        "size": 1942545,
+        "splittable": false,
+        "task_id": "316"
+},
+{
+        "start_node": "30",
+        "start_time": 3023,
+        "max_response": 2050,
+        "cpu": 42809583,
+        "memory": 31122,
+        "size": 1233128,
+        "splittable": false,
+        "task_id": "448"
+},
+{
+        "start_node": "34",
+        "start_time": 3024,
+        "max_response": 1916,
+        "cpu": 43057733,
+        "memory": 24121,
+        "size": 1411414,
+        "splittable": false,
+        "task_id": "243"
+},
+{
+        "start_node": "67",
+        "start_time": 3085,
+        "max_response": 2023,
+        "cpu": 41546338,
+        "memory": 18354,
+        "size": 1322077,
+        "splittable": false,
+        "task_id": "183"
+},
+{
+        "start_node": "47",
+        "start_time": 3094,
+        "max_response": 2111,
+        "cpu": 41669938,
+        "memory": 21228,
+        "size": 1708853,
+        "splittable": false,
+        "task_id": "41"
+},
+{
+        "start_node": "9",
+        "start_time": 3131,
+        "max_response": 1250,
+        "cpu": 23882611,
+        "memory": 26287,
+        "size": 1121994,
+        "splittable": false,
+        "task_id": "70"
+},
+{
+        "start_node": "77",
+        "start_time": 3156,
+        "max_response": 2316,
+        "cpu": 59459093,
+        "memory": 23236,
+        "size": 2068349,
+        "splittable": false,
+        "task_id": "354"
+},
+{
+        "start_node": "77",
+        "start_time": 3188,
+        "max_response": 1784,
+        "cpu": 45010187,
+        "memory": 28542,
+        "size": 1488885,
+        "splittable": false,
+        "task_id": "17"
+},
+{
+        "start_node": "40",
+        "start_time": 3205,
+        "max_response": 1556,
+        "cpu": 45043218,
+        "memory": 34448,
+        "size": 2469737,
+        "splittable": false,
+        "task_id": "234"
+},
+{
+        "start_node": "82",
+        "start_time": 3206,
+        "max_response": 1453,
+        "cpu": 24829358,
+        "memory": 30962,
+        "size": 1815102,
+        "splittable": false,
+        "task_id": "549"
+},
+{
+        "start_node": "98",
+        "start_time": 3277,
+        "max_response": 2276,
+        "cpu": 68498226,
+        "memory": 28390,
+        "size": 1616571,
+        "splittable": false,
+        "task_id": "115"
+},
+{
+        "start_node": "30",
+        "start_time": 3277,
+        "max_response": 1798,
+        "cpu": 57039408,
+        "memory": 35073,
+        "size": 1076876,
+        "splittable": false,
+        "task_id": "279"
+},
+{
+        "start_node": "47",
+        "start_time": 3280,
+        "max_response": 1981,
+        "cpu": 35076071,
+        "memory": 28641,
+        "size": 1804548,
+        "splittable": false,
+        "task_id": "344"
+},
+{
+        "start_node": "63",
+        "start_time": 3304,
+        "max_response": 1941,
+        "cpu": 46690177,
+        "memory": 35394,
+        "size": 2445044,
+        "splittable": false,
+        "task_id": "89"
+},
+{
+        "start_node": "93",
+        "start_time": 3319,
+        "max_response": 1674,
+        "cpu": 55425651,
+        "memory": 33289,
+        "size": 1843533,
+        "splittable": false,
+        "task_id": "84"
+},
+{
+        "start_node": "62",
+        "start_time": 3323,
+        "max_response": 1427,
+        "cpu": 28463360,
+        "memory": 34208,
+        "size": 1282261,
+        "splittable": false,
+        "task_id": "544"
+},
+{
+        "start_node": "122",
+        "start_time": 3335,
+        "max_response": 2272,
+        "cpu": 64785258,
+        "memory": 18092,
+        "size": 1629898,
+        "splittable": false,
+        "task_id": "443"
+},
+{
+        "start_node": "25",
+        "start_time": 3389,
+        "max_response": 1631,
+        "cpu": 50667023,
+        "memory": 19907,
+        "size": 2256867,
+        "splittable": false,
+        "task_id": "476"
+},
+{
+        "start_node": "107",
+        "start_time": 3464,
+        "max_response": 1492,
+        "cpu": 25775019,
+        "memory": 28629,
+        "size": 1522559,
+        "splittable": false,
+        "task_id": "533"
+},
+{
+        "start_node": "16",
+        "start_time": 3468,
+        "max_response": 2378,
+        "cpu": 63882875,
+        "memory": 21227,
+        "size": 2089432,
+        "splittable": false,
+        "task_id": "168"
+},
+{
+        "start_node": "58",
+        "start_time": 3484,
+        "max_response": 1635,
+        "cpu": 53433780,
+        "memory": 35955,
+        "size": 2264912,
+        "splittable": false,
+        "task_id": "284"
+},
+{
+        "start_node": "24",
+        "start_time": 3499,
+        "max_response": 1491,
+        "cpu": 36104457,
+        "memory": 31498,
+        "size": 2127024,
+        "splittable": false,
+        "task_id": "75"
+},
+{
+        "start_node": "49",
+        "start_time": 3516,
+        "max_response": 1503,
+        "cpu": 31999416,
+        "memory": 32530,
+        "size": 1726156,
+        "splittable": false,
+        "task_id": "566"
+},
+{
+        "start_node": "28",
+        "start_time": 3537,
+        "max_response": 2017,
+        "cpu": 45588207,
+        "memory": 31791,
+        "size": 1875932,
+        "splittable": false,
+        "task_id": "458"
+},
+{
+        "start_node": "104",
+        "start_time": 3545,
+        "max_response": 2086,
+        "cpu": 49659208,
+        "memory": 27903,
+        "size": 1614552,
+        "splittable": false,
+        "task_id": "374"
+},
+{
+        "start_node": "72",
+        "start_time": 3545,
+        "max_response": 2038,
+        "cpu": 58523384,
+        "memory": 34583,
+        "size": 2128712,
+        "splittable": false,
+        "task_id": "528"
+},
+{
+        "start_node": "72",
+        "start_time": 3551,
+        "max_response": 1376,
+        "cpu": 22956360,
+        "memory": 19665,
+        "size": 1142149,
+        "splittable": false,
+        "task_id": "486"
+},
+{
+        "start_node": "112",
+        "start_time": 3555,
+        "max_response": 1786,
+        "cpu": 35854793,
+        "memory": 29537,
+        "size": 1602212,
+        "splittable": false,
+        "task_id": "433"
+},
+{
+        "start_node": "60",
+        "start_time": 3574,
+        "max_response": 1896,
+        "cpu": 35559817,
+        "memory": 26967,
+        "size": 2489108,
+        "splittable": false,
+        "task_id": "2"
+},
+{
+        "start_node": "79",
+        "start_time": 3582,
+        "max_response": 1597,
+        "cpu": 39109327,
+        "memory": 22406,
+        "size": 1784730,
+        "splittable": false,
+        "task_id": "102"
+},
+{
+        "start_node": "74",
+        "start_time": 3589,
+        "max_response": 1701,
+        "cpu": 41703091,
+        "memory": 30458,
+        "size": 2014054,
+        "splittable": false,
+        "task_id": "438"
+},
+{
+        "start_node": "61",
+        "start_time": 3591,
+        "max_response": 1989,
+        "cpu": 39564178,
+        "memory": 33236,
+        "size": 1186113,
+        "splittable": false,
+        "task_id": "274"
+},
+{
+        "start_node": "36",
+        "start_time": 3603,
+        "max_response": 1593,
+        "cpu": 32479352,
+        "memory": 20352,
+        "size": 1900330,
+        "splittable": false,
+        "task_id": "55"
+},
+{
+        "start_node": "10",
+        "start_time": 3625,
+        "max_response": 2577,
+        "cpu": 51294959,
+        "memory": 25115,
+        "size": 2148805,
+        "splittable": false,
+        "task_id": "429"
+},
+{
+        "start_node": "1",
+        "start_time": 3632,
+        "max_response": 1900,
+        "cpu": 59767319,
+        "memory": 30138,
+        "size": 1959903,
+        "splittable": false,
+        "task_id": "188"
+},
+{
+        "start_node": "118",
+        "start_time": 3642,
+        "max_response": 1953,
+        "cpu": 41513351,
+        "memory": 23004,
+        "size": 1335654,
+        "splittable": false,
+        "task_id": "369"
+},
+{
+        "start_node": "6",
+        "start_time": 3662,
+        "max_response": 2015,
+        "cpu": 52440082,
+        "memory": 33039,
+        "size": 1414405,
+        "splittable": false,
+        "task_id": "539"
+},
+{
+        "start_node": "3",
+        "start_time": 3663,
+        "max_response": 1709,
+        "cpu": 55769819,
+        "memory": 34824,
+        "size": 1011866,
+        "splittable": false,
+        "task_id": "496"
+},
+{
+        "start_node": "68",
+        "start_time": 3677,
+        "max_response": 2241,
+        "cpu": 38988198,
+        "memory": 35251,
+        "size": 1433316,
+        "splittable": false,
+        "task_id": "22"
+},
+{
+        "start_node": "49",
+        "start_time": 3678,
+        "max_response": 2304,
+        "cpu": 54462574,
+        "memory": 31050,
+        "size": 1710130,
+        "splittable": false,
+        "task_id": "120"
+},
+{
+        "start_node": "26",
+        "start_time": 3687,
+        "max_response": 1684,
+        "cpu": 50083097,
+        "memory": 18864,
+        "size": 1240870,
+        "splittable": false,
+        "task_id": "214"
+},
+{
+        "start_node": "81",
+        "start_time": 3692,
+        "max_response": 1951,
+        "cpu": 55039839,
+        "memory": 31216,
+        "size": 1234563,
+        "splittable": false,
+        "task_id": "173"
+},
+{
+        "start_node": "59",
+        "start_time": 3723,
+        "max_response": 1646,
+        "cpu": 30550355,
+        "memory": 27869,
+        "size": 2458171,
+        "splittable": false,
+        "task_id": "379"
+},
+{
+        "start_node": "30",
+        "start_time": 3730,
+        "max_response": 1939,
+        "cpu": 46036619,
+        "memory": 27992,
+        "size": 1424826,
+        "splittable": false,
+        "task_id": "158"
+},
+{
+        "start_node": "40",
+        "start_time": 3733,
+        "max_response": 2020,
+        "cpu": 55202882,
+        "memory": 32515,
+        "size": 1046766,
+        "splittable": false,
+        "task_id": "339"
+},
+{
+        "start_node": "55",
+        "start_time": 3744,
+        "max_response": 1282,
+        "cpu": 33763870,
+        "memory": 23853,
+        "size": 2374614,
+        "splittable": false,
+        "task_id": "424"
+},
+{
+        "start_node": "26",
+        "start_time": 3771,
+        "max_response": 1205,
+        "cpu": 35884029,
+        "memory": 31246,
+        "size": 1412173,
+        "splittable": false,
+        "task_id": "519"
+},
+{
+        "start_node": "91",
+        "start_time": 3786,
+        "max_response": 2049,
+        "cpu": 49903785,
+        "memory": 30491,
+        "size": 1716592,
+        "splittable": false,
+        "task_id": "505"
+},
+{
+        "start_node": "62",
+        "start_time": 3788,
+        "max_response": 1865,
+        "cpu": 56844179,
+        "memory": 19735,
+        "size": 1669804,
+        "splittable": false,
+        "task_id": "334"
+},
+{
+        "start_node": "91",
+        "start_time": 3793,
+        "max_response": 1959,
+        "cpu": 35371115,
+        "memory": 20140,
+        "size": 1872754,
+        "splittable": false,
+        "task_id": "364"
+},
+{
+        "start_node": "48",
+        "start_time": 3794,
+        "max_response": 1407,
+        "cpu": 40106901,
+        "memory": 29298,
+        "size": 2178765,
+        "splittable": false,
+        "task_id": "514"
+},
+{
+        "start_node": "120",
+        "start_time": 3828,
+        "max_response": 1735,
+        "cpu": 31190005,
+        "memory": 28070,
+        "size": 1117965,
+        "splittable": false,
+        "task_id": "224"
+},
+{
+        "start_node": "18",
+        "start_time": 3832,
+        "max_response": 1573,
+        "cpu": 46663797,
+        "memory": 20118,
+        "size": 1268763,
+        "splittable": false,
+        "task_id": "178"
+},
+{
+        "start_node": "13",
+        "start_time": 3843,
+        "max_response": 1942,
+        "cpu": 47898945,
+        "memory": 33581,
+        "size": 2384816,
+        "splittable": false,
+        "task_id": "60"
+},
+{
+        "start_node": "4",
+        "start_time": 3865,
+        "max_response": 1759,
+        "cpu": 48242376,
+        "memory": 34298,
+        "size": 2408350,
+        "splittable": false,
+        "task_id": "411"
+},
+{
+        "start_node": "95",
+        "start_time": 3886,
+        "max_response": 2469,
+        "cpu": 49903188,
+        "memory": 33975,
+        "size": 1752753,
+        "splittable": false,
+        "task_id": "472"
+},
+{
+        "start_node": "44",
+        "start_time": 3891,
+        "max_response": 2100,
+        "cpu": 35925592,
+        "memory": 29656,
+        "size": 1663636,
+        "splittable": false,
+        "task_id": "402"
+},
+{
+        "start_node": "43",
+        "start_time": 3896,
+        "max_response": 1249,
+        "cpu": 39867649,
+        "memory": 23572,
+        "size": 1143668,
+        "splittable": false,
+        "task_id": "388"
+},
+{
+        "start_node": "116",
+        "start_time": 3897,
+        "max_response": 1979,
+        "cpu": 48610407,
+        "memory": 32213,
+        "size": 1515756,
+        "splittable": false,
+        "task_id": "463"
+},
+{
+        "start_node": "48",
+        "start_time": 3920,
+        "max_response": 2293,
+        "cpu": 39636701,
+        "memory": 30240,
+        "size": 2431691,
+        "splittable": false,
+        "task_id": "197"
+},
+{
+        "start_node": "35",
+        "start_time": 3934,
+        "max_response": 1503,
+        "cpu": 38912631,
+        "memory": 26448,
+        "size": 2265758,
+        "splittable": false,
+        "task_id": "481"
+},
+{
+        "start_node": "7",
+        "start_time": 3941,
+        "max_response": 1468,
+        "cpu": 46164745,
+        "memory": 32808,
+        "size": 2101978,
+        "splittable": false,
+        "task_id": "256"
+},
+{
+        "start_node": "66",
+        "start_time": 3947,
+        "max_response": 2556,
+        "cpu": 67174219,
+        "memory": 26877,
+        "size": 1347540,
+        "splittable": false,
+        "task_id": "27"
+},
+{
+        "start_node": "116",
+        "start_time": 3957,
+        "max_response": 1967,
+        "cpu": 41915623,
+        "memory": 28690,
+        "size": 1890074,
+        "splittable": false,
+        "task_id": "7"
+},
+{
+        "start_node": "84",
+        "start_time": 3967,
+        "max_response": 1401,
+        "cpu": 30224157,
+        "memory": 28932,
+        "size": 1259374,
+        "splittable": false,
+        "task_id": "265"
+},
+{
+        "start_node": "91",
+        "start_time": 3972,
+        "max_response": 1368,
+        "cpu": 35483481,
+        "memory": 29471,
+        "size": 1451746,
+        "splittable": false,
+        "task_id": "359"
+},
+{
+        "start_node": "59",
+        "start_time": 3990,
+        "max_response": 2480,
+        "cpu": 49404549,
+        "memory": 24462,
+        "size": 1431032,
+        "splittable": false,
+        "task_id": "141"
+},
+{
+        "start_node": "105",
+        "start_time": 3998,
+        "max_response": 1639,
+        "cpu": 33157429,
+        "memory": 25330,
+        "size": 1947457,
+        "splittable": false,
+        "task_id": "571"
+},
+{
+        "start_node": "76",
+        "start_time": 4009,
+        "max_response": 1637,
+        "cpu": 28720399,
+        "memory": 34011,
+        "size": 2294767,
+        "splittable": false,
+        "task_id": "349"
+},
+{
+        "start_node": "0",
+        "start_time": 4056,
+        "max_response": 2293,
+        "cpu": 75373547,
+        "memory": 23083,
+        "size": 1767816,
+        "splittable": false,
+        "task_id": "98"
+},
+{
+        "start_node": "26",
+        "start_time": 4093,
+        "max_response": 2245,
+        "cpu": 74321109,
+        "memory": 25161,
+        "size": 2279292,
+        "splittable": false,
+        "task_id": "133"
+},
+{
+        "start_node": "49",
+        "start_time": 4104,
+        "max_response": 1408,
+        "cpu": 36941767,
+        "memory": 20457,
+        "size": 1636904,
+        "splittable": false,
+        "task_id": "163"
+},
+{
+        "start_node": "96",
+        "start_time": 4152,
+        "max_response": 2631,
+        "cpu": 70350170,
+        "memory": 27070,
+        "size": 2445042,
+        "splittable": false,
+        "task_id": "510"
+},
+{
+        "start_node": "18",
+        "start_time": 4161,
+        "max_response": 2127,
+        "cpu": 52868656,
+        "memory": 22680,
+        "size": 1106626,
+        "splittable": false,
+        "task_id": "312"
+},
+{
+        "start_node": "109",
+        "start_time": 4185,
+        "max_response": 1716,
+        "cpu": 42075634,
+        "memory": 33022,
+        "size": 1235381,
+        "splittable": false,
+        "task_id": "229"
+},
+{
+        "start_node": "72",
+        "start_time": 4188,
+        "max_response": 1371,
+        "cpu": 23343611,
+        "memory": 24732,
+        "size": 1043885,
+        "splittable": false,
+        "task_id": "289"
+},
+{
+        "start_node": "64",
+        "start_time": 4191,
+        "max_response": 1229,
+        "cpu": 38557956,
+        "memory": 18360,
+        "size": 1920780,
+        "splittable": false,
+        "task_id": "397"
+},
+{
+        "start_node": "51",
+        "start_time": 4216,
+        "max_response": 1788,
+        "cpu": 45964170,
+        "memory": 24233,
+        "size": 1419173,
+        "splittable": false,
+        "task_id": "219"
+},
+{
+        "start_node": "16",
+        "start_time": 4231,
+        "max_response": 2629,
+        "cpu": 64530945,
+        "memory": 30504,
+        "size": 1498415,
+        "splittable": false,
+        "task_id": "46"
+},
+{
+        "start_node": "41",
+        "start_time": 4236,
+        "max_response": 2466,
+        "cpu": 78091814,
+        "memory": 20608,
+        "size": 1325016,
+        "splittable": false,
+        "task_id": "468"
+},
+{
+        "start_node": "8",
+        "start_time": 4264,
+        "max_response": 1817,
+        "cpu": 53969858,
+        "memory": 27444,
+        "size": 1221975,
+        "splittable": false,
+        "task_id": "298"
+},
+{
+        "start_node": "41",
+        "start_time": 4269,
+        "max_response": 2282,
+        "cpu": 61981122,
+        "memory": 19348,
+        "size": 2015559,
+        "splittable": false,
+        "task_id": "252"
+},
+{
+        "start_node": "95",
+        "start_time": 4294,
+        "max_response": 2547,
+        "cpu": 51261329,
+        "memory": 30213,
+        "size": 1630629,
+        "splittable": false,
+        "task_id": "325"
+},
+{
+        "start_node": "110",
+        "start_time": 4308,
+        "max_response": 1494,
+        "cpu": 31927838,
+        "memory": 25353,
+        "size": 2065551,
+        "splittable": false,
+        "task_id": "453"
+},
+{
+        "start_node": "84",
+        "start_time": 4321,
+        "max_response": 2300,
+        "cpu": 69843129,
+        "memory": 20555,
+        "size": 1681248,
+        "splittable": false,
+        "task_id": "384"
+},
+{
+        "start_node": "66",
+        "start_time": 4322,
+        "max_response": 2156,
+        "cpu": 64975042,
+        "memory": 31520,
+        "size": 1552763,
+        "splittable": false,
+        "task_id": "193"
+},
+{
+        "start_node": "33",
+        "start_time": 4334,
+        "max_response": 2405,
+        "cpu": 46010742,
+        "memory": 26287,
+        "size": 1178552,
+        "splittable": false,
+        "task_id": "71"
+},
+{
+        "start_node": "60",
+        "start_time": 4346,
+        "max_response": 1866,
+        "cpu": 42431923,
+        "memory": 30001,
+        "size": 2181690,
+        "splittable": false,
+        "task_id": "270"
+},
+{
+        "start_node": "93",
+        "start_time": 4354,
+        "max_response": 2236,
+        "cpu": 55453852,
+        "memory": 20205,
+        "size": 1930022,
+        "splittable": false,
+        "task_id": "248"
+},
+{
+        "start_node": "60",
+        "start_time": 4371,
+        "max_response": 2089,
+        "cpu": 45518259,
+        "memory": 19476,
+        "size": 1935614,
+        "splittable": false,
+        "task_id": "294"
+},
+{
+        "start_node": "109",
+        "start_time": 4373,
+        "max_response": 2391,
+        "cpu": 65180665,
+        "memory": 35143,
+        "size": 2125762,
+        "splittable": false,
+        "task_id": "210"
+},
+{
+        "start_node": "26",
+        "start_time": 4403,
+        "max_response": 1983,
+        "cpu": 60567139,
+        "memory": 32807,
+        "size": 2151529,
+        "splittable": false,
+        "task_id": "407"
+},
+{
+        "start_node": "85",
+        "start_time": 4424,
+        "max_response": 2226,
+        "cpu": 63225165,
+        "memory": 27516,
+        "size": 1226206,
+        "splittable": false,
+        "task_id": "80"
+},
+{
+        "start_node": "84",
+        "start_time": 4434,
+        "max_response": 2558,
+        "cpu": 49157566,
+        "memory": 25324,
+        "size": 1520624,
+        "splittable": false,
+        "task_id": "111"
+},
+{
+        "start_node": "6",
+        "start_time": 4438,
+        "max_response": 1688,
+        "cpu": 45656770,
+        "memory": 32552,
+        "size": 1238212,
+        "splittable": false,
+        "task_id": "65"
+},
+{
+        "start_node": "104",
+        "start_time": 4473,
+        "max_response": 2067,
+        "cpu": 47782486,
+        "memory": 28399,
+        "size": 2409651,
+        "splittable": false,
+        "task_id": "13"
+},
+{
+        "start_node": "120",
+        "start_time": 4491,
+        "max_response": 1633,
+        "cpu": 28737650,
+        "memory": 21292,
+        "size": 2207700,
+        "splittable": false,
+        "task_id": "307"
+},
+{
+        "start_node": "99",
+        "start_time": 4493,
+        "max_response": 2242,
+        "cpu": 53057543,
+        "memory": 29151,
+        "size": 1431592,
+        "splittable": false,
+        "task_id": "94"
+},
+{
+        "start_node": "34",
+        "start_time": 4498,
+        "max_response": 1817,
+        "cpu": 60174613,
+        "memory": 22234,
+        "size": 2060901,
+        "splittable": false,
+        "task_id": "261"
+},
+{
+        "start_node": "107",
+        "start_time": 4572,
+        "max_response": 2499,
+        "cpu": 75222076,
+        "memory": 18025,
+        "size": 2078990,
+        "splittable": false,
+        "task_id": "317"
+},
+{
+        "start_node": "92",
+        "start_time": 4589,
+        "max_response": 1523,
+        "cpu": 44084511,
+        "memory": 32202,
+        "size": 1341386,
+        "splittable": false,
+        "task_id": "329"
+},
+{
+        "start_node": "112",
+        "start_time": 4617,
+        "max_response": 2328,
+        "cpu": 61931139,
+        "memory": 25529,
+        "size": 2099675,
+        "splittable": false,
+        "task_id": "501"
+},
+{
+        "start_node": "110",
+        "start_time": 4640,
+        "max_response": 1705,
+        "cpu": 47073935,
+        "memory": 28305,
+        "size": 2097418,
+        "splittable": false,
+        "task_id": "239"
+},
+{
+        "start_node": "37",
+        "start_time": 4650,
+        "max_response": 1572,
+        "cpu": 49089032,
+        "memory": 19455,
+        "size": 1246650,
+        "splittable": false,
+        "task_id": "420"
+},
+{
+        "start_node": "14",
+        "start_time": 4671,
+        "max_response": 2061,
+        "cpu": 53693807,
+        "memory": 22618,
+        "size": 1533342,
+        "splittable": false,
+        "task_id": "206"
+},
+{
+        "start_node": "113",
+        "start_time": 4684,
+        "max_response": 1856,
+        "cpu": 31712609,
+        "memory": 30962,
+        "size": 2043091,
+        "splittable": false,
+        "task_id": "550"
+},
+{
+        "start_node": "85",
+        "start_time": 4719,
+        "max_response": 1336,
+        "cpu": 34017687,
+        "memory": 35136,
+        "size": 2399489,
+        "splittable": false,
+        "task_id": "31"
+},
+{
+        "start_node": "23",
+        "start_time": 4730,
+        "max_response": 2350,
+        "cpu": 46896538,
+        "memory": 34208,
+        "size": 1470982,
+        "splittable": false,
+        "task_id": "545"
+},
+{
+        "start_node": "119",
+        "start_time": 4741,
+        "max_response": 1691,
+        "cpu": 49441882,
+        "memory": 32854,
+        "size": 1598491,
+        "splittable": false,
+        "task_id": "201"
+},
+{
+        "start_node": "68",
+        "start_time": 4744,
+        "max_response": 1902,
+        "cpu": 37526858,
+        "memory": 33932,
+        "size": 1131064,
+        "splittable": false,
+        "task_id": "154"
+},
+{
+        "start_node": "19",
+        "start_time": 4760,
+        "max_response": 2026,
+        "cpu": 37134119,
+        "memory": 28566,
+        "size": 1299242,
+        "splittable": false,
+        "task_id": "150"
+},
+{
+        "start_node": "39",
+        "start_time": 4769,
+        "max_response": 2223,
+        "cpu": 64376472,
+        "memory": 34448,
+        "size": 1731607,
+        "splittable": false,
+        "task_id": "235"
+},
+{
+        "start_node": "37",
+        "start_time": 4780,
+        "max_response": 2368,
+        "cpu": 57117994,
+        "memory": 28284,
+        "size": 1342613,
+        "splittable": false,
+        "task_id": "145"
+},
+{
+        "start_node": "11",
+        "start_time": 4788,
+        "max_response": 2240,
+        "cpu": 53224731,
+        "memory": 35352,
+        "size": 1323018,
+        "splittable": false,
+        "task_id": "303"
+},
+{
+        "start_node": "74",
+        "start_time": 4795,
+        "max_response": 2253,
+        "cpu": 64282874,
+        "memory": 30615,
+        "size": 2129872,
+        "splittable": false,
+        "task_id": "554"
+},
+{
+        "start_node": "34",
+        "start_time": 4797,
+        "max_response": 1925,
+        "cpu": 53430712,
+        "memory": 27394,
+        "size": 2493929,
+        "splittable": false,
+        "task_id": "416"
+},
+{
+        "start_node": "60",
+        "start_time": 4814,
+        "max_response": 1655,
+        "cpu": 43013396,
+        "memory": 30906,
+        "size": 1353042,
+        "splittable": false,
+        "task_id": "393"
+},
+{
+        "start_node": "60",
+        "start_time": 4835,
+        "max_response": 1962,
+        "cpu": 48234328,
+        "memory": 27598,
+        "size": 2112230,
+        "splittable": false,
+        "task_id": "129"
+},
+{
+        "start_node": "110",
+        "start_time": 4867,
+        "max_response": 1816,
+        "cpu": 39585291,
+        "memory": 22262,
+        "size": 1223918,
+        "splittable": false,
+        "task_id": "51"
+},
+{
+        "start_node": "53",
+        "start_time": 4881,
+        "max_response": 1976,
+        "cpu": 38763363,
+        "memory": 34706,
+        "size": 1597576,
+        "splittable": false,
+        "task_id": "137"
+},
+{
+        "start_node": "37",
+        "start_time": 4902,
+        "max_response": 2334,
+        "cpu": 38982170,
+        "memory": 19665,
+        "size": 1309661,
+        "splittable": false,
+        "task_id": "487"
+},
+{
+        "start_node": "112",
+        "start_time": 4917,
+        "max_response": 1495,
+        "cpu": 27086518,
+        "memory": 27188,
+        "size": 2273125,
+        "splittable": false,
+        "task_id": "125"
+},
+{
+        "start_node": "85",
+        "start_time": 4971,
+        "max_response": 2114,
+        "cpu": 68569962,
+        "memory": 33444,
+        "size": 1940173,
+        "splittable": false,
+        "task_id": "562"
+},
+{
+        "start_node": "91",
+        "start_time": 4972,
+        "max_response": 1824,
+        "cpu": 54337220,
+        "memory": 31246,
+        "size": 1801473,
+        "splittable": false,
+        "task_id": "520"
+},
+{
+        "start_node": "92",
+        "start_time": 4989,
+        "max_response": 2345,
+        "cpu": 61801080,
+        "memory": 23853,
+        "size": 2261982,
+        "splittable": false,
+        "task_id": "425"
+},
+{
+        "start_node": "116",
+        "start_time": 4994,
+        "max_response": 2396,
+        "cpu": 60452066,
+        "memory": 28542,
+        "size": 1500977,
+        "splittable": false,
+        "task_id": "18"
+},
+{
+        "start_node": "3",
+        "start_time": 4996,
+        "max_response": 2148,
+        "cpu": 52026761,
+        "memory": 31498,
+        "size": 1954449,
+        "splittable": false,
+        "task_id": "76"
+},
+{
+        "start_node": "119",
+        "start_time": 5025,
+        "max_response": 2360,
+        "cpu": 73352396,
+        "memory": 19907,
+        "size": 1922982,
+        "splittable": false,
+        "task_id": "477"
+},
+{
+        "start_node": "10",
+        "start_time": 5032,
+        "max_response": 1751,
+        "cpu": 39333978,
+        "memory": 24121,
+        "size": 1349684,
+        "splittable": false,
+        "task_id": "244"
+},
+{
+        "start_node": "79",
+        "start_time": 5033,
+        "max_response": 2059,
+        "cpu": 43876028,
+        "memory": 32530,
+        "size": 1044039,
+        "splittable": false,
+        "task_id": "567"
+},
+{
+        "start_node": "100",
+        "start_time": 5034,
+        "max_response": 1295,
+        "cpu": 22358164,
+        "memory": 28629,
+        "size": 1579489,
+        "splittable": false,
+        "task_id": "534"
+},
+{
+        "start_node": "54",
+        "start_time": 5043,
+        "max_response": 1478,
+        "cpu": 26311996,
+        "memory": 33029,
+        "size": 1586099,
+        "splittable": false,
+        "task_id": "492"
+},
+{
+        "start_node": "12",
+        "start_time": 5070,
+        "max_response": 1556,
+        "cpu": 51511423,
+        "memory": 33289,
+        "size": 2450993,
+        "splittable": false,
+        "task_id": "85"
+},
+{
+        "start_node": "85",
+        "start_time": 5091,
+        "max_response": 2051,
+        "cpu": 36974232,
+        "memory": 33504,
+        "size": 2325706,
+        "splittable": false,
+        "task_id": "558"
+},
+{
+        "start_node": "113",
+        "start_time": 5098,
+        "max_response": 1805,
+        "cpu": 36901346,
+        "memory": 23863,
+        "size": 1995308,
+        "splittable": false,
+        "task_id": "107"
+},
+{
+        "start_node": "14",
+        "start_time": 5098,
+        "max_response": 1669,
+        "cpu": 40101345,
+        "memory": 28388,
+        "size": 2259085,
+        "splittable": false,
+        "task_id": "37"
+},
+{
+        "start_node": "16",
+        "start_time": 5102,
+        "max_response": 2354,
+        "cpu": 75245001,
+        "memory": 23572,
+        "size": 1110557,
+        "splittable": false,
+        "task_id": "389"
+},
+{
+        "start_node": "82",
+        "start_time": 5116,
+        "max_response": 2016,
+        "cpu": 58923580,
+        "memory": 19713,
+        "size": 1836531,
+        "splittable": false,
+        "task_id": "321"
+},
+{
+        "start_node": "84",
+        "start_time": 5130,
+        "max_response": 1998,
+        "cpu": 63426698,
+        "memory": 35073,
+        "size": 1371149,
+        "splittable": false,
+        "task_id": "280"
+},
+{
+        "start_node": "89",
+        "start_time": 5138,
+        "max_response": 2208,
+        "cpu": 72171270,
+        "memory": 35955,
+        "size": 1553257,
+        "splittable": false,
+        "task_id": "285"
+},
+{
+        "start_node": "40",
+        "start_time": 5202,
+        "max_response": 2295,
+        "cpu": 46802274,
+        "memory": 20352,
+        "size": 2467485,
+        "splittable": false,
+        "task_id": "56"
+},
+{
+        "start_node": "77",
+        "start_time": 5215,
+        "max_response": 1348,
+        "cpu": 28132579,
+        "memory": 31122,
+        "size": 2218424,
+        "splittable": false,
+        "task_id": "449"
+},
+{
+        "start_node": "32",
+        "start_time": 5217,
+        "max_response": 1914,
+        "cpu": 46865140,
+        "memory": 22406,
+        "size": 1121750,
+        "splittable": false,
+        "task_id": "103"
+},
+{
+        "start_node": "9",
+        "start_time": 5229,
+        "max_response": 1551,
+        "cpu": 31840194,
+        "memory": 18354,
+        "size": 2111904,
+        "splittable": false,
+        "task_id": "184"
+},
+{
+        "start_node": "26",
+        "start_time": 5240,
+        "max_response": 2122,
+        "cpu": 42384802,
+        "memory": 29940,
+        "size": 2123295,
+        "splittable": false,
+        "task_id": "524"
+},
+{
+        "start_node": "68",
+        "start_time": 5267,
+        "max_response": 1284,
+        "cpu": 36612293,
+        "memory": 29298,
+        "size": 1314206,
+        "splittable": false,
+        "task_id": "515"
+},
+{
+        "start_node": "17",
+        "start_time": 5303,
+        "max_response": 1979,
+        "cpu": 39049890,
+        "memory": 21228,
+        "size": 1531492,
+        "splittable": false,
+        "task_id": "42"
+},
+{
+        "start_node": "98",
+        "start_time": 5324,
+        "max_response": 2132,
+        "cpu": 52279745,
+        "memory": 30458,
+        "size": 1013499,
+        "splittable": false,
+        "task_id": "439"
+},
+{
+        "start_node": "96",
+        "start_time": 5325,
+        "max_response": 2198,
+        "cpu": 57073561,
+        "memory": 29471,
+        "size": 2089018,
+        "splittable": false,
+        "task_id": "360"
+},
+{
+        "start_node": "111",
+        "start_time": 5331,
+        "max_response": 2107,
+        "cpu": 37310922,
+        "memory": 28641,
+        "size": 2337651,
+        "splittable": false,
+        "task_id": "345"
+},
+{
+        "start_node": "36",
+        "start_time": 5352,
+        "max_response": 1608,
+        "cpu": 38661874,
+        "memory": 35394,
+        "size": 2276799,
+        "splittable": false,
+        "task_id": "90"
+},
+{
+        "start_node": "91",
+        "start_time": 5402,
+        "max_response": 2258,
+        "cpu": 71068466,
+        "memory": 32808,
+        "size": 1707139,
+        "splittable": false,
+        "task_id": "257"
+},
+{
+        "start_node": "43",
+        "start_time": 5410,
+        "max_response": 1584,
+        "cpu": 34151396,
+        "memory": 28932,
+        "size": 1307554,
+        "splittable": false,
+        "task_id": "266"
+},
+{
+        "start_node": "59",
+        "start_time": 5422,
+        "max_response": 1815,
+        "cpu": 33693161,
+        "memory": 27869,
+        "size": 1380839,
+        "splittable": false,
+        "task_id": "380"
+},
+{
+        "start_node": "94",
+        "start_time": 5423,
+        "max_response": 1878,
+        "cpu": 55848967,
+        "memory": 18864,
+        "size": 1335556,
+        "splittable": false,
+        "task_id": "215"
+},
+{
+        "start_node": "56",
+        "start_time": 5432,
+        "max_response": 1824,
+        "cpu": 59502394,
+        "memory": 34824,
+        "size": 2410049,
+        "splittable": false,
+        "task_id": "497"
+},
+{
+        "start_node": "113",
+        "start_time": 5443,
+        "max_response": 1425,
+        "cpu": 28599486,
+        "memory": 29537,
+        "size": 1037660,
+        "splittable": false,
+        "task_id": "434"
+},
+{
+        "start_node": "31",
+        "start_time": 5451,
+        "max_response": 2056,
+        "cpu": 53260698,
+        "memory": 26448,
+        "size": 2129682,
+        "splittable": false,
+        "task_id": "482"
+},
+{
+        "start_node": "104",
+        "start_time": 5460,
+        "max_response": 1334,
+        "cpu": 41850223,
+        "memory": 18360,
+        "size": 2379825,
+        "splittable": false,
+        "task_id": "398"
+},
+{
+        "start_node": "67",
+        "start_time": 5485,
+        "max_response": 1367,
+        "cpu": 40524816,
+        "memory": 20118,
+        "size": 1171238,
+        "splittable": false,
+        "task_id": "179"
+},
+{
+        "start_node": "117",
+        "start_time": 5569,
+        "max_response": 1408,
+        "cpu": 36942014,
+        "memory": 20457,
+        "size": 1126528,
+        "splittable": false,
+        "task_id": "164"
+},
+{
+        "start_node": "89",
+        "start_time": 5573,
+        "max_response": 1594,
+        "cpu": 29883474,
+        "memory": 26967,
+        "size": 2426918,
+        "splittable": false,
+        "task_id": "3"
+},
+{
+        "start_node": "108",
+        "start_time": 5589,
+        "max_response": 1663,
+        "cpu": 28322507,
+        "memory": 24732,
+        "size": 1627065,
+        "splittable": false,
+        "task_id": "290"
+},
+{
+        "start_node": "121",
+        "start_time": 5626,
+        "max_response": 1604,
+        "cpu": 41155216,
+        "memory": 23236,
+        "size": 1312584,
+        "splittable": false,
+        "task_id": "355"
+},
+{
+        "start_node": "42",
+        "start_time": 5643,
+        "max_response": 1490,
+        "cpu": 46870591,
+        "memory": 30138,
+        "size": 1712999,
+        "splittable": false,
+        "task_id": "189"
+},
+{
+        "start_node": "26",
+        "start_time": 5655,
+        "max_response": 1471,
+        "cpu": 26437988,
+        "memory": 28070,
+        "size": 1535296,
+        "splittable": false,
+        "task_id": "225"
+},
+{
+        "start_node": "97",
+        "start_time": 5665,
+        "max_response": 1668,
+        "cpu": 37681309,
+        "memory": 31791,
+        "size": 1989097,
+        "splittable": false,
+        "task_id": "459"
+},
+{
+        "start_node": "114",
+        "start_time": 5691,
+        "max_response": 1636,
+        "cpu": 32532705,
+        "memory": 33236,
+        "size": 1778758,
+        "splittable": false,
+        "task_id": "275"
+},
+{
+        "start_node": "9",
+        "start_time": 5696,
+        "max_response": 1721,
+        "cpu": 34828797,
+        "memory": 25330,
+        "size": 1056869,
+        "splittable": false,
+        "task_id": "572"
+},
+{
+        "start_node": "106",
+        "start_time": 5698,
+        "max_response": 1670,
+        "cpu": 35481881,
+        "memory": 23004,
+        "size": 2063286,
+        "splittable": false,
+        "task_id": "370"
+},
+{
+        "start_node": "97",
+        "start_time": 5711,
+        "max_response": 1494,
+        "cpu": 44939816,
+        "memory": 28390,
+        "size": 1188775,
+        "splittable": false,
+        "task_id": "116"
+},
+{
+        "start_node": "93",
+        "start_time": 5716,
+        "max_response": 1515,
+        "cpu": 41534137,
+        "memory": 34298,
+        "size": 2262545,
+        "splittable": false,
+        "task_id": "412"
+},
+{
+        "start_node": "80",
+        "start_time": 5719,
+        "max_response": 1988,
+        "cpu": 60587576,
+        "memory": 19735,
+        "size": 2202626,
+        "splittable": false,
+        "task_id": "335"
+},
+{
+        "start_node": "29",
+        "start_time": 5729,
+        "max_response": 1278,
+        "cpu": 36662224,
+        "memory": 34583,
+        "size": 1450102,
+        "splittable": false,
+        "task_id": "529"
+},
+{
+        "start_node": "54",
+        "start_time": 5734,
+        "max_response": 1795,
+        "cpu": 50661960,
+        "memory": 31216,
+        "size": 1510436,
+        "splittable": false,
+        "task_id": "174"
+},
+{
+        "start_node": "48",
+        "start_time": 5738,
+        "max_response": 1332,
+        "cpu": 23363368,
+        "memory": 34011,
+        "size": 1512401,
+        "splittable": false,
+        "task_id": "350"
+},
+{
+        "start_node": "64",
+        "start_time": 5747,
+        "max_response": 1723,
+        "cpu": 41002685,
+        "memory": 27903,
+        "size": 1530773,
+        "splittable": false,
+        "task_id": "375"
+},
+{
+        "start_node": "21",
+        "start_time": 5774,
+        "max_response": 1620,
+        "cpu": 38463390,
+        "memory": 27992,
+        "size": 1735768,
+        "splittable": false,
+        "task_id": "159"
+},
+{
+        "start_node": "35",
+        "start_time": 5774,
+        "max_response": 1394,
+        "cpu": 39717632,
+        "memory": 18092,
+        "size": 2367506,
+        "splittable": false,
+        "task_id": "444"
+},
+{
+        "start_node": "24",
+        "start_time": 5779,
+        "max_response": 1764,
+        "cpu": 45889268,
+        "memory": 33039,
+        "size": 1966408,
+        "splittable": false,
+        "task_id": "540"
+},
+{
+        "start_node": "37",
+        "start_time": 5849,
+        "max_response": 1755,
+        "cpu": 31676552,
+        "memory": 20140,
+        "size": 1401114,
+        "splittable": false,
+        "task_id": "365"
+},
+{
+        "start_node": "18",
+        "start_time": 5863,
+        "max_response": 1484,
+        "cpu": 31703189,
+        "memory": 25353,
+        "size": 2443285,
+        "splittable": false,
+        "task_id": "454"
+},
+{
+        "start_node": "71",
+        "start_time": 5877,
+        "max_response": 1775,
+        "cpu": 43785376,
+        "memory": 33581,
+        "size": 1276069,
+        "splittable": false,
+        "task_id": "61"
+},
+{
+        "start_node": "115",
+        "start_time": 5887,
+        "max_response": 1406,
+        "cpu": 38417995,
+        "memory": 32515,
+        "size": 1962033,
+        "splittable": false,
+        "task_id": "340"
+},
+{
+        "start_node": "72",
+        "start_time": 5976,
+        "max_response": 1641,
+        "cpu": 40243127,
+        "memory": 33022,
+        "size": 1476322,
+        "splittable": false,
+        "task_id": "230"
+},
+{
+        "start_node": "40",
+        "start_time": 5981,
+        "max_response": 1303,
+        "cpu": 31725182,
+        "memory": 30491,
+        "size": 2038196,
+        "splittable": false,
+        "task_id": "506"
+},
+{
+        "start_node": "62",
+        "start_time": 6011,
+        "max_response": 1312,
+        "cpu": 32217704,
+        "memory": 32213,
+        "size": 2352481,
+        "splittable": false,
+        "task_id": "464"
+},
+{
+        "start_node": "106",
+        "start_time": 6023,
+        "max_response": 1405,
+        "cpu": 37746239,
+        "memory": 21227,
+        "size": 1162121,
+        "splittable": false,
+        "task_id": "169"
+},
+{
+        "start_node": "30",
+        "start_time": 6059,
+        "max_response": 1305,
+        "cpu": 27798989,
+        "memory": 28690,
+        "size": 2006850,
+        "splittable": false,
+        "task_id": "8"
+},
+{
+        "start_node": "5",
+        "start_time": 6082,
+        "max_response": 1362,
+        "cpu": 23690901,
+        "memory": 35251,
+        "size": 1416529,
+        "splittable": false,
+        "task_id": "23"
+},
+{
+        "start_node": "60",
+        "start_time": 6093,
+        "max_response": 1518,
+        "cpu": 38663840,
+        "memory": 35136,
+        "size": 1909576,
+        "splittable": false,
+        "task_id": "32"
+},
+{
+        "start_node": "46",
+        "start_time": 6109,
+        "max_response": 1392,
+        "cpu": 35764086,
+        "memory": 24233,
+        "size": 2007460,
+        "splittable": false,
+        "task_id": "220"
+},
+{
+        "start_node": "22",
+        "start_time": 6121,
+        "max_response": 1569,
+        "cpu": 26839025,
+        "memory": 29656,
+        "size": 1040470,
+        "splittable": false,
+        "task_id": "403"
+},
+{
+        "start_node": "37",
+        "start_time": 6151,
+        "max_response": 1399,
+        "cpu": 33043288,
+        "memory": 31050,
+        "size": 1505018,
+        "splittable": false,
+        "task_id": "121"
+},
+{
+        "start_node": "82",
+        "start_time": 6174,
+        "max_response": 1501,
+        "cpu": 43493487,
+        "memory": 32202,
+        "size": 2238519,
+        "splittable": false,
+        "task_id": "330"
+},
+{
+        "start_node": "88",
+        "start_time": 6192,
+        "max_response": 2689,
+        "cpu": 84030734,
+        "memory": 19455,
+        "size": 2453709,
+        "splittable": false,
+        "task_id": "421"
+},
+{
+        "start_node": "90",
+        "start_time": 6197,
+        "max_response": 1561,
+        "cpu": 27465955,
+        "memory": 21292,
+        "size": 1902112,
+        "splittable": false,
+        "task_id": "308"
+},
+{
+        "start_node": "14",
+        "start_time": 6199,
+        "max_response": 1278,
+        "cpu": 37942482,
+        "memory": 27444,
+        "size": 2018043,
+        "splittable": false,
+        "task_id": "299"
+},
+{
+        "start_node": "23",
+        "start_time": 6213,
+        "max_response": 1462,
+        "cpu": 39526301,
+        "memory": 32552,
+        "size": 1709019,
+        "splittable": false,
+        "task_id": "66"
+},
+{
+        "start_node": "70",
+        "start_time": 6222,
+        "max_response": 2664,
+        "cpu": 60571576,
+        "memory": 30001,
+        "size": 1249832,
+        "splittable": false,
+        "task_id": "271"
+},
+{
+        "start_node": "96",
+        "start_time": 6280,
+        "max_response": 2611,
+        "cpu": 45148590,
+        "memory": 30240,
+        "size": 2427320,
+        "splittable": false,
+        "task_id": "198"
+},
+{
+        "start_node": "65",
+        "start_time": 6306,
+        "max_response": 2589,
+        "cpu": 51527439,
+        "memory": 25115,
+        "size": 1267021,
+        "splittable": false,
+        "task_id": "430"
+},
+{
+        "start_node": "82",
+        "start_time": 6326,
+        "max_response": 2571,
+        "cpu": 85172619,
+        "memory": 22234,
+        "size": 1314146,
+        "splittable": false,
+        "task_id": "262"
+},
+{
+        "start_node": "77",
+        "start_time": 6339,
+        "max_response": 2559,
+        "cpu": 63605694,
+        "memory": 22680,
+        "size": 1970238,
+        "splittable": false,
+        "task_id": "313"
+},
+{
+        "start_node": "28",
+        "start_time": 6344,
+        "max_response": 2554,
+        "cpu": 70526651,
+        "memory": 28305,
+        "size": 1127292,
+        "splittable": false,
+        "task_id": "240"
+},
+{
+        "start_node": "61",
+        "start_time": 6384,
+        "max_response": 1257,
+        "cpu": 21694352,
+        "memory": 28629,
+        "size": 1198456,
+        "splittable": false,
+        "task_id": "535"
+},
+{
+        "start_node": "121",
+        "start_time": 6388,
+        "max_response": 2516,
+        "cpu": 45603709,
+        "memory": 27188,
+        "size": 1595355,
+        "splittable": false,
+        "task_id": "126"
+},
+{
+        "start_node": "110",
+        "start_time": 6408,
+        "max_response": 2498,
+        "cpu": 82736846,
+        "memory": 25161,
+        "size": 2333806,
+        "splittable": false,
+        "task_id": "134"
+},
+{
+        "start_node": "112",
+        "start_time": 6425,
+        "max_response": 2483,
+        "cpu": 75855853,
+        "memory": 32807,
+        "size": 1314256,
+        "splittable": false,
+        "task_id": "408"
+},
+{
+        "start_node": "83",
+        "start_time": 6428,
+        "max_response": 2481,
+        "cpu": 81495495,
+        "memory": 23083,
+        "size": 2070839,
+        "splittable": false,
+        "task_id": "99"
+},
+{
+        "start_node": "37",
+        "start_time": 6456,
+        "max_response": 2456,
+        "cpu": 49637084,
+        "memory": 33975,
+        "size": 1660468,
+        "splittable": false,
+        "task_id": "473"
+},
+{
+        "start_node": "14",
+        "start_time": 6471,
+        "max_response": 2441,
+        "cpu": 63460528,
+        "memory": 30906,
+        "size": 2454226,
+        "splittable": false,
+        "task_id": "394"
+},
+{
+        "start_node": "93",
+        "start_time": 6503,
+        "max_response": 2414,
+        "cpu": 42995357,
+        "memory": 33029,
+        "size": 1051603,
+        "splittable": false,
+        "task_id": "493"
+},
+{
+        "start_node": "41",
+        "start_time": 6509,
+        "max_response": 2408,
+        "cpu": 68722967,
+        "memory": 29298,
+        "size": 2491626,
+        "splittable": false,
+        "task_id": "516"
+},
+{
+        "start_node": "98",
+        "start_time": 6519,
+        "max_response": 2400,
+        "cpu": 52297355,
+        "memory": 19476,
+        "size": 1966622,
+        "splittable": false,
+        "task_id": "295"
+},
+{
+        "start_node": "27",
+        "start_time": 6530,
+        "max_response": 2390,
+        "cpu": 49904928,
+        "memory": 31122,
+        "size": 1102292,
+        "splittable": false,
+        "task_id": "450"
+},
+{
+        "start_node": "73",
+        "start_time": 6540,
+        "max_response": 1205,
+        "cpu": 35212206,
+        "memory": 32854,
+        "size": 1663396,
+        "splittable": false,
+        "task_id": "202"
+},
+{
+        "start_node": "58",
+        "start_time": 6547,
+        "max_response": 2374,
+        "cpu": 71546534,
+        "memory": 31520,
+        "size": 1690921,
+        "splittable": false,
+        "task_id": "194"
+},
+{
+        "start_node": "76",
+        "start_time": 6574,
+        "max_response": 2351,
+        "cpu": 40170546,
+        "memory": 30962,
+        "size": 2092076,
+        "splittable": false,
+        "task_id": "551"
+},
+{
+        "start_node": "64",
+        "start_time": 6583,
+        "max_response": 2343,
+        "cpu": 46665582,
+        "memory": 24462,
+        "size": 2114897,
+        "splittable": false,
+        "task_id": "142"
+},
+{
+        "start_node": "40",
+        "start_time": 6603,
+        "max_response": 2325,
+        "cpu": 53739750,
+        "memory": 28399,
+        "size": 2187382,
+        "splittable": false,
+        "task_id": "14"
+},
+{
+        "start_node": "10",
+        "start_time": 6627,
+        "max_response": 2304,
+        "cpu": 76287054,
+        "memory": 33289,
+        "size": 2114488,
+        "splittable": false,
+        "task_id": "86"
+},
+{
+        "start_node": "32",
+        "start_time": 6629,
+        "max_response": 2302,
+        "cpu": 60490829,
+        "memory": 26877,
+        "size": 1789806,
+        "splittable": false,
+        "task_id": "28"
+},
+{
+        "start_node": "56",
+        "start_time": 6644,
+        "max_response": 2289,
+        "cpu": 62135392,
+        "memory": 19348,
+        "size": 1220831,
+        "splittable": false,
+        "task_id": "253"
+},
+{
+        "start_node": "12",
+        "start_time": 6679,
+        "max_response": 2257,
+        "cpu": 55975303,
+        "memory": 20205,
+        "size": 2277683,
+        "splittable": false,
+        "task_id": "249"
+},
+{
+        "start_node": "113",
+        "start_time": 6695,
+        "max_response": 2243,
+        "cpu": 44246025,
+        "memory": 33932,
+        "size": 1709817,
+        "splittable": false,
+        "task_id": "155"
+},
+{
+        "start_node": "98",
+        "start_time": 6722,
+        "max_response": 2219,
+        "cpu": 67384973,
+        "memory": 20555,
+        "size": 1480268,
+        "splittable": false,
+        "task_id": "385"
+},
+{
+        "start_node": "122",
+        "start_time": 6723,
+        "max_response": 2218,
+        "cpu": 48350817,
+        "memory": 22262,
+        "size": 1960063,
+        "splittable": false,
+        "task_id": "52"
+},
+{
+        "start_node": "120",
+        "start_time": 6743,
+        "max_response": 2200,
+        "cpu": 62500097,
+        "memory": 27516,
+        "size": 1478794,
+        "splittable": false,
+        "task_id": "81"
+},
+{
+        "start_node": "84",
+        "start_time": 6778,
+        "max_response": 2168,
+        "cpu": 68083928,
+        "memory": 18360,
+        "size": 2113670,
+        "splittable": false,
+        "task_id": "399"
+},
+{
+        "start_node": "34",
+        "start_time": 6779,
+        "max_response": 2168,
+        "cpu": 60190675,
+        "memory": 27394,
+        "size": 1007584,
+        "splittable": false,
+        "task_id": "417"
+},
+{
+        "start_node": "23",
+        "start_time": 6791,
+        "max_response": 2158,
+        "cpu": 44320349,
+        "memory": 18354,
+        "size": 1346549,
+        "splittable": false,
+        "task_id": "185"
+},
+{
+        "start_node": "78",
+        "start_time": 6795,
+        "max_response": 2154,
+        "cpu": 51760807,
+        "memory": 28388,
+        "size": 1175348,
+        "splittable": false,
+        "task_id": "38"
+},
+{
+        "start_node": "23",
+        "start_time": 6810,
+        "max_response": 2141,
+        "cpu": 55763659,
+        "memory": 22618,
+        "size": 1213129,
+        "splittable": false,
+        "task_id": "207"
+},
+{
+        "start_node": "11",
+        "start_time": 6823,
+        "max_response": 2129,
+        "cpu": 47843388,
+        "memory": 24121,
+        "size": 2137467,
+        "splittable": false,
+        "task_id": "245"
+},
+{
+        "start_node": "9",
+        "start_time": 6830,
+        "max_response": 2122,
+        "cpu": 67203259,
+        "memory": 20608,
+        "size": 2498947,
+        "splittable": false,
+        "task_id": "469"
+},
+{
+        "start_node": "66",
+        "start_time": 6838,
+        "max_response": 2116,
+        "cpu": 50055426,
+        "memory": 29151,
+        "size": 2310187,
+        "splittable": false,
+        "task_id": "95"
+},
+{
+        "start_node": "114",
+        "start_time": 6844,
+        "max_response": 2111,
+        "cpu": 62632459,
+        "memory": 20118,
+        "size": 1727866,
+        "splittable": false,
+        "task_id": "180"
+},
+{
+        "start_node": "75",
+        "start_time": 6845,
+        "max_response": 2109,
+        "cpu": 62871553,
+        "memory": 31246,
+        "size": 1075131,
+        "splittable": false,
+        "task_id": "521"
+},
+{
+        "start_node": "108",
+        "start_time": 6862,
+        "max_response": 2095,
+        "cpu": 38392077,
+        "memory": 28566,
+        "size": 2198784,
+        "splittable": false,
+        "task_id": "151"
+},
+{
+        "start_node": "61",
+        "start_time": 6863,
+        "max_response": 2094,
+        "cpu": 40063638,
+        "memory": 26287,
+        "size": 1169929,
+        "splittable": false,
+        "task_id": "72"
+},
+{
+        "start_node": "11",
+        "start_time": 6866,
+        "max_response": 2091,
+        "cpu": 51414953,
+        "memory": 27598,
+        "size": 2261972,
+        "splittable": false,
+        "task_id": "130"
+},
+{
+        "start_node": "53",
+        "start_time": 6870,
+        "max_response": 2087,
+        "cpu": 41909029,
+        "memory": 29537,
+        "size": 1386609,
+        "splittable": false,
+        "task_id": "435"
+},
+{
+        "start_node": "20",
+        "start_time": 6888,
+        "max_response": 2072,
+        "cpu": 56467698,
+        "memory": 35143,
+        "size": 2467982,
+        "splittable": false,
+        "task_id": "211"
+},
+{
+        "start_node": "15",
+        "start_time": 6933,
+        "max_response": 2031,
+        "cpu": 39835861,
+        "memory": 34706,
+        "size": 1495303,
+        "splittable": false,
+        "task_id": "138"
+},
+{
+        "start_node": "85",
+        "start_time": 6941,
+        "max_response": 2024,
+        "cpu": 54109111,
+        "memory": 27070,
+        "size": 1689930,
+        "splittable": false,
+        "task_id": "511"
+},
+{
+        "start_node": "101",
+        "start_time": 6960,
+        "max_response": 2007,
+        "cpu": 41023974,
+        "memory": 23863,
+        "size": 2138751,
+        "splittable": false,
+        "task_id": "108"
+},
+{
+        "start_node": "1",
+        "start_time": 6985,
+        "max_response": 1985,
+        "cpu": 52106508,
+        "memory": 20457,
+        "size": 1012303,
+        "splittable": false,
+        "task_id": "165"
+},
+{
+        "start_node": "50",
+        "start_time": 6992,
+        "max_response": 1979,
+        "cpu": 39829910,
+        "memory": 30213,
+        "size": 1586472,
+        "splittable": false,
+        "task_id": "326"
+},
+{
+        "start_node": "44",
+        "start_time": 6994,
+        "max_response": 1977,
+        "cpu": 47564846,
+        "memory": 35394,
+        "size": 2067252,
+        "splittable": false,
+        "task_id": "91"
+},
+{
+        "start_node": "29",
+        "start_time": 7000,
+        "max_response": 1972,
+        "cpu": 56630193,
+        "memory": 34583,
+        "size": 1387471,
+        "splittable": false,
+        "task_id": "530"
+},
+{
+        "start_node": "45",
+        "start_time": 7024,
+        "max_response": 1951,
+        "cpu": 47854790,
+        "memory": 30504,
+        "size": 2004240,
+        "splittable": false,
+        "task_id": "47"
+},
+{
+        "start_node": "44",
+        "start_time": 7027,
+        "max_response": 1947,
+        "cpu": 42007156,
+        "memory": 28932,
+        "size": 1066801,
+        "splittable": false,
+        "task_id": "267"
+},
+{
+        "start_node": "14",
+        "start_time": 7075,
+        "max_response": 1905,
+        "cpu": 50670521,
+        "memory": 25529,
+        "size": 2420816,
+        "splittable": false,
+        "task_id": "502"
+},
+{
+        "start_node": "8",
+        "start_time": 7076,
+        "max_response": 1904,
+        "cpu": 33417065,
+        "memory": 34011,
+        "size": 1689872,
+        "splittable": false,
+        "task_id": "351"
+},
+{
+        "start_node": "107",
+        "start_time": 7111,
+        "max_response": 1872,
+        "cpu": 54230277,
+        "memory": 34448,
+        "size": 1720237,
+        "splittable": false,
+        "task_id": "236"
+},
+{
+        "start_node": "82",
+        "start_time": 7154,
+        "max_response": 1835,
+        "cpu": 43572598,
+        "memory": 35352,
+        "size": 1607432,
+        "splittable": false,
+        "task_id": "304"
+},
+{
+        "start_node": "47",
+        "start_time": 7156,
+        "max_response": 1833,
+        "cpu": 32956469,
+        "memory": 28070,
+        "size": 1041676,
+        "splittable": false,
+        "task_id": "226"
+},
+{
+        "start_node": "111",
+        "start_time": 7157,
+        "max_response": 1832,
+        "cpu": 35200509,
+        "memory": 25324,
+        "size": 1767145,
+        "splittable": false,
+        "task_id": "112"
+},
+{
+        "start_node": "8",
+        "start_time": 7165,
+        "max_response": 1824,
+        "cpu": 57403907,
+        "memory": 30138,
+        "size": 1004448,
+        "splittable": false,
+        "task_id": "190"
+},
+{
+        "start_node": "83",
+        "start_time": 7176,
+        "max_response": 1815,
+        "cpu": 51772161,
+        "memory": 30615,
+        "size": 2273153,
+        "splittable": false,
+        "task_id": "555"
+},
+{
+        "start_node": "94",
+        "start_time": 7190,
+        "max_response": 1803,
+        "cpu": 51392994,
+        "memory": 18092,
+        "size": 1005555,
+        "splittable": false,
+        "task_id": "445"
+},
+{
+        "start_node": "50",
+        "start_time": 7197,
+        "max_response": 1797,
+        "cpu": 58278708,
+        "memory": 33444,
+        "size": 1219472,
+        "splittable": false,
+        "task_id": "563"
+},
+{
+        "start_node": "108",
+        "start_time": 7199,
+        "max_response": 1795,
+        "cpu": 38229913,
+        "memory": 32530,
+        "size": 2360871,
+        "splittable": false,
+        "task_id": "568"
+},
+{
+        "start_node": "73",
+        "start_time": 7215,
+        "max_response": 1780,
+        "cpu": 33386396,
+        "memory": 26967,
+        "size": 2082797,
+        "splittable": false,
+        "task_id": "4"
+},
+{
+        "start_node": "111",
+        "start_time": 7220,
+        "max_response": 1776,
+        "cpu": 43508327,
+        "memory": 22406,
+        "size": 1417253,
+        "splittable": false,
+        "task_id": "104"
+},
+{
+        "start_node": "39",
+        "start_time": 7224,
+        "max_response": 1773,
+        "cpu": 35371492,
+        "memory": 34208,
+        "size": 1689562,
+        "splittable": false,
+        "task_id": "546"
+},
+{
+        "start_node": "53",
+        "start_time": 7230,
+        "max_response": 1768,
+        "cpu": 56085716,
+        "memory": 35073,
+        "size": 1420726,
+        "splittable": false,
+        "task_id": "281"
+},
+{
+        "start_node": "103",
+        "start_time": 7235,
+        "max_response": 1763,
+        "cpu": 53061973,
+        "memory": 18025,
+        "size": 1383998,
+        "splittable": false,
+        "task_id": "318"
+},
+{
+        "start_node": "5",
+        "start_time": 7236,
+        "max_response": 1762,
+        "cpu": 51480538,
+        "memory": 19713,
+        "size": 1730922,
+        "splittable": false,
+        "task_id": "322"
+},
+{
+        "start_node": "90",
+        "start_time": 7243,
+        "max_response": 1756,
+        "cpu": 52836354,
+        "memory": 28390,
+        "size": 2062275,
+        "splittable": false,
+        "task_id": "117"
+},
+{
+        "start_node": "96",
+        "start_time": 7250,
+        "max_response": 1749,
+        "cpu": 31526224,
+        "memory": 33504,
+        "size": 1403020,
+        "splittable": false,
+        "task_id": "559"
+},
+{
+        "start_node": "12",
+        "start_time": 7265,
+        "max_response": 1737,
+        "cpu": 42047694,
+        "memory": 31498,
+        "size": 1475967,
+        "splittable": false,
+        "task_id": "77"
+},
+{
+        "start_node": "63",
+        "start_time": 7274,
+        "max_response": 1728,
+        "cpu": 47384425,
+        "memory": 34298,
+        "size": 1084029,
+        "splittable": false,
+        "task_id": "413"
+},
+{
+        "start_node": "54",
+        "start_time": 7285,
+        "max_response": 1719,
+        "cpu": 44090649,
+        "memory": 23236,
+        "size": 1026808,
+        "splittable": false,
+        "task_id": "356"
+},
+{
+        "start_node": "83",
+        "start_time": 7300,
+        "max_response": 1705,
+        "cpu": 41116695,
+        "memory": 28284,
+        "size": 1423157,
+        "splittable": false,
+        "task_id": "146"
+},
+{
+        "start_node": "110",
+        "start_time": 7303,
+        "max_response": 1703,
+        "cpu": 41450359,
+        "memory": 30491,
+        "size": 1770353,
+        "splittable": false,
+        "task_id": "507"
+},
+{
+        "start_node": "24",
+        "start_time": 7317,
+        "max_response": 1690,
+        "cpu": 28792956,
+        "memory": 24732,
+        "size": 1352292,
+        "splittable": false,
+        "task_id": "291"
+},
+{
+        "start_node": "46",
+        "start_time": 7321,
+        "max_response": 1686,
+        "cpu": 31294240,
+        "memory": 27869,
+        "size": 2203412,
+        "splittable": false,
+        "task_id": "381"
+},
+{
+        "start_node": "58",
+        "start_time": 7327,
+        "max_response": 1681,
+        "cpu": 45937500,
+        "memory": 32515,
+        "size": 2437064,
+        "splittable": false,
+        "task_id": "341"
+},
+{
+        "start_node": "51",
+        "start_time": 7342,
+        "max_response": 1667,
+        "cpu": 54400516,
+        "memory": 34824,
+        "size": 1184970,
+        "splittable": false,
+        "task_id": "498"
+},
+{
+        "start_node": "86",
+        "start_time": 7347,
+        "max_response": 1664,
+        "cpu": 40846741,
+        "memory": 32213,
+        "size": 1132694,
+        "splittable": false,
+        "task_id": "465"
+},
+{
+        "start_node": "75",
+        "start_time": 7390,
+        "max_response": 1624,
+        "cpu": 34610896,
+        "memory": 28690,
+        "size": 1609187,
+        "splittable": false,
+        "task_id": "9"
+},
+{
+        "start_node": "77",
+        "start_time": 7391,
+        "max_response": 1624,
+        "cpu": 27102078,
+        "memory": 19665,
+        "size": 1161257,
+        "splittable": false,
+        "task_id": "488"
+},
+{
+        "start_node": "37",
+        "start_time": 7392,
+        "max_response": 1624,
+        "cpu": 32023830,
+        "memory": 21228,
+        "size": 1239168,
+        "splittable": false,
+        "task_id": "43"
+},
+{
+        "start_node": "65",
+        "start_time": 7394,
+        "max_response": 1621,
+        "cpu": 32238323,
+        "memory": 33236,
+        "size": 2230910,
+        "splittable": false,
+        "task_id": "276"
+},
+{
+        "start_node": "34",
+        "start_time": 7395,
+        "max_response": 1621,
+        "cpu": 34641444,
+        "memory": 25353,
+        "size": 1066514,
+        "splittable": false,
+        "task_id": "455"
+},
+{
+        "start_node": "81",
+        "start_time": 7399,
+        "max_response": 1617,
+        "cpu": 48094019,
+        "memory": 18864,
+        "size": 2255270,
+        "splittable": false,
+        "task_id": "216"
+},
+{
+        "start_node": "61",
+        "start_time": 7405,
+        "max_response": 1611,
+        "cpu": 36407428,
+        "memory": 31791,
+        "size": 2258631,
+        "splittable": false,
+        "task_id": "460"
+},
+{
+        "start_node": "13",
+        "start_time": 7443,
+        "max_response": 1578,
+        "cpu": 33531559,
+        "memory": 23004,
+        "size": 1291640,
+        "splittable": false,
+        "task_id": "371"
+},
+{
+        "start_node": "24",
+        "start_time": 7466,
+        "max_response": 1558,
+        "cpu": 36963403,
+        "memory": 27992,
+        "size": 1961730,
+        "splittable": false,
+        "task_id": "160"
+},
+{
+        "start_node": "27",
+        "start_time": 7473,
+        "max_response": 1551,
+        "cpu": 41653266,
+        "memory": 21227,
+        "size": 2137890,
+        "splittable": false,
+        "task_id": "170"
+},
+{
+        "start_node": "101",
+        "start_time": 7485,
+        "max_response": 1541,
+        "cpu": 26800226,
+        "memory": 35251,
+        "size": 1568133,
+        "splittable": false,
+        "task_id": "24"
+},
+{
+        "start_node": "77",
+        "start_time": 7491,
+        "max_response": 1535,
+        "cpu": 50168505,
+        "memory": 35955,
+        "size": 1036709,
+        "splittable": false,
+        "task_id": "286"
+},
+{
+        "start_node": "5",
+        "start_time": 7497,
+        "max_response": 1530,
+        "cpu": 40304905,
+        "memory": 23853,
+        "size": 1676303,
+        "splittable": false,
+        "task_id": "426"
+},
+{
+        "start_node": "38",
+        "start_time": 7498,
+        "max_response": 1529,
+        "cpu": 30533411,
+        "memory": 29940,
+        "size": 1987915,
+        "splittable": false,
+        "task_id": "525"
+},
+{
+        "start_node": "60",
+        "start_time": 7503,
+        "max_response": 1525,
+        "cpu": 30855311,
+        "memory": 25330,
+        "size": 2097724,
+        "splittable": false,
+        "task_id": "573"
+},
+{
+        "start_node": "120",
+        "start_time": 7507,
+        "max_response": 1520,
+        "cpu": 45182825,
+        "memory": 27444,
+        "size": 2464940,
+        "splittable": false,
+        "task_id": "300"
+},
+{
+        "start_node": "102",
+        "start_time": 7549,
+        "max_response": 1484,
+        "cpu": 38144824,
+        "memory": 24233,
+        "size": 1964667,
+        "splittable": false,
+        "task_id": "221"
+},
+{
+        "start_node": "94",
+        "start_time": 7555,
+        "max_response": 1479,
+        "cpu": 45927706,
+        "memory": 19907,
+        "size": 1093107,
+        "splittable": false,
+        "task_id": "478"
+},
+{
+        "start_node": "101",
+        "start_time": 7560,
+        "max_response": 1473,
+        "cpu": 35062731,
+        "memory": 27903,
+        "size": 1174996,
+        "splittable": false,
+        "task_id": "376"
+},
+{
+        "start_node": "7",
+        "start_time": 7566,
+        "max_response": 1469,
+        "cpu": 37026808,
+        "memory": 28542,
+        "size": 1292838,
+        "splittable": false,
+        "task_id": "19"
+},
+{
+        "start_node": "117",
+        "start_time": 7577,
+        "max_response": 1458,
+        "cpu": 25816326,
+        "memory": 28641,
+        "size": 1922797,
+        "splittable": false,
+        "task_id": "346"
+},
+{
+        "start_node": "58",
+        "start_time": 7601,
+        "max_response": 1438,
+        "cpu": 35235657,
+        "memory": 30458,
+        "size": 1286418,
+        "splittable": false,
+        "task_id": "440"
+},
+{
+        "start_node": "60",
+        "start_time": 7602,
+        "max_response": 1436,
+        "cpu": 33931857,
+        "memory": 31050,
+        "size": 2141881,
+        "splittable": false,
+        "task_id": "122"
+},
+{
+        "start_node": "21",
+        "start_time": 7631,
+        "max_response": 1411,
+        "cpu": 45063360,
+        "memory": 23572,
+        "size": 1271970,
+        "splittable": false,
+        "task_id": "390"
+},
+{
+        "start_node": "68",
+        "start_time": 7635,
+        "max_response": 1408,
+        "cpu": 39696706,
+        "memory": 31216,
+        "size": 1242867,
+        "splittable": false,
+        "task_id": "175"
+},
+{
+        "start_node": "86",
+        "start_time": 7644,
+        "max_response": 1400,
+        "cpu": 36403734,
+        "memory": 33039,
+        "size": 1918996,
+        "splittable": false,
+        "task_id": "541"
+},
+{
+        "start_node": "94",
+        "start_time": 7645,
+        "max_response": 1398,
+        "cpu": 36200565,
+        "memory": 26448,
+        "size": 2376760,
+        "splittable": false,
+        "task_id": "483"
+},
+{
+        "start_node": "15",
+        "start_time": 7667,
+        "max_response": 1379,
+        "cpu": 28101629,
+        "memory": 20352,
+        "size": 1240366,
+        "splittable": false,
+        "task_id": "57"
+},
+{
+        "start_node": "7",
+        "start_time": 7681,
+        "max_response": 1366,
+        "cpu": 23587597,
+        "memory": 28629,
+        "size": 1250499,
+        "splittable": false,
+        "task_id": "536"
+},
+{
+        "start_node": "122",
+        "start_time": 7682,
+        "max_response": 1366,
+        "cpu": 35447162,
+        "memory": 29471,
+        "size": 1672331,
+        "splittable": false,
+        "task_id": "361"
+},
+{
+        "start_node": "7",
+        "start_time": 7685,
+        "max_response": 1363,
+        "cpu": 34717449,
+        "memory": 35136,
+        "size": 1881349,
+        "splittable": false,
+        "task_id": "33"
+},
+{
+        "start_node": "64",
+        "start_time": 7708,
+        "max_response": 1343,
+        "cpu": 32915721,
+        "memory": 33022,
+        "size": 2124866,
+        "splittable": false,
+        "task_id": "231"
+},
+{
+        "start_node": "112",
+        "start_time": 7709,
+        "max_response": 1342,
+        "cpu": 24213913,
+        "memory": 20140,
+        "size": 1928808,
+        "splittable": false,
+        "task_id": "366"
+},
+{
+        "start_node": "87",
+        "start_time": 7747,
+        "max_response": 1308,
+        "cpu": 35355057,
+        "memory": 32552,
+        "size": 2427860,
+        "splittable": false,
+        "task_id": "67"
+},
+{
+        "start_node": "59",
+        "start_time": 7753,
+        "max_response": 1303,
+        "cpu": 37708134,
+        "memory": 32202,
+        "size": 1750422,
+        "splittable": false,
+        "task_id": "331"
+},
+{
+        "start_node": "58",
+        "start_time": 7764,
+        "max_response": 1293,
+        "cpu": 31873737,
+        "memory": 33581,
+        "size": 1228589,
+        "splittable": false,
+        "task_id": "62"
+},
+{
+        "start_node": "11",
+        "start_time": 7777,
+        "max_response": 1280,
+        "cpu": 21899433,
+        "memory": 29656,
+        "size": 1034167,
+        "splittable": false,
+        "task_id": "404"
+},
+{
+        "start_node": "71",
+        "start_time": 7787,
+        "max_response": 1272,
+        "cpu": 37200535,
+        "memory": 32854,
+        "size": 1400928,
+        "splittable": false,
+        "task_id": "203"
+},
+{
+        "start_node": "41",
+        "start_time": 7839,
+        "max_response": 1226,
+        "cpu": 38546453,
+        "memory": 32808,
+        "size": 1836814,
+        "splittable": false,
+        "task_id": "258"
+},
+{
+        "start_node": "115",
+        "start_time": 7850,
+        "max_response": 1216,
+        "cpu": 21387446,
+        "memory": 21292,
+        "size": 2390894,
+        "splittable": false,
+        "task_id": "309"
+},
+{
+        "start_node": "86",
+        "start_time": 7852,
+        "max_response": 1215,
+        "cpu": 36992630,
+        "memory": 19735,
+        "size": 1078332,
+        "splittable": false,
+        "task_id": "336"
+}
+]
