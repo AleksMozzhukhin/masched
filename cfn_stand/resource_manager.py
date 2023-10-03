@@ -201,7 +201,6 @@ class ResourceManager:
         return self._hyper_graph.nodes[node]['domain_id']
 
     def get_transit_graph(self):
-        self._calculate_transit_graph_traffic()
         return self._transit_graph
 
     def get_global_graph(self):
@@ -226,6 +225,15 @@ class ResourceManager:
         else:
             ref_list.append((graph_type, ref_start, ref_end, ref_index))
 
+    def _remove_edge_reference(self, start, end, index, ref_graph, ref_start, ref_end, ref_index):
+        try:
+            ref_list = self._global_graph.edges[start, end, index]['references']
+        except KeyError:
+            LOG.warning(f'attempt to remove reference {(ref_graph, ref_start, ref_end, ref_index)} '
+                        f'from empty set on edge {start, end, index}')
+            return
+        ref_list.remove((ref_graph, ref_start, ref_end, ref_index))
+
     def _create_transit_graph_routes(self):
         for start, start_data in self._transit_graph.nodes(data=True):
             for end, end_data in self._transit_graph.nodes(data=True):
@@ -242,17 +250,31 @@ class ResourceManager:
                 if not edge_path:
                     continue
 
+                try:
+                    old_reference = self._transit_graph.edges[start, end, 0]['reference']
+                except KeyError:
+                    old_reference = []
+                for elem in old_reference:
+                    self._remove_edge_reference(elem.from_, elem.to_, elem.index,
+                                                ref_graph='transit', ref_start=start, ref_end=end, ref_index=0)
+
                 # minimum total bandwidth on the path
+                # also make references in global graph in the same pass
                 min_bw = None
                 for elem in edge_path:
                     bw = domain_graph.edges[elem.from_, elem.to_, elem.index]['bandwidth']
                     if min_bw is None or bw < min_bw:
                         min_bw = bw
 
+                    self._add_edge_reference('transit',
+                                             elem.from_, elem.to_, elem.index,
+                                             ref_start=start, ref_end=end, ref_index=0)
+
                 try:
                     edge_data = self._transit_graph.edges[start, end, 0]
                 except KeyError:
-                    self._transit_graph.add_edge(start, end, key=0, bandwidth=min_bw, reference=edge_path)
+                    self._transit_graph.add_edge(
+                            start, end, key=0, bandwidth=min_bw, current_bandwidth=0, reference=edge_path)
                 else:
                     edge_data['bandwidth'] = min_bw
                     edge_data['reference'] = edge_path
@@ -325,45 +347,52 @@ class ResourceManager:
             node_attributes = list(DEFAULT_NODE_ATTRIBUTES.keys())
         if type(node_attributes) != list:
             node_attributes = [node_attributes]
-        for i in self._global_node_sequence:
+        for _, node_data in self._global_graph.nodes(data=True):
             for attribute in node_attributes:
-                self._global_graph.nodes[i][attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
-        for i, j, m in self._global_graph.edges(keys=True):
+                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+        for _, node_data in self._hyper_graph.nodes(data=True):
+            for attribute in node_attributes:
+                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+        for _, node_data in self._transit_graph.nodes(data=True):
+            for attribute in node_attributes:
+                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+        for domain_graph in self._domain_graphs.values():
+            for _, node_data in domain_graph.nodes(data=True):
+                for attribute in node_attributes:
+                    node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+
+        for _, _, edge_data in self._global_graph.edges(data=True):
             for attribute in edge_attributes:
-                self._global_graph[i][j][m][attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+        for _, _, edge_data in self._hyper_graph.edges(data=True):
+            for attribute in edge_attributes:
+                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+        for _, _, edge_data in self._transit_graph.edges(data=True):
+            for attribute in edge_attributes:
+                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+        for domain_graph in self._domain_graphs.values():
+            for _, _, edge_data in domain_graph.edges(data=True):
+                for attribute in edge_attributes:
+                    edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
 
         self._events = Events()
         self.tasks_exec = defaultdict(dict)
         self._res_hist = ResourceHistory(self.get_global_graph())
         self._penalty_hist = PenaltyHistory()
 
-    def _calculate_transit_graph_traffic(self):
-        """
-        Look through all edges of the transit graph to find edges with "reference" parameter.
-        The only edges with it are domain transit links, where reference is their path in global graph
-        The traffic on these links must be updated from global graph as maximum used bandwidth on the path
+    def _calculate_transit_maximum_occupied_bandwidth(self, edge_path):
+        max_bw = None
+        for elem in edge_path:
+            bw = self._global_graph.edges[elem.from_, elem.to_, elem.index]['current_bandwidth']
+            if max_bw is None or bw > max_bw:
+                max_bw = bw
 
-        Inter-domain links always have up-to-date information about their traffic
-        """
-        for start, end, edge_data in self._transit_graph.edges(data=True):
-            try:
-                reference = edge_data['reference']
-            except KeyError:
-                continue
-
-            max_bw = None
-            for elem in reference:
-                bw = self._global_graph.edges[elem.from_, elem.to_, elem.index]['current_bandwidth']
-                if max_bw is None or bw > max_bw:
-                    max_bw = bw
-
-            edge_data['current_bandwidth'] = max_bw
+        return max_bw
 
     def get_global_link_traffic(self):
         return self._get_link_traffic('global')
 
     def get_transit_link_traffic(self):
-        self._calculate_transit_graph_traffic()
         return self._get_link_traffic('transit')
 
     def get_hyper_link_traffic(self):
@@ -830,13 +859,18 @@ class ResourceManager:
         references = self._global_graph.edges[link.from_, link.to_, link.index].get('references', [])
         for graph_type, start, end, index in references:
             if graph_type == 'hyper':
-                graph = self._hyper_graph
+                self._hyper_graph.edges[start, end, index]['current_bandwidth'] += bandwidth
             elif graph_type == 'transit':
-                graph = self._transit_graph
+                try:
+                    transit_reference = self._transit_graph.edges[start, end, index]['reference']
+                except KeyError:
+                    self._transit_graph.edges[start, end, index]['current_bandwidth'] += bandwidth
+                else:
+                    max_occupied_bw = self._calculate_transit_maximum_occupied_bandwidth(transit_reference)
+                    self._transit_graph.edges[start, end, index]['current_bandwidth'] = max_occupied_bw
             else:
-                graph = self._domain_graphs[graph_type]
+                self._domain_graphs[graph_type].edges[start, end, index]['current_bandwidth'] += bandwidth
 
-            graph.edges[start, end, index]['current_bandwidth'] += bandwidth
 
     def reserve_link_bandwidth(self, link: GraphPathElement, bandwidth: int, end_time: int) -> None:
         link_data = self._global_graph.edges[link.from_, link.to_, link.index]
