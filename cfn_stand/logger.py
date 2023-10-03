@@ -44,7 +44,13 @@ def init_logger(log_path: str, log_level: str, disable_list: list[str]):
           - stdout_console
           - file
     """
+    log_level_to_disable_var = {'debug': logging.NOTSET,
+                                'info': logging.DEBUG,
+                                'warning': logging.INFO,
+                                'error': logging.WARNING,
+                                'critical': logging.ERROR}
     dict_config = yaml.load(yaml_config, Loader=yaml.Loader)
     logging.captureWarnings(True)
     _disable_loggers(disable_list)
     logging.config.dictConfig(dict_config)
+    logging.disable(log_level_to_disable_var[log_level.lower()])

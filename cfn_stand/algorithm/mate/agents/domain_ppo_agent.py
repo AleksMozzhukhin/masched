@@ -475,6 +475,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
                 logits_numpy = d_logits.numpy()
                 max_frac = None
+                avail_bw = None
                 for try_num in range(len(logits_numpy)):
                     d_action_numpy = d_action.numpy()  # chosen node idx
                     # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
@@ -597,6 +598,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             action = tf.cast(probs.sample(), tf.dtypes.int64)
 
         return action, probs.log_prob(action)
+
 
 class MockPPOAgent(BaseDomainPPOAgent):
     """

@@ -45,7 +45,7 @@ class TaskExecution(object):
     def __init__(self, task: Task, node_cpu: float, arrival_time: int,
                  continue_time: Optional[int] = None, cpu_remained: Optional[int] = None):
         self.task = task
-        self.node_cpu_ms = node_cpu / 1e3
+        self.node_cpu_ms = node_cpu
         self.arrival_time = arrival_time
         self.continue_time = continue_time
 
@@ -560,7 +560,7 @@ class ResourceManager:
         transfer_time = self.calculate_transfer_time(task, taken_bandwidth, path)
 
         if transfer_time is None:
-            # LOG.debug(f"CONSTRAINTS: path not found")
+            LOG.debug(f"CONSTRAINTS: path not found")
             if calculate_penalty:
                 penalty += penalty_path_unavailable()
                 arrival_time = cur_time
@@ -573,6 +573,7 @@ class ResourceManager:
             arrival_time_return = arrival_time
 
         if arrival_time > task.start_time + task.max_response:
+            LOG.debug(f'CONSTRAINTS: path does not allow the task to start on time')
             if not calculate_penalty:
                 return arrival_time_return, None, taken_bandwidth, None, None, None
 
@@ -594,7 +595,7 @@ class ResourceManager:
 
         if not schedulable:
             # deadline missed if we schedule this task
-            # LOG.debug(f"CONSTRAINTS: deadlines missed")
+            LOG.debug(f"CONSTRAINTS: deadlines missed")
             if calculate_penalty:
                 # finish_time = tasks_schedule[task.task_id][-1][-1]
                 # time_left = task.start_time + task.max_response - finish_time
@@ -774,12 +775,9 @@ class ResourceManager:
         if path is None:
             return 0
         if not path:
-            return 0
-        available_bandwidth = min(
-            self._global_graph[elem.from_][elem.to_][elem.index]['bandwidth'] -
-            self._global_graph[elem.from_][elem.to_][elem.index]['current_bandwidth']
-            for elem in path)
-        return available_bandwidth
+            # empty path means source == destination
+            return float('inf')
+        return path[0].capacity
 
     def calculate_transfer_time(self, task: Task, taken_bandwidth: int, path: Optional[Path]) -> Optional[int]:
         if path is None:
@@ -810,7 +808,7 @@ class ResourceManager:
         end_times = {}
         for node in self._global_node_sequence:
             _, path = all_paths[node]
-            _, _, end_time, _, _, _ = self.schedule_transfer_and_execution(
+            _, end_time, _, _, _, _ = self.schedule_transfer_and_execution(
                     task, node, path, task.start_time, calculate_penalty=False)
             if end_time is None:
                 end_times[node] = task.start_time + task.max_response + 1  # TODO something better?
