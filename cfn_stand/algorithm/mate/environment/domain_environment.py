@@ -258,6 +258,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
         self.all_paths: dict[str, tuple[int, Path]] = {}
         self.all_end_times: dict[str, int] = {}
+        self.chosen_node_history = []
+        self.penalty_history = []
 
     def check_domain_candidate_constraints(self, task: Task, domain_index: int, chosen_nodes: dict[str, int]) -> bool:
         """
@@ -297,9 +299,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
         _, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
-                                                           calculate_penalty=self.use_penalty)
+                                                              calculate_penalty=self.use_penalty)
         if self.use_penalty:
             LOG.debug(f"total penalty = {penalty}")
+            self.penalty_history.append(penalty)
+        self.chosen_node_history.append(destination_node)
+
         reward = self._compute_reward(cur_time, last=last)
         task = self.get_next_task()
         return reward, task
@@ -389,3 +394,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             domain_state.extend((int(transfer_time), int(self.all_end_times[node])))
         return np.fromiter(domain_state, dtype=np.int64)
 
+    def end_episode(self):
+        self.tracker.add_value('phi_values', self.phi_history)
+        self.tracker.add_value('chosen_nodes', self.chosen_node_history)
+        if self.use_penalty:
+            self.tracker.add_value('penalties', self.penalty_history)
+        self.tracker.end_iteration()
+        self.phi_history.clear()
+        self.chosen_node_history.clear()
+        self.penalty_history.clear()

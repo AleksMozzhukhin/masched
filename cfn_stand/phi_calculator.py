@@ -2,11 +2,13 @@ import os
 import networkx
 import matplotlib.pyplot as plt
 import numpy as np
+import copy
 from cfn_stand.resource_history import ResourceHistory, PenaltyHistory
 from logging import getLogger
 from cfn_stand.config import Config
 
 LOG = getLogger(__name__)
+
 
 class PhiCalculator:
     _all_phi_values: list[float] = list()
@@ -33,8 +35,8 @@ class PhiCalculator:
             episode_penalty = cls._horizons_penalties.pop()
         except IndexError:
             return
-        cls._episodes_phi_values.append((episode_phi_value, cls._horizons_phi_values))
-        cls._episodes_penalties.append((episode_penalty, cls._horizons_penalties))
+        cls._episodes_phi_values.append((episode_phi_value, copy.deepcopy(cls._horizons_phi_values)))
+        cls._episodes_penalties.append((episode_penalty, copy.deepcopy(cls._horizons_penalties)))
         cls._horizons_phi_values.clear()
         cls._horizons_penalties.clear()
 
@@ -184,10 +186,24 @@ class PhiCalculator:
         plot_period = config.plot_period
         cls._plot_number += 1
         episode_phi_values = [phi for phi, _ in cls._episodes_phi_values]
+        episode_penalties = [pen for pen, _ in cls._episodes_penalties]
+        # plot how phi changes during episode for currently last episode (so 1 graph per plot period)
+        _, phi_horizon_values = cls._episodes_phi_values[-1]
+        # plot how phi changes during episode not including penalty
+        _, pen_horizon_values = cls._episodes_penalties[-1]
+        phi_values_without_penalty = [phi - pen for phi, pen in zip(phi_horizon_values, pen_horizon_values)]
 
         start = (cls._plot_number - 1) * plot_period
-        end = min(cls._plot_number * plot_period, len(episode_phi_values))
+        end_phi = min(cls._plot_number * plot_period, len(episode_phi_values))
+        end_pen = min(cls._plot_number * plot_period, len(episode_penalties))
 
-        # nonzero_phis = [p for p in episode_phi_values[start:end] if p != 0]
-        # LOG.info(f'start = {start} end = {end} zero = {end - start - len(nonzero_phis)} nonzero = {len(nonzero_phis)} zero_fraction = {1 - len(nonzero_phis)/(end - start)}')
-        cls._plot(episode_phi_values[start:end], start, end - 1, end - start, 'episode', f'plot_{start}-{end - 1}.png')
+        cls._plot(episode_phi_values[start:end_phi],
+                  start, end_phi - 1, end_phi - start,
+                  'episode', f'plot_{start}-{end_phi - 1}.png')
+        cls._plot(episode_penalties[start:end_pen],
+                  start, end_pen - 1, end_pen - start,
+                  'episode', f'penalty_{start}-{end_pen - 1}.png')
+        cls._plot(phi_horizon_values, 0, len(phi_horizon_values) - 1, len(phi_horizon_values),
+                  'task number', f'episode_dynamic_{cls._plot_number * plot_period}')
+        cls._plot(phi_values_without_penalty, 0, len(phi_values_without_penalty) - 1, len(phi_values_without_penalty),
+                  'task number', f'episode_dynamic_no_penalty_{cls._plot_number * plot_period}')
