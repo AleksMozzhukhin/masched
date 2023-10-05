@@ -206,6 +206,11 @@ class BaseDomainEnvironment(object):
         self.task_iter = self.task_sequence()
 
     def end_episode(self):
+        last_time = self._resource_manager.get_last_event_time()
+        self._resource_manager.perform_events(last_time + 1)
+        last_phi = self.phi(
+                self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
+        self.phi_history.append(last_phi)
         self.tracker.add_value('phi_values', self.phi_history)
         self.tracker.end_iteration()
         self.phi_history.clear()

@@ -178,9 +178,9 @@ class BaseDomainPPOAgent(object):
                     self.hg_actor._set_inputs(states[0])
                     self.hg_critic._set_inputs(states[0])
                     self.save_model(self.checkpoint_dir)
-            PhiCalculator.end_episode()
             self.tracker.end_iteration()
             self.env.end_episode()
+            PhiCalculator.end_episode()
 
             if (training_episode + 1) % self.plot_period == 0:
                 PhiCalculator.plot_result()

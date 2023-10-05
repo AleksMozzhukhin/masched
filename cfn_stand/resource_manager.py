@@ -30,6 +30,7 @@ penalty_non_schedulable = lambda: 0.2
 
 penalty_cant_split = lambda: 0.2
 
+
 class TaskExecution(object):
     """
     Calculates how many cpu cycles of a task on a node were executed at any moment inside particular time interval.
@@ -141,6 +142,7 @@ class ResourceManager:
 
         self._events = Events()
         self.tasks_exec: defaultdict[str, dict[str, TaskExecution]] = defaultdict(dict)
+        self.max_event_time = 0
 
         # ResourceHistory class object, initialized in initialize_topology
         self._res_hist: Optional[ResourceHistory] = None
@@ -819,6 +821,9 @@ class ResourceManager:
     def perform_events(self, current_time) -> None:
         while len(self._events.events) > 0 and self._events.events[0].t <= current_time:
             event = self._events.events[0]
+            if event.t > self.max_event_time:
+                self.max_event_time = event.t
+
             if event.event_type == 'free_node_resource':
                 LOG.debug(f"EVENT t={event.t}: free_node_resources({event.data['node']}, {event.data['cpu']}, "
                           f"{event.data['memory']})")
@@ -868,7 +873,6 @@ class ResourceManager:
                     self._transit_graph.edges[start, end, index]['current_bandwidth'] = max_occupied_bw
             else:
                 self._domain_graphs[graph_type].edges[start, end, index]['current_bandwidth'] += bandwidth
-
 
     def reserve_link_bandwidth(self, link: GraphPathElement, bandwidth: int, end_time: int) -> None:
         link_data = self._global_graph.edges[link.from_, link.to_, link.index]
@@ -978,3 +982,11 @@ class ResourceManager:
                     self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id}))
                 # LOG.debug(f"added event at t={t1}: +{cpu}, +{memory}")
                 # LOG.debug(f"added event at t={t2}: -{cpu}, -{memory}")
+
+    def get_last_event_time(self) -> int:
+        try:
+            max_event_time = max(e.t for e in self._events.events)
+        except ValueError:
+            # all events have been processed
+            max_event_time = 0
+        return max(self.max_event_time, max_event_time)

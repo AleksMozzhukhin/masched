@@ -45,3 +45,8 @@ class ExperimentController:
             current_topo = self.input_data.topology.get()
             self.algorithm.step(current_topo, self.input_data.tasks.get_all(), iteration)
             self._end_iteration()
+
+        last_time = self.resource_manager.get_last_event_time()
+        self.resource_manager.perform_events(last_time + 1)
+        phi = self.phi(self.resource_manager.resource_history, self.resource_manager.penalty_history, 0, last_time)
+        LOG.info(f'Phi value for whole schedule: {phi}')
