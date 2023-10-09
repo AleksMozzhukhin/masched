@@ -401,6 +401,13 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return np.fromiter(domain_state, dtype=np.int64)
 
     def end_episode(self):
+        last_time = self._resource_manager.get_last_event_time()
+        self._resource_manager.perform_events(last_time + 1)
+        last_phi = self.phi(
+                self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
+        print(f'last phi = {last_phi}')
+        self.phi_history.append(last_phi)
+
         self.tracker.add_value('phi_values', self.phi_history)
         self.tracker.add_value('chosen_nodes', self.chosen_node_history)
         if self.use_penalty:
