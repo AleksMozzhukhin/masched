@@ -39,6 +39,7 @@ class DummyPathCalculator(BasePathCalculator):
 
         edge_path = []
         self._get_path_metric(topology)
+        available_path_bandwidth = None
         for node1, node2 in pairwise(path):
             edges = list(topology[node1][node2].keys())
             index_min = min(edges, key=lambda m: topology[node1][node2][m]['path_metric'])
@@ -46,7 +47,13 @@ class DummyPathCalculator(BasePathCalculator):
                 # found path has infinite weight, which counts as path not found
                 print("found path has infinite weight, so finite weight path is not found") # DEBUG
                 return []
-            edge_path.append(GraphPathElement(node1, node2, index_min))
+            edge_available_bandwidth = (
+                    topology.edges[node1, node2, index_min]['bandwidth'] -
+                    topology.edges[node1, node2, index_min]['current_bandwidth']
+            )
+            if available_path_bandwidth is None or edge_available_bandwidth < available_path_bandwidth:
+                available_path_bandwidth = edge_available_bandwidth
+            edge_path.append(GraphPathElement(node1, node2, index_min, capacity=available_path_bandwidth))
 
         return edge_path
 
@@ -65,6 +72,7 @@ class DummyPathCalculator(BasePathCalculator):
         all_edge_paths = {}
         for destination, path in paths.items():
             edge_path = []
+            available_path_bandwidth = None
             for node1, node2 in pairwise(path):
                 edges = list(topology[node1][node2].keys())
                 index_min = min(edges, key=lambda m: topology[node1][node2][m]['path_metric'])
@@ -73,7 +81,13 @@ class DummyPathCalculator(BasePathCalculator):
                     print("found path has infinite weight, so finite weight path is not found")  # DEBUG
                     edge_path = None
                     break
-                edge_path.append(GraphPathElement(node1, node2, index_min))
+                edge_available_bandwidth = (
+                            topology.edges[node1, node2, index_min]['bandwidth'] -
+                            topology.edges[node1, node2, index_min]['current_bandwidth']
+                )
+                if available_path_bandwidth is None or edge_available_bandwidth < available_path_bandwidth:
+                    available_path_bandwidth = edge_available_bandwidth
+                edge_path.append(GraphPathElement(node1, node2, index_min, capacity=available_path_bandwidth))
             all_edge_paths[destination] = edge_path
 
         return all_edge_paths

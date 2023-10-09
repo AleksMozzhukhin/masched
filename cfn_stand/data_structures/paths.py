@@ -15,4 +15,4 @@ class GraphPathElement:
     from_: str
     to_: str
     index: int
-
+    capacity: int = 0

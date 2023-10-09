@@ -1,0 +1,22 @@
+[
+    {
+        "start_node": "1",
+        "start_time": 0,
+        "max_response": 5,
+        "cpu": 1,
+        "memory": 1,
+        "size": 1,
+        "splittable": false,
+        "task_id": "1"
+    },
+    {
+        "start_node": "2",
+        "start_time": 0,
+        "max_response": 5,
+        "cpu": 1,
+        "memory": 1,
+        "size": 1,
+        "splittable": false,
+        "task_id": "2"
+    }
+]
