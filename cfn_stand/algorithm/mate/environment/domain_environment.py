@@ -3,7 +3,7 @@ import copy
 import numpy as np
 import itertools
 import sys
-from math import floor
+from math import floor, isinf
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
@@ -350,7 +350,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 #     continue
                 destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
                 _, path = self.all_paths[destination_node]
-                bw_to_take = floor(available_bandwidth * fraction)
+                if isinf(available_bandwidth):
+                    bw_to_take = float('inf')
+                else:
+                    bw_to_take = floor(available_bandwidth * fraction)
                 constraints_met, cur_penalty, _, _ = self._resource_manager.deploy_task(
                     cur_time, task_alt, destination_node, path=path, bandwidth_to_take=bw_to_take,
                     calculate_penalty=self.use_penalty)

@@ -6,7 +6,7 @@
         "cpu": 1,
         "memory": 1,
         "size": 1,
-        "splittable": false,
+        "splittable": true,
         "task_id": "1"
     },
     {
@@ -16,7 +16,7 @@
         "cpu": 1,
         "memory": 1,
         "size": 1,
-        "splittable": false,
+        "splittable": true,
         "task_id": "2"
     }
 ]
