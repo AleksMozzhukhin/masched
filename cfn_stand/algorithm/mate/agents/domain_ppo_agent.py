@@ -421,19 +421,19 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=3)
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=2)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=3)
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_critic.build()
         self.domain_critics = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=2)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
@@ -646,19 +646,19 @@ class MockPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=3)
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=2)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=3)
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_critic.build()
         self.domain_critics = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=2)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 

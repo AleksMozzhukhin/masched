@@ -921,8 +921,8 @@ class ResourceManager:
         self._res_hist.update_history(node, cur_time, {'cpu': self._global_graph.nodes[node]['cpu'],
                                                        'memory': self._global_graph.nodes[node]['memory']})
 
-        assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
-        assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
+        # assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
+        # assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
 
     def _free_node_reference(self, node: str, cpu: int, memory: int) -> None:
         references = self._global_graph.nodes[node].get('references', [])

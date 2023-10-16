@@ -15,15 +15,26 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 10000
-  gamma: 0.99
+  episodes: 5000
+  gamma: 0.9
   gae_lambda: 0.95
-  reward: phi
-  reward_computation: change
+  reward: tasks
+  reward_computation: value
   constraints: zero_prob
-  penalty: true
+  penalty: false
   max_part_estimation_steps: 4
   min_weight: 1.0
   max_weight: 1.0
   greedy_epsilon: 0.95
   message_iterations: 2
+  max_time_diff: 0
+  memory_to_state: true
+  cpu_to_state: false
+
+phi_calculator:
+  cpu_coef: 1
+  memory_coef: 1
+  deviation_coef: 1
+  use_cpu_in_deviation: true
+  use_memory_in_deviation: true
+  penalty_calculation: phi

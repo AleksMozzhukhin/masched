@@ -4,6 +4,15 @@ from typing import Optional
 from pydantic import BaseModel, PositiveInt
 
 
+class PhiConfig(BaseModel):
+    cpu_coef: float = 1
+    memory_coef: float = 1
+    deviation_coef: float = 1
+    use_cpu_in_deviation: bool = True
+    use_memory_in_deviation: bool = True
+    penalty_calculation: str = 'phi'  # 'phi' or 'reward'
+
+
 class MateConfig(BaseModel):
     episode_duration: int
     episodes: int
@@ -19,6 +28,9 @@ class MateConfig(BaseModel):
     max_weight: float
     greedy_epsilon: float
     message_iterations: int = -1
+    max_time_diff: int = 0
+    memory_to_state: bool = True
+    cpu_to_state: bool = False
 
 
 class YamlConfig(BaseModel):
@@ -33,6 +45,7 @@ class YamlConfig(BaseModel):
     store_hashweights: int
     store_nexthops: int
     mate: MateConfig
+    phi_calculator: PhiConfig
 
 
 class Config:

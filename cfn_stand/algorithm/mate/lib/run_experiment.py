@@ -51,6 +51,10 @@ class Runner(object):
                 reward_computation=mate_config.reward_computation,
                 constraints=mate_config.constraints,
                 use_penalty=mate_config.penalty,
+                max_time_diff=mate_config.max_time_diff,
+                penalty_to_reward=bool(config.phi_calculator.penalty_calculation == 'reward'),
+                memory_to_states=mate_config.memory_to_state,
+                cpu_to_states=mate_config.cpu_to_state
         )
         self.mock_actor = mate_config.mock_actor
         if not self.mock_actor:

@@ -1,6 +1,6 @@
 import importlib
-import sys
 import os
+import shutil
 import argparse
 from datetime import datetime
 from cfn_stand.config import Config
@@ -40,8 +40,10 @@ if __name__ == '__main__':
     config = Config.config()
 
     folder_name = datetime.now().strftime('%H-%M-%S,%d-%m-%Y')
-    result_path = os.path.join(args.experiment_folder, folder_name + '_' + args.name)
+    result_path = os.path.join(args.experiment_folder, args.name + '_' + folder_name)
     os.mkdir(result_path)
+    shutil.copy(os.path.join(args.experiment_folder, 'config.yaml'), result_path)
+    shutil.copy(os.path.join(args.experiment_folder, 'tasks.json'), result_path)
     PhiCalculator.set_plot_folder(result_path)
     HistoryTracker.set_result_folder(result_path)
 

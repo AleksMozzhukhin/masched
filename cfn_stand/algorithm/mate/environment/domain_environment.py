@@ -32,34 +32,33 @@ class BaseDomainEnvironment(object):
                  current_topology=None,  # unused, added for compatibility with normal Environment
                  constraints='zero_prob',  # TODO unused
                  use_penalty=True,
+                 max_time_diff=0,
+                 penalty_to_reward=False,
                  ):
-        num_features = 0
+        num_features = 2  # transfer time and execution finish time are mandatory
         self.cpu_to_states = cpu_to_states
         if self.cpu_to_states:
             num_features += 1
         self.memory_to_states = memory_to_states
         if self.memory_to_states:
             num_features += 1
-        self.in_traffic_to_states = in_traffic_to_states
-        if self.in_traffic_to_states:
-            num_features += 1
-        self.out_traffic_to_states = out_traffic_to_states
-        if self.out_traffic_to_states:
-            num_features += 1
-        self.probs_to_states = probs_to_states
-        if self.probs_to_states:
-            num_features += 2
         self.num_features = num_features
+        self.hg_num_features = num_features + 1  # maximum fraction is mandatory
 
         self.base_reward = base_reward
         self.reward_computation = reward_computation
 
         # self.constraints = constraints
         self.use_penalty = use_penalty
+        self.max_time_diff = max_time_diff
+        self.penalty_to_reward = penalty_to_reward
 
         self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
         self.phi_history = []
+        self.reward_history = []
+        self.previous_time = 0
+        self.num_tasks_placed = 0
         self.phi = phi_func
         self.current_tasks: list[Task] = []
         self.task_iter = self.task_sequence()
@@ -167,32 +166,51 @@ class BaseDomainEnvironment(object):
         assert(len(state) != 0)
         return state
 
-    def compute_reward_measure(self, cur_time, last=False):
+    def compute_reward_measure(self, cur_time, task_placed=False, last=False):
+        if task_placed:
+            self.num_tasks_placed += 1
+
         if self.base_reward == 'phi':
+            if (self.max_time_diff > 0) and (cur_time > self.max_time_diff):
+                self.previous_time = cur_time - self.max_time_diff
+            else:
+                self.previous_time = 0
             phi_value = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
-                                 0, cur_time)
+                                 self.previous_time, cur_time)
             self.phi_history.append(phi_value)
             return phi_value
-        elif self.base_reward == 'fixed':
-            phi_value = self.phi(self._resource_manager.resource_history, 0, cur_time)
-            self.phi_history.append(phi_value)
-            if phi_value == 0:
-                return -0.1 if not last else -1
-            return 0.1 if not last else 1
+        elif self.base_reward == 'tasks':
+            if not last:
+                if task_placed:
+                    return 0.0
+                else:
+                    return 0.5
+            else:
+                return -self.num_tasks_placed
+                # last_time = self._resource_manager.get_last_event_time()
+                # self._resource_manager.perform_events(last_time + 1)
+                #
+                # last_phi = self.phi(
+                #     self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
+                # return 10.0 / (last_phi + 1e-3)
 
-    def _compute_reward(self, cur_time, current_reward_measure=None, last=False):
+    def _compute_reward(self, cur_time, current_reward_measure=None, last=False, task_placed=False):
         if current_reward_measure is None:
-            current_reward_measure = self.compute_reward_measure(cur_time, last=last)
+            current_reward_measure = self.compute_reward_measure(cur_time, task_placed=task_placed, last=last)
         if self.reward_computation == 'value':
             reward = -current_reward_measure
         elif self.reward_computation == 'change':
             reward = self.reward_measure - current_reward_measure
+            if self.penalty_to_reward:
+                penalty = self._resource_manager.penalty_history.penalty_sum(self.previous_time, cur_time)
+                reward -= penalty
         elif self.reward_computation == 'change_with_bonus':
             bonus = 0
             if current_reward_measure < self.reward_measure:
                 bonus = (0.1 - current_reward_measure) / (0.1 + current_reward_measure)
                 bonus = 0 if bonus < 0 else bonus
             reward = self.reward_measure - current_reward_measure + bonus
+        self.reward_history.append(reward)
         self.reward_measure = current_reward_measure
         return reward
 
@@ -205,16 +223,24 @@ class BaseDomainEnvironment(object):
         self.reward_measure = 0
         self.task_iter = self.task_sequence()
 
-    def end_episode(self):
+    def _save_data(self):
         last_time = self._resource_manager.get_last_event_time()
         self._resource_manager.perform_events(last_time + 1)
         last_phi = self.phi(
                 self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
         print(f'last phi = {last_phi}')
         self.phi_history.append(last_phi)
+        self.tracker.add_value('tasks_placed', [self.num_tasks_placed])
         self.tracker.add_value('phi_values', self.phi_history)
+        self.tracker.add_value('rewards', self.reward_history)
+
+    def end_episode(self):
+        self._save_data()
         self.tracker.end_iteration()
         self.phi_history.clear()
+        self.reward_history.clear()
+        self.previous_time = 0
+        self.num_tasks_placed = 0
 
 
 @gin.configurable
@@ -304,14 +330,14 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        _, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
+        task_placed, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
                                                               calculate_penalty=self.use_penalty)
         if self.use_penalty:
             LOG.debug(f"total penalty = {penalty}")
             self.penalty_history.append(penalty)
         self.chosen_node_history.append(destination_node)
 
-        reward = self._compute_reward(cur_time, last=last)
+        reward = self._compute_reward(cur_time, last=last, task_placed=task_placed)
         task = self.get_next_task()
         return reward, task
 
@@ -365,25 +391,43 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             if self.use_penalty:
                 assert(penalty == 0.)
         else:
+            constraints_met = False
             if self.use_penalty:
                 cur_penalty = self._resource_manager.penalty_cant_split()
                 penalty += cur_penalty
                 self._resource_manager.penalty_history.add_penalty(cur_time, cur_penalty)
+                self.penalty_history.append(penalty)
                 LOG.debug(f"total penalty = {penalty}")
-        reward = self._compute_reward(cur_time, last=last)
+        reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met)
         task = self.get_next_task()
         return reward, task
 
     def get_hg_state(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
         hg_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
         for domain_id in self._resource_manager.domain_sequence:
+            domain_graph = self._resource_manager.get_domain_graph(domain_id)
             chosen_node_index = chosen_nodes[domain_id]
             chosen_node = self._resource_manager.domain_node_sequence(domain_id)[chosen_node_index]
+            node_data = domain_graph.nodes[chosen_node]
             transfer_time, _ = self.all_paths[chosen_node]
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
             max_frac = max_fractions[domain_id]
-            hg_state.extend((int(transfer_time), int(self.all_end_times[chosen_node]), int(max_frac * 1000)))
+
+            node_state = [
+                    int(transfer_time),
+                    int(self.all_end_times[chosen_node]),
+                    int(max_frac * 1000)
+            ]
+            node_utilization = self._resource_manager.resource_history._time_average(
+                    chosen_node, self.previous_time, task.start_time)
+            if self.memory_to_states:
+                # node_state.append(int(memory_fraction * 1000))
+                node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
+            if self.cpu_to_states:
+                node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+
+            hg_state.extend(node_state)
         return np.fromiter(hg_state, dtype=np.int64)
 
     def get_next_task(self):
@@ -396,26 +440,40 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
     def get_domain_state(self, task: Task, domain_id: str):
         domain_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
+        domain_graph = self._resource_manager.get_domain_graph(domain_id)
         for node in self._resource_manager.domain_node_sequence(domain_id):
+            node_data = domain_graph.nodes[node]
             transfer_time, _ = self.all_paths[node]
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
-            domain_state.extend((int(transfer_time), int(self.all_end_times[node])))
+
+            node_state = [
+                    int(transfer_time),
+                    int(self.all_end_times[node])
+            ]
+            node_utilization = self._resource_manager.resource_history._time_average(
+                    node, self.previous_time, task.start_time)
+            if self.memory_to_states:
+                # node_state.append(int(memory_fraction * 1000))
+                node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
+            if self.cpu_to_states:
+                node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+
+            domain_state.extend(node_state)
+
         return np.fromiter(domain_state, dtype=np.int64)
 
-    def end_episode(self):
-        last_time = self._resource_manager.get_last_event_time()
-        self._resource_manager.perform_events(last_time + 1)
-        last_phi = self.phi(
-                self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
-        print(f'last phi = {last_phi}')
-        self.phi_history.append(last_phi)
-
-        self.tracker.add_value('phi_values', self.phi_history)
+    def _save_data(self):
+        super()._save_data()
         self.tracker.add_value('chosen_nodes', self.chosen_node_history)
         if self.use_penalty:
+            last_time = self._resource_manager.get_last_event_time()
+            last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
+            print(f'last penalty = {last_penalty}')
+            self.penalty_history.append(last_penalty)
             self.tracker.add_value('penalties', self.penalty_history)
-        self.tracker.end_iteration()
-        self.phi_history.clear()
+
+    def end_episode(self):
+        super().end_episode()
         self.chosen_node_history.clear()
         self.penalty_history.clear()

@@ -19,10 +19,28 @@ class PhiCalculator:
     _horizons_penalties: list[float] = list()  # in case if we would need to plot something related to penalties
     _plot_number = 0
     _plot_folder = './'
+    _plot_period = 500
 
-    _coef_cpu = 1. # TODO configurable
-    _coef_memory = 1. # TODO configurable
-    _coef_deviations = 1. # TODO configurable
+    _coef_cpu = 1.
+    _coef_memory = 1.
+    _coef_deviations = 1.
+    _resource_deviation_src = []
+    _use_penalty = False
+
+    @classmethod
+    def init_from_config(cls):
+        config = Config.config()
+        phi_config = config.phi_calculator
+        cls._plot_period = config.plot_period
+        cls._coef_cpu = phi_config.cpu_coef
+        cls._coef_memory = phi_config.memory_coef
+        cls._coef_deviations = phi_config.deviation_coef
+        if phi_config.use_cpu_in_deviation:
+            cls._resource_deviation_src.append('cpu')
+        if phi_config.use_memory_in_deviation:
+            cls._resource_deviation_src.append('memory')
+        if phi_config.penalty_calculation == 'phi':
+            cls._use_penalty = True
 
     @classmethod
     def set_plot_folder(cls, path: str) -> None:
@@ -91,13 +109,13 @@ class PhiCalculator:
                               'memory': 0.0}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
-            for rsrc in ('cpu', 'memory'):
+            for rsrc in cls._resource_deviation_src:
                 nodes_deviance_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
                                           - nodes_usage_sum[rsrc] / n_nodes, 2)
                 # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
                 #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
 
-        for rsrc in ('cpu', 'memory'):
+        for rsrc in cls._resource_deviation_src:
             # LOG.debug(f"phi({time_start}, {time_end}) += {cls._coef_deviations:.2f} * "
             #           f"[{' + '.join(debug_strings[rsrc])}]")
             # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviance_sum[rsrc]:.4f}")
@@ -105,7 +123,8 @@ class PhiCalculator:
 
         # subtract all penalties on [time_start, time_end] from phi
         penalty = penalty_history.penalty_sum(time_start, time_end)
-        phi_value += penalty
+        if cls._use_penalty:
+            phi_value += penalty
         LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")
         LOG.debug(f"PHI = {phi_value:.4f}")
         cls._horizons_phi_values.append(phi_value)
@@ -147,8 +166,7 @@ class PhiCalculator:
         :param all_iterations: if true, plot graph for all iterations. Else, plot only for current iteration
         :return: None
         """
-        config = Config.config()
-        plot_period = config.plot_period
+        plot_period = cls._plot_period
 
         if all_iterations:
             phi_values = cls._all_phi_values
@@ -182,8 +200,7 @@ class PhiCalculator:
 
         :return: None
         """
-        config = Config.config()
-        plot_period = config.plot_period
+        plot_period = cls._plot_period
         cls._plot_number += 1
         episode_phi_values = [phi for phi, _ in cls._episodes_phi_values]
         episode_penalties = [pen for pen, _ in cls._episodes_penalties]

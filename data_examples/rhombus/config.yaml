@@ -27,3 +27,14 @@ mate:
   max_weight: 1.0
   greedy_epsilon: 0.9
   message_iterations: 2
+  max_time_diff: 0
+  memory_to_state: true
+  cpu_to_state: false
+
+phi_calculator:
+  cpu_coef: 1
+  memory_coef: 1
+  deviation_coef: 1
+  use_cpu_in_deviation: true
+  use_memory_in_deviation: true
+  penalty_calculation: phi
