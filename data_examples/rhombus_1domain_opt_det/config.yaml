@@ -31,6 +31,8 @@ mate:
   max_time_diff: 0
   memory_to_state: true
   cpu_to_state: false
+  phi_calculation_moment: task_spawn
+  phi_final_interval: last_deadline
 
 phi_calculator:
   cpu_coef: 1

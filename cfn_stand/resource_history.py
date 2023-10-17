@@ -4,11 +4,15 @@ import networkx
 from logging import getLogger
 LOG = getLogger(__name__)
 
+# data structure with values of all type of resources:
+# dict {'cpu': cpu_value, 'memory': memory_value}
+ResourceData = dict[str, int]
+
 class ResourceHistory:
     def __init__(self, topology: networkx.MultiDiGraph, start_time=None):
         # node -> list of (timestamp, resource resources for resource in 'cpu', 'memory')
-        self._nodes_resources_hist: dict[str, deque[tuple[int, dict[str, int]]]] = {}
-        self.nodes_capacity: dict[str, dict[str, int]] = {}
+        self._nodes_resources_hist: dict[str, deque[tuple[int, ResourceData]]] = {}
+        self.nodes_capacity: dict[str, ResourceData] = {}
 
         nodes = [node for node in topology.nodes() if node != 'graph_data']
         if start_time is None:
@@ -20,12 +24,11 @@ class ResourceHistory:
                                          'memory': topology.nodes[node]['max_memory']}
             self.update_history(node, start_time, resources)
 
-    def update_history(self, node: str, cur_time: int, resources: dict[str, int]):
+    def get_latest_value(self, node: str) -> ResourceData:
+        return self._nodes_resources_hist[node][-1][1]
+
+    def update_history(self, node: str, cur_time: int, resources: ResourceData):
         _resources_hist = self._nodes_resources_hist.get(node) or deque()
-        # if len(_resources_hist) != 0:
-        # print("c", cur_time, _resources_hist[-1][0]) # DEBUG
-        # else:
-        # print("c", cur_time, "[no history]") # DEBUG
         assert(len(_resources_hist) == 0 or cur_time >= _resources_hist[-1][0])
 
         # if the last record has the same timestamp, remove it
@@ -51,7 +54,7 @@ class ResourceHistory:
             return average
         duration = 0
         _resources_hist = self._nodes_resources_hist.get(node) or deque()
-        # print("resources_hist at", node, ":", _resources_hist) # DEBUG
+        # LOG.debug(f"resources_hist at {node}: {_resources_hist}")
         assert(time_start >= _resources_hist[0][0])
         # debug_strings = {'cpu': [], 'memory': []}
         for i in range(len(_resources_hist)):

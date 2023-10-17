@@ -20,7 +20,7 @@ class MateConfig(BaseModel):
     gae_lambda: float
     reward: str
     reward_computation: str
-    constraints: str  # options: reward_penalty, zero_prob
+    constraints: str  # reward_penalty, zero_prob
     penalty: bool
     mock_actor: bool = False
     max_part_estimation_steps: int
@@ -31,6 +31,8 @@ class MateConfig(BaseModel):
     max_time_diff: int = 0
     memory_to_state: bool = True
     cpu_to_state: bool = False
+    phi_calculation_moment: str = 'task_spawn'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
+    phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
 
 
 class YamlConfig(BaseModel):

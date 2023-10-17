@@ -2,4 +2,3 @@
 # phi(0, 2000) = alpha * 0.422 + beta * 0.2181666666666 + gamma * (0.046443 + 0.0120408958333333333) + penalty
 # alpha = 1.0, beta = 1.0, gamma = 1.0, penalty = 0.2 (task '5' can't be scheduled on chosen node) =>
 # => phi(0, 2000) = 0.6986505625 + 0.2 = 0.8986505625
-# note that phi(0, 2000) is penultimate phi in the episode. The last is phi(0, 2001) which will be a little bit different.

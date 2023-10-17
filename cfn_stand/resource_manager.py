@@ -143,6 +143,8 @@ class ResourceManager:
         self._events = Events()
         self.tasks_exec: defaultdict[str, dict[str, TaskExecution]] = defaultdict(dict)
         self.max_event_time = 0
+        self.latest_task_spawn = 0
+        self.latest_task_deadline = 0
 
         # ResourceHistory class object, initialized in initialize_topology
         self._res_hist: Optional[ResourceHistory] = None
@@ -649,10 +651,11 @@ class ResourceManager:
                     bandwidth_fraction: float = 1.0,
                     bandwidth_to_take: Optional[int] = None,
                     calculate_penalty=True,
-                    deploy=True) -> tuple[bool, Optional[float], Optional[float], Optional[int]]:
+                    deploy=True) -> tuple[bool, Optional[float], Optional[float], Optional[int], Optional[int]]:
         """
         Check if constraints for deploying task at node task_dst are met, and if true, deploy it.
-        return: bool whether constraints are met, penalty, max_fraction (if task.splittable and deploy = False)
+        return: bool whether constraints are met, penalty, max_fraction (if task.splittable and deploy = False),
+                available bandwidth on path before deploying, task finish time
         Penalty measures how far it is from meeting constraints.
         If deploy = True and calculate_penalty = True, calculated penalty is added to penalty history (self._penalty_hist).
 
@@ -680,6 +683,7 @@ class ResourceManager:
         penalty = 0. if calculate_penalty else None
         max_fraction = None
         available_bandwidth = None
+        end_time = None
         if not deploy:
             available_bandwidth = self.calculate_available_bandwidth(path)
 
@@ -699,7 +703,7 @@ class ResourceManager:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction, available_bandwidth
+            return constraints_met, None, max_fraction, available_bandwidth, end_time
 
         # scheduling transfer and execution intervals
         if not deploy and task.splittable:
@@ -727,7 +731,7 @@ class ResourceManager:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction, available_bandwidth
+            return constraints_met, None, max_fraction, available_bandwidth, end_time
 
         if not constraints_met and deploy:
             LOG.debug(f"DROPPING task {task.task_id}")
@@ -755,7 +759,7 @@ class ResourceManager:
             self._penalty_hist.add_penalty(cur_time, penalty)
         if max_fraction is None:
             max_fraction = 0.
-        return constraints_met, penalty, max_fraction, available_bandwidth
+        return constraints_met, penalty, max_fraction, available_bandwidth, end_time
 
     def update_task_exec_states(self, node: str, cur_time: int,
                                 task_exec_states_extended: dict[str, TaskExecution]):
@@ -818,6 +822,12 @@ class ResourceManager:
                 end_times[node] = end_time
         return end_times
 
+    def update_time_bounds(self, spawned_task: Task):
+        self.latest_task_spawn = max(self.latest_task_spawn,
+                                     spawned_task.start_time)
+        self.latest_task_deadline = max(self.latest_task_deadline,
+                                        spawned_task.start_time + spawned_task.max_response)
+
     def perform_events(self, current_time) -> None:
         while len(self._events.events) > 0 and self._events.events[0].t <= current_time:
             event = self._events.events[0]
@@ -857,6 +867,42 @@ class ResourceManager:
             #     LOG.debug(f"\tnode {node}:, rsrc {node_data.get('cpu')}, {node_data.get('memory')}")
             # for i, j, m, edge_data in self._global_graph.edges(data=True, keys=True):
             #     LOG.debug(f"\tlink {(i, j, m)}: {edge_data['current_bandwidth']}")
+
+    def perform_events_virtually(self, cur_time: int) -> tuple[ResourceHistory, int]:
+        """
+        without changing the environment state, creates a version of resource history as if we performed all events
+        currently planned for future (which is schedules for all tasks deployed but not finished at the moment).
+        returns: resource history version, last timestamp in it
+        """
+        virtual_res_hist = copy.deepcopy(self._res_hist)
+        t = cur_time # last timestamp
+        for event in self._events.events:
+            if event.event_type == 'free_node_resource':
+                # LOG.debug(f"VIRTUAL EVENT t={event.t}: free_node_resources({event.data['node']}, {event.data['cpu']}, "
+                #           f"{event.data['memory']})")
+                t = event.t
+                node = event.data['node']
+                latest_resource = virtual_res_hist.get_latest_value(node)
+                new_cpu = latest_resource['cpu'] - event.data['cpu']
+                new_memory = latest_resource['memory'] - event.data['memory']
+                virtual_res_hist.update_history(node, event.t, {'cpu': new_cpu,
+                                                                'memory': new_memory})
+            elif event.event_type == 'reserve_node_resource':
+                # LOG.debug(f"VIRTUAL EVENT t={event.t}: reserve_node_resources({event.data['node']}, {event.data['cpu']}, "
+                #           f"{event.data['memory']})")
+                t = event.t
+                node = event.data['node']
+                latest_resource = virtual_res_hist.get_latest_value(node)
+                new_cpu = latest_resource['cpu'] + event.data['cpu']
+                new_memory = latest_resource['memory'] + event.data['memory']
+                virtual_res_hist.update_history(node, event.t, {'cpu': new_cpu,
+                                                                'memory': new_memory})
+            elif event.event_type == 'clear_node_resource':
+                t = event.t
+                node = event.data['node']
+                virtual_res_hist.update_history(node, event.t, {'cpu': 0,
+                                                                'memory': 0})
+        return virtual_res_hist, t
 
     def _reserve_link_reference(self, link: GraphPathElement, bandwidth: int) -> None:
         references = self._global_graph.edges[link.from_, link.to_, link.index].get('references', [])

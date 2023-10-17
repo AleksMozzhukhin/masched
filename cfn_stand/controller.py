@@ -16,7 +16,8 @@ LOG = logging.getLogger(__name__)
 class ExperimentController:
     def __init__(self, path_to_inputs: str, episode_duration: int, num_iterations: int,
                  algorithm: BaseAlgorithm, path_calculator: BasePathCalculator,
-                 phi_func: Callable, resource_manager: ResourceManager, experiment_dir: str):
+                 phi_func: Callable, resource_manager: ResourceManager, experiment_dir: str,
+                 phi_final_interval: str):
         self.input_data = InputData(path_to_inputs)
         self.episode_duration = episode_duration
         self.num_iterations = num_iterations
@@ -25,6 +26,7 @@ class ExperimentController:
         self.phi = phi_func
         self.resource_manager = resource_manager
         self.experiment_dir = experiment_dir
+        self.phi_final_interval = phi_final_interval
 
     def _get_current_topology(self) -> networkx.MultiDiGraph:
         return self.input_data.topology.get()
@@ -47,7 +49,12 @@ class ExperimentController:
             self.algorithm.step(current_topo, self.input_data.tasks.get_all(), iteration)
             self._end_iteration()
 
-        last_time = self.resource_manager.get_last_event_time()
+        if self.phi_final_interval == 'last_finish':
+            last_time = self.resource_manager.get_last_event_time()
+        elif self.phi_final_interval == 'last_finish_or_spawn':
+            last_time = max(self.resource_manager.get_last_event_time(), self.resource_manager.latest_task_spawn)
+        elif self.phi_final_interval == 'last_deadline':
+            last_time = self.resource_manager.latest_task_deadline
         self.resource_manager.perform_events(last_time + 1)
         phi = self.phi(self.resource_manager.resource_history, self.resource_manager.penalty_history, 0, last_time)
         LOG.info(f'Phi value for whole schedule: {phi}')

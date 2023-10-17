@@ -34,6 +34,8 @@ class BaseDomainEnvironment(object):
                  use_penalty=True,
                  max_time_diff=0,
                  penalty_to_reward=False,
+                 phi_calculation_moment='task_finish',
+                 phi_final_interval='last_deadline'
                  ):
         num_features = 2  # transfer time and execution finish time are mandatory
         self.cpu_to_states = cpu_to_states
@@ -52,6 +54,8 @@ class BaseDomainEnvironment(object):
         self.use_penalty = use_penalty
         self.max_time_diff = max_time_diff
         self.penalty_to_reward = penalty_to_reward
+        self.phi_calculation_moment = phi_calculation_moment
+        self.phi_final_interval = phi_final_interval
 
         self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
@@ -166,17 +170,38 @@ class BaseDomainEnvironment(object):
         assert(len(state) != 0)
         return state
 
-    def compute_reward_measure(self, cur_time, task_placed=False, last=False):
+    def compute_reward_measure(self, cur_time, task_placed=False, last=False,
+                               task_finish_time: int = None):
         if task_placed:
             self.num_tasks_placed += 1
 
         if self.base_reward == 'phi':
-            if (self.max_time_diff > 0) and (cur_time > self.max_time_diff):
-                self.previous_time = cur_time - self.max_time_diff
-            else:
-                self.previous_time = 0
-            phi_value = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
-                                 self.previous_time, cur_time)
+            if self.phi_calculation_moment == 'task_spawn':
+                phi_timestamp = cur_time
+                if (self.max_time_diff > 0) and (phi_timestamp > self.max_time_diff):
+                    self.previous_time = phi_timestamp - self.max_time_diff
+                else:
+                    self.previous_time = 0
+                phi_value = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
+                                     self.previous_time, phi_timestamp)
+            elif self.phi_calculation_moment == 'task_finish':
+                virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
+                phi_timestamp = task_finish_time
+                if (self.max_time_diff > 0) and (phi_timestamp > self.max_time_diff):
+                    self.previous_time = phi_timestamp - self.max_time_diff
+                else:
+                    self.previous_time = 0
+                phi_value = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
+                                     self.previous_time, phi_timestamp)
+            elif self.phi_calculation_moment == 'cur_tasks_finish':
+                virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
+                phi_timestamp = last_timestamp
+                if (self.max_time_diff > 0) and (phi_timestamp > self.max_time_diff):
+                    self.previous_time = phi_timestamp - self.max_time_diff
+                else:
+                    self.previous_time = 0
+                phi_value = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
+                                     self.previous_time, phi_timestamp)
             self.phi_history.append(phi_value)
             return phi_value
         elif self.base_reward == 'tasks':
@@ -194,9 +219,11 @@ class BaseDomainEnvironment(object):
                 #     self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
                 # return 10.0 / (last_phi + 1e-3)
 
-    def _compute_reward(self, cur_time, current_reward_measure=None, last=False, task_placed=False):
+    def _compute_reward(self, cur_time, current_reward_measure=None, last=False, task_placed=False,
+                        task_finish_time: int = None):
         if current_reward_measure is None:
-            current_reward_measure = self.compute_reward_measure(cur_time, task_placed=task_placed, last=last)
+            current_reward_measure = self.compute_reward_measure(cur_time, task_placed=task_placed, last=last,
+                                                                 task_finish_time=task_finish_time)
         if self.reward_computation == 'value':
             reward = -current_reward_measure
         elif self.reward_computation == 'change':
@@ -224,7 +251,12 @@ class BaseDomainEnvironment(object):
         self.task_iter = self.task_sequence()
 
     def _save_data(self):
-        last_time = self._resource_manager.get_last_event_time()
+        if self.phi_final_interval == 'last_finish':
+            last_time = self._resource_manager.get_last_event_time()
+        elif self.phi_final_interval == 'last_finish_or_spawn':
+            last_time = max(self._resource_manager.get_last_event_time(), self._resource_manager.latest_task_spawn)
+        elif self.phi_final_interval == 'last_deadline':
+            last_time = self._resource_manager.latest_task_deadline
         self._resource_manager.perform_events(last_time + 1)
         last_phi = self.phi(
                 self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
@@ -262,7 +294,7 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
         """
         task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
         cur_time = task.start_time
-        _, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
+        _, penalty, _, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
                                                            calculate_penalty=self.use_penalty)
         if not self.use_penalty:
             penalty = 0.
@@ -303,13 +335,13 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        schedulable, _, _, _ = self._resource_manager.deploy_task(
+        schedulable, _, _, _, _ = self._resource_manager.deploy_task(
                 cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
         return schedulable
 
     def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
                                          bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
-            -> tuple[bool, Optional[float], Optional[float], Optional[int]]:
+            -> tuple[bool, Optional[float], Optional[float], Optional[int], Optional[int]]:
         """
         action_value = destination node for task
         return: constraints_met (bool), penalty, max_fraction (if task.splittable), available bandwidth on path
@@ -330,14 +362,15 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        task_placed, penalty, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
-                                                              calculate_penalty=self.use_penalty)
+        task_placed, penalty, _, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
+                                                                           calculate_penalty=self.use_penalty)
         if self.use_penalty:
             LOG.debug(f"total penalty = {penalty}")
             self.penalty_history.append(penalty)
         self.chosen_node_history.append(destination_node)
 
-        reward = self._compute_reward(cur_time, last=last, task_placed=task_placed)
+        reward = self._compute_reward(cur_time, last=last, task_placed=task_placed,
+                                      task_finish_time=self.all_end_times[destination_node])
         task = self.get_next_task()
         return reward, task
 
@@ -351,6 +384,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         penalty = 0.
 
         cur_time = task.start_time
+        all_parts_end_time = 0
         if fractions is not None:
             cpu_parts = divide_int(task.cpu, fractions)
             size_parts = divide_int(task.size, fractions)
@@ -380,9 +414,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     bw_to_take = float('inf')
                 else:
                     bw_to_take = floor(available_bandwidth * fraction)
-                constraints_met, cur_penalty, _, _ = self._resource_manager.deploy_task(
+                constraints_met, cur_penalty, _, _, end_time = self._resource_manager.deploy_task(
                     cur_time, task_alt, destination_node, path=path, bandwidth_to_take=bw_to_take,
                     calculate_penalty=self.use_penalty)
+                if all_parts_end_time is not None:
+                    if end_time is None or end_time > all_parts_end_time:
+                        all_parts_end_time = end_time
                 if self.use_penalty:
                     penalty += cur_penalty
                     if cur_penalty > 0.:
@@ -398,7 +435,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 self._resource_manager.penalty_history.add_penalty(cur_time, cur_penalty)
                 self.penalty_history.append(penalty)
                 LOG.debug(f"total penalty = {penalty}")
-        reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met)
+        reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met,
+                                      task_finish_time=all_parts_end_time)
         task = self.get_next_task()
         return reward, task
 
@@ -434,6 +472,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         task = next(self.task_iter)
         if task:
             self._resource_manager.perform_events(task.start_time)
+            self._resource_manager.update_time_bounds(task)
             self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
             self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
         return task
@@ -467,7 +506,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         super()._save_data()
         self.tracker.add_value('chosen_nodes', self.chosen_node_history)
         if self.use_penalty:
-            last_time = self._resource_manager.get_last_event_time()
+            if self.phi_final_interval == 'last_finish':
+                last_time = self._resource_manager.get_last_event_time()
+            elif self.phi_final_interval == 'last_finish_or_spawn':
+                last_time = max(self._resource_manager.get_last_event_time(), self._resource_manager.latest_task_spawn)
+            elif self.phi_final_interval == 'last_deadline':
+                last_time = self._resource_manager.latest_task_deadline
             last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
             print(f'last penalty = {last_penalty}')
             self.penalty_history.append(last_penalty)

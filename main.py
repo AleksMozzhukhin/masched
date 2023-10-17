@@ -61,7 +61,8 @@ if __name__ == '__main__':
 
     controller = ExperimentController(
             args.experiment_folder, config.mate.episode_duration, config.iterations,
-            algo, path_calculator, phi_func, resource_manager, result_path)
+            algo, path_calculator, phi_func, resource_manager, result_path,
+            config.mate.phi_final_interval)
     controller.run()
 
     PhiCalculator.plot_full(all_iterations=True)

@@ -485,7 +485,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                           f"meets constraints:")
                 if self.env.check_node_candidate_constraints(task_alt, new_action_numpy, domain_id,
                                                              bandwidth_fraction=required_frac)[0]:
-                    _, _, max_frac, avail_bw = self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)
+                    _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)
                     break
                 elif try_num < len(logits_numpy) - 1:
                     max_frac = 0.
@@ -732,7 +732,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     d_action, d_log_prob = self.choose_action(logits_numpy)
                     d_action_numpy = d_action.numpy()
                     if task.splittable:
-                        _, _, max_frac, avail_bw = self.env.check_node_candidate_constraints(task, d_action_numpy, domain_id)
+                        _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(task, d_action_numpy, domain_id)
                         if max_frac < forced_split[domain_id]:
                             drop_splittable_task = True
                         max_fractions[domain_id] = max_frac
