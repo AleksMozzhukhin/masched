@@ -9,7 +9,6 @@ class ResourceHistory:
         # node -> list of (timestamp, resource resources for resource in 'cpu', 'memory')
         self._nodes_resources_hist: dict[str, deque[tuple[int, dict[str, int]]]] = {}
         self.nodes_capacity: dict[str, dict[str, int]] = {}
-        # self._history_span = 10000
 
         nodes = [node for node in topology.nodes() if node != 'graph_data']
         if start_time is None:

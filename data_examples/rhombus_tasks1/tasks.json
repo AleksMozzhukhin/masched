@@ -47,11 +47,11 @@
         "start_node": "1",
         "start_time": 2000,
         "max_response": 1000,
-        "cpu": 1000,
-        "memory": 2000,
-        "size": 800000000,
+        "cpu": 1,
+        "memory": 1,
+        "size": 1,
         "splittable": false,
         "task_id": "5",
-        "forced_dst_node": "2"
+        "forced_dst_node": "1"
     }
 ]

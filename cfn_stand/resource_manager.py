@@ -921,8 +921,8 @@ class ResourceManager:
         self._res_hist.update_history(node, cur_time, {'cpu': self._global_graph.nodes[node]['cpu'],
                                                        'memory': self._global_graph.nodes[node]['memory']})
 
-        # assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
-        # assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
+        assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
+        assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
 
     def _free_node_reference(self, node: str, cpu: int, memory: int) -> None:
         references = self._global_graph.nodes[node].get('references', [])
@@ -966,22 +966,33 @@ class ResourceManager:
         asserting that conflicting events were deleted before
         """
         cpu = self._global_graph.nodes[node]['max_cpu']
+
+        # The schedule, represented as list of disjoint intervals of task execution in chronological order
+        # in format: (t1, t2, task_id, last),
+        # where 'last' is whether the task will be finished at the end of this interval.
+        schedule_flat: list[tuple[int, int, str, bool]] = []
+
         for task_id, task_schedule in tasks_schedule.items():
+            for i, (t1, t2) in enumerate(task_schedule):
+                last = (i == len(task_schedule) - 1)
+                schedule_flat.append((t1, t2, task_id, last))
+        schedule_flat.sort(key=lambda x: x[0])
+
+        for t1, t2, task_id, last in schedule_flat:
             task_state = tasks_states[task_id]
             task = task_state.task
-            for i, (t1, t2) in enumerate(task_schedule):
-                assert(t1 >= task_state.arrival_time)
-                memory = task.memory
-                self._events.add(Event(t1, 'resume_task', {'node': node, 'task_id': task.task_id}))
-                self._events.add(Event(t1, 'reserve_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
-                self._events.add(Event(t2, 'free_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
-                if i != len(task_schedule) - 1:
-                    self._events.add(Event(t2, 'pause_task', {'node': node, 'task_id': task.task_id}))
-                                                              # 'until': task_schedule[i+1][0]}))
-                else:
-                    self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id}))
-                # LOG.debug(f"added event at t={t1}: +{cpu}, +{memory}")
-                # LOG.debug(f"added event at t={t2}: -{cpu}, -{memory}")
+            assert(t1 >= task_state.arrival_time)
+            memory = task.memory
+            self._events.add(Event(t1, 'resume_task', {'node': node, 'task_id': task.task_id}))
+            self._events.add(Event(t1, 'reserve_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
+            self._events.add(Event(t2, 'free_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
+            if not last:
+                self._events.add(Event(t2, 'pause_task', {'node': node, 'task_id': task.task_id}))
+                                                          # 'until': task_schedule[i+1][0]}))
+            else:
+                self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id}))
+            # LOG.debug(f"added event at t={t1}: +{cpu}, +{memory}")
+            # LOG.debug(f"added event at t={t2}: -{cpu}, -{memory}")
 
     def get_last_event_time(self) -> int:
         try:

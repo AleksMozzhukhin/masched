@@ -4,28 +4,28 @@ graph [
   node [
     id 0
     label "1"
-    max_cpu 10000
+    max_cpu 10
     max_memory 3000
     domain_id 99
   ]
   node [
     id 1
     label "2"
-    max_cpu 5000
+    max_cpu 5
     max_memory 3000
     domain_id 99
   ]
   node [
     id 2
     label "3"
-    max_cpu 5000
+    max_cpu 5
     max_memory 3000
     domain_id 100
   ]
   node [
     id 3
     label "4"
-    max_cpu 16000
+    max_cpu 16
     max_memory 3000
     domain_id 100
   ]
