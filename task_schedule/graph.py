@@ -24,12 +24,12 @@ class Graph(object):
             graph.nodes[i]['usage'] = 0
             assert(graph.nodes[i].get('max_cpu') is not None)  # DEBUG
             assert(graph.nodes[i].get('max_memory') is not None)  # DEBUG
-            self.node_labels[cur_node_idx] = i
+            self.node_labels[cur_node_idx] = cur_node_idx
             self.node_indices[i] = cur_node_idx
             cur_node_idx += 1
 
         for i, j, m in graph.edges:
-            graph[i][j][m]['label'] = graph[i][j][m]['id']
+            # graph[i][j][m]['label'] = graph[i][j][m]['id']
             graph[i][j][m]['id'] = idx
             graph[i][j][m]['link_traffic'] = 0.0
             graph[i][j][m]['free_bandwidth'] = graph[i][j][m]['bandwidth']

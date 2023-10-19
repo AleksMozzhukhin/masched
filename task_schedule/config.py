@@ -6,13 +6,18 @@ from pydantic import BaseModel, PositiveInt
 
 class YamlConfig(BaseModel):
     T: int  # time duration of the schedule
-    L: list  # cpu usage
+    L: float  # cpu usage
     C_min: int  # minimum tasks' duration
     C_max: int  # maximum tasks' duration
     V_min: int  # minimum tasks' volume for transmission
     V_max: int  # maximum tasks' volume for transmission
     G: float  # tasks' degree
-
+    Splittable: bool  # add splittable tasks
+    M: float  # memory usage
+    Parts: int  # how many parts can the task be splitted into 
+    Fraction: float  # fraction of tasks to combine
+                   # if Fraction = 0.5, then half of the tasks will be combined
+    Forced_destination: bool
 
 class Config:
     _config: Optional[YamlConfig] = None

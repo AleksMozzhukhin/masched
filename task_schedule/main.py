@@ -7,226 +7,396 @@ from data_structures import InputData
 from graph import Graph
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument('experiment_folder', type=str,
-                    help='path to folder that contains experiment input data\n'
-                    'data_examples in this repository is an example of the structure of this folder')
-args = parser.parse_args()
+def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph):
+    T = config.T
+    G = config.G
+    L = [config.L] * Num_of_nodes
+    schedule = [[0] for i in range(Num_of_nodes)]
+    task_id = 0
+    for i in range(Num_of_nodes):
+        while schedule[i][-1] < T:
+            schedule[i].append(schedule[i][-1] + random.uniform(config.C_min/L[i], config.C_max/L[i]))
+            if schedule[i][-2] == schedule[i][-1]:
+                schedule[i][-1] += 1
+            if schedule[i][-1] >= T:
+                schedule[i][-1] = T
+            if (schedule[i][-1]-schedule[i][-2]) < config.C_min/L[i]:
+                # spreading evenly among the intervals the time less than C_min 
+                time_tail = (schedule[i][-1]-schedule[i][-2]) / (len(schedule[i])-2)
+                for j in range(len(schedule[i])-2):
+                    schedule[i][j+1] += time_tail * (j+1)
+                schedule[i] = schedule[i][:-1]
+                time_tail *= L[i]
 
-Config.load_config(args.experiment_folder)
-config = Config.config()
+        for j in range(len(schedule[i])-1):
+            cur_task = dict()
+            execution_interval = [schedule[i][j], (schedule[i][j+1]-schedule[i][j])*L[i] + schedule[i][j]]  # [start, end]
+            execution_duration = execution_interval[1]-execution_interval[0]
+            complexity = execution_duration*graph.G.nodes[str(first_topology_index+i)]['max_cpu']
+            memory = graph.G.nodes[str(first_topology_index+i)]['max_memory'] * config.M 
+            difference = (execution_duration*G-execution_duration) / 2  # placing directive_interval in the middle of execution_interval
+            directive_interval = [execution_interval[0]-difference, execution_interval[1]+difference]  # [start, end]
 
-topology = InputData(args.experiment_folder).topology.get()
-graph = Graph(topology)
+            cur_task['node'] = i
+            cur_task['task_id'] = task_id
+            cur_task['execution_interval'] = execution_interval
+            cur_task['directive_interval'] = directive_interval
+            cur_task['complexity'] = complexity
+            cur_task['memory'] = memory
+            tasks.append(cur_task)
+            task_id += 1
+    return tasks
 
-N = graph.n_nodes
-T = config.T
-G = config.G
-L = config.L
-schedule = [[0] for i in range(N)]
-time_tail = [0 for i in range(N)]
-tasks = []
+def create_variables_to_combine_tasks(tasks, block_of_consecutive_tasks, num_of_tasks_to_combine, config):
+    num_of_all_tasks_to_combine = math.floor(len(tasks)*config.Fraction)
+    while num_of_all_tasks_to_combine > 1:
+        cur_num_of_tasks_to_combine = random.randint(2, Parts)
+        num_of_tasks_to_combine.append(cur_num_of_tasks_to_combine)
+        num_of_all_tasks_to_combine -= cur_num_of_tasks_to_combine
+    block_of_consecutive_tasks = math.floor(len(tasks)/len(num_of_tasks_to_combine))
 
-# creating tasks' schedule
-for i in range(N):
-    while schedule[i][-1] < T:
-        schedule[i].append(schedule[i][-1] + random.uniform(config.C_min/L[i], config.C_max/L[i]))
-        if schedule[i][-2] == schedule[i][-1]:
-            schedule[i][-1] += 1
-        if schedule[i][-1] >= T:
-            schedule[i][-1] = T
-        if (schedule[i][-1]-schedule[i][-2]) < config.C_min/L[i]:
-            time_tail[i] = (schedule[i][-1]-schedule[i][-2]) / (len(schedule[i])-2)
-            for j in range(len(schedule[i])-2):
-                schedule[i][j+1] += time_tail[i] * (j+1)
-            schedule[i] = schedule[i][:-1]
-            time_tail[i] *= L[i]
+    if config.Fraction == 1:
+        # to ensure that all tasks are combined
+        left_tasks = len(tasks) - sum(num_of_tasks_to_combine)
+        j = 0
+        while left_tasks != 0:
+            if num_of_tasks_to_combine[j]+left_tasks > 1:
+                num_of_tasks_to_combine[j] += left_tasks
+                left_tasks = 0
+            else:
+                j += 1
+    return block_of_consecutive_tasks, num_of_tasks_to_combine
 
-    for j in range(len(schedule[i])-1):
-        cur_task = dict()
-        execution_time = [schedule[i][j], (schedule[i][j+1]-schedule[i][j])*L[i] + schedule[i][j]]
-        execution_duration = execution_time[1]-execution_time[0]
-        complexity = execution_duration*graph.G.nodes[str(i+1)]['max_cpu']
-        difference = (execution_duration*G-execution_duration) / 2
-        directive_interval = [execution_time[0]-difference, execution_time[1]+difference]
-
-        cur_task['node'] = i
-        cur_task['number'] = j + 1
-        cur_task['execution_time'] = execution_time
-        cur_task['directive_interval'] = directive_interval
-        cur_task['complexity'] = complexity
-        tasks.append(cur_task)
-
-# sorting by non-increasing arrival time
-tasks = sorted(tasks, reverse=True, key=lambda x: x['directive_interval'][0])
-
-for i in range(len(tasks)):
-
-    # choosing a distinct start node
-    nodes = graph.nodes.copy()
-    target_node = str(tasks[i]['node']+1)
-    nodes.remove(target_node)
-    start_node = random.choice(nodes)
-
-    # searching for all paths and choosing one of them
-    paths = graph.shortest_paths(start_node=str(start_node), target_node=str(target_node))
-    path = random.choice(paths)
-
-    V = random.randint(config.V_min, config.V_max)
-
-    tasks[i]['start_node'] = start_node
-    tasks[i]['target_node'] = target_node
-    tasks[i]['path'] = path
-    tasks[i]['V'] = V
-
-    # removing tasks that can not conflict with the current one as they appear later
+def distribute_bandwidth(tasks, graph, available_size, V, path):
+    tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
     for j in range(len(path)-1):
-        cur = 0
-        for number, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
-            if tasks[number]['start_time'] > tasks[i]['directive_interval'][0]:
-                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated
-                graph.G[path[j]][path[j+1]][0]['current_tasks'].pop(cur)
-            cur += 1
+        cur_index = 0
+        for num, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
+            if available_size < allocated:
+                cur_path = tasks[num]['path']
+                for k in range(len(cur_path)-1):
+                    for count, cur_task in enumerate(graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks']):
+                        if cur_task[0] == num and path[j] != cur_path[k]:
+                            graph.G[cur_path[k]][cur_path[k+1]][0]['free_bandwidth'] += cur_task[1] - available_size
+                            graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks'][count][1] = available_size
 
-    # searching for the link on the route with the lowest bandwidth to allocate space on other links
-    free_bandwidth = []
-    for j in range(len(path)-1):
-        free_bandwidth.append(graph.G[path[j]][path[j+1]][0]['free_bandwidth'])
-    available_size = min(free_bandwidth)
-    min_link = free_bandwidth.index(available_size)
+                if tasks[i]['start_time'] > tasks[num]['start_time']:
+                    tasks[num]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[i]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0]-tasks[i]['start_time'])
+                else:
+                    tasks[num]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[num]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0] - tasks[num]['start_time'])
 
-    if available_size < V:
-        path_parts = []
-        for j in range(len(path)-1):
-            cur_part = graph.G[path[j]][path[j+1]][0]['bandwidth'] / (len(graph.G[path[j]][path[j+1]][0]['current_tasks'])+1)
-            path_parts.append(cur_part)
-        available_size = min(path_parts)
-        min_link = path_parts.index(available_size)
+                graph.G[path[j]][path[j+1]][0]['current_tasks'][cur_index][1] = available_size
+                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated - available_size
+            cur_index += 1
 
-    # when there is enough bandwidth to transmit the entire task
-    if available_size >= V:
+        graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
+        graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
+    return tasks, graph
 
-        tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
-        for j in range(len(path)-1):
-            graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, V])  # [task number, V allocated]
-            graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= V
-
-    # when it is necessary to distribute bandwidth between tasks
-    else:
-        tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
-
-        for j in range(len(path)-1):
-            cur = 0
-            for number, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
-                if available_size < allocated:
-                    cur_path = tasks[number]['path']
-                    for k in range(len(cur_path)-1):
-                        for count, cur_task in enumerate(graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks']):
-                            if cur_task[0] == number and path[j] != cur_path[k]:
-                                graph.G[cur_path[k]][cur_path[k+1]][0]['free_bandwidth'] += cur_task[1] - available_size
-                                graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks'][count][1] = available_size
-
-                    if tasks[i]['start_time'] > tasks[number]['start_time']:
-                        tasks[number]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[i]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0]-tasks[i]['start_time'])
-                    else:
-                        tasks[number]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[number]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0] - tasks[number]['start_time'])
-
-                    graph.G[path[j]][path[j+1]][0]['current_tasks'][cur][1] = available_size
-                    graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated - available_size
-                cur += 1
-
-            graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
-            graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
-
-# time shifting
-delta = 0
-for i in range(len(tasks)):
-    if tasks[i]['start_time'] < delta:
-        delta = tasks[i]['start_time']
-if delta < 0:
-    delta = abs(delta)
+def shift_time(tasks):
+    delta = 0
     for i in range(len(tasks)):
-        tasks[i]['execution_time'][0] = tasks[i]['execution_time'][0] + delta
-        tasks[i]['execution_time'][1] = tasks[i]['execution_time'][1] + delta
-        tasks[i]['directive_interval'][0] = tasks[i]['directive_interval'][0] + delta
-        tasks[i]['directive_interval'][1] = tasks[i]['directive_interval'][1] + delta
-        tasks[i]['start_time'] = tasks[i]['start_time'] + delta
+        if tasks[i]['start_time'] < delta:
+            delta = tasks[i]['start_time']
+    if delta < 0:
+        delta = abs(delta)
+        for i in range(len(tasks)):
+            tasks[i]['execution_interval'][0] = tasks[i]['execution_interval'][0] + delta
+            tasks[i]['execution_interval'][1] = tasks[i]['execution_interval'][1] + delta
+            tasks[i]['directive_interval'][0] = tasks[i]['directive_interval'][0] + delta
+            tasks[i]['directive_interval'][1] = tasks[i]['directive_interval'][1] + delta
+            tasks[i]['start_time'] = tasks[i]['start_time'] + delta
+    return tasks
 
-# rounding
-for i in range(len(tasks)):
-    shift = 0
-    tasks[i]['start_time'] = math.floor(tasks[i]['start_time'])
-    tasks[i]['directive_interval'][0] = math.floor(tasks[i]['directive_interval'][0])
-    if tasks[i]['directive_interval'][0] == tasks[i]['start_time']:
-        tasks[i]['directive_interval'][0] += 1
-        shift += 1
+def round_time(tasks):
+    for i in range(len(tasks)):
+        shift = 0
+        tasks[i]['start_time'] = math.floor(tasks[i]['start_time'])
+        tasks[i]['directive_interval'][0] = math.floor(tasks[i]['directive_interval'][0])
+        if tasks[i]['directive_interval'][0] == tasks[i]['start_time']:
+            tasks[i]['directive_interval'][0] += 1
+            shift += 1
 
-    tasks[i]['execution_time'][0] = math.floor(tasks[i]['execution_time'][0]) + shift
-    if tasks[i]['execution_time'][0] == tasks[i]['directive_interval'][0]:
-        tasks[i]['execution_time'][0] += 1
-        shift += 1
+        tasks[i]['execution_interval'][0] = math.floor(tasks[i]['execution_interval'][0]) + shift
+        if tasks[i]['execution_interval'][0] == tasks[i]['directive_interval'][0]:
+            tasks[i]['execution_interval'][0] += 1
+            shift += 1
 
-    tasks[i]['execution_time'][1] = math.ceil(tasks[i]['execution_time'][1]) + shift
-    if tasks[i]['execution_time'][1] == tasks[i]['execution_time'][0]:
-        tasks[i]['execution_time'][0] += 1
-        shift += 1
+        tasks[i]['execution_interval'][1] = math.ceil(tasks[i]['execution_interval'][1]) + shift
+        if tasks[i]['execution_interval'][1] == tasks[i]['execution_interval'][0]:
+            tasks[i]['execution_interval'][0] += 1
+            shift += 1
 
-    tasks[i]['directive_interval'][1] = math.ceil(tasks[i]['directive_interval'][1]) + shift
-    if tasks[i]['directive_interval'][1] == tasks[i]['execution_time'][1]:
-        tasks[i]['directive_interval'][1] += 1
+        tasks[i]['directive_interval'][1] = math.ceil(tasks[i]['directive_interval'][1]) + shift
+        if tasks[i]['directive_interval'][1] == tasks[i]['execution_interval'][1]:
+            tasks[i]['directive_interval'][1] += 1
 
-    tasks[i]['complexity'] = math.floor(tasks[i]['complexity'])
-    tasks[i]['V'] = math.floor(tasks[i]['V'])
+        tasks[i]['complexity'] = math.floor(tasks[i]['complexity'])
+        tasks[i]['V'] = math.floor(tasks[i]['V'])
+        tasks[i]['memory'] = math.floor(tasks[i]['memory'])
+    return tasks
 
-# sorting by start time
-tasks = sorted(tasks, key=lambda x: x['start_time'])
+def combine_tasks(tasks, num_of_tasks_to_combine, block_of_consecutive_tasks, config, combined_tasks):
+    num_index = 0
+    cur_task = dict()
+    directive_interval = []
+    start_times = []
+    complexity = []
+    memory = []
+    V = 0
+    new_task_id = str()
+    target_nodes = []
+    j = 0
+    for i in range(len(tasks)):
+        if num_index < len(combined_tasks) and i in combined_tasks[num_index]:
+            if j == 0:
+                new_task_id += str(tasks[i]['task_id'])
+            else:
+                new_task_id += "+" + str(tasks[i]['task_id'])
+            directive_interval.append(tasks[i]['directive_interval'][1])
+            start_times.append(tasks[i]['start_time'])
+            complexity.append(tasks[i]['complexity'])
+            memory.append(tasks[i]['memory'])
+            target_nodes.append(str(tasks[i]['forced_dst_node']))
+            V += tasks[i]['V']
+            j += 1
+            if j == num_of_tasks_to_combine[num_index]:
+                cur_task['task_id'] = str(new_task_id)
+                cur_task['directive_interval'] = [tasks[i]['directive_interval'][0], max(directive_interval)]
+                cur_task['start_time'] = min(start_times)
+                cur_task['start_node'] = tasks[i]['start_node']
+                cur_task['complexity'] = sum(complexity)
+                cur_task['memory'] = min(memory)
+                cur_task['V'] = V
+                cur_task['splittable'] = True
+                if config.Forced_destination:          
+                    all_cpu_fractions = []
+                    cur_forced_dst_node_split = dict()
+                    for k, target_node in enumerate(target_nodes):
+                        if k == len(target_nodes) - 1:
+                            cur_cpu_fraction = round(1-sum(all_cpu_fractions), 1)
+                        else:
+                            cur_cpu_fraction = round(complexity[k]/sum(complexity), 1)
+                            all_cpu_fractions.append(cur_cpu_fraction)
+                        cur_forced_dst_node_split[str(target_node)] = cur_cpu_fraction
+                    cur_task['forced_dst_node_split'] = cur_forced_dst_node_split
+                new_tasks.append(cur_task)
 
-# creating output files
-filename_tasks = "tasks_" + args.experiment_folder[14:] + ".json"
-filename_schedule = "schedule_" + args.experiment_folder[14:] + ".json"
+                cur_task = dict()
+                directive_interval = []
+                start_times = []
+                complexity = []
+                memory = []
+                V = 0
+                new_task_id = str()
+                target_nodes = []
+                num_index += 1
+                j = 0
+        else:
+            new_tasks.append(tasks[i])
+    return new_tasks
 
-# writing tasks
-with open(filename_tasks, "w") as outfile:
-    outfile.write("[\n")
-    for task in tasks:
-        if tasks[0] != task:
-            outfile.write(",\n")
-        dictionary = {
-            "start_node": str(task['start_node']),
-            "start_time": int(task['start_time']),
-            "max_response": int(task['directive_interval'][1]-task['start_time']),
-            "cpu": int(task['complexity']),
-            # "memory": 2000,
-            "size": int(task['V']),
-            # "splittable": false,
-            # "task_id": "16cb8b17-11fd-4df4-be61-f9dd675a9d61"
-        }
+def write_tasks(filename_tasks, new_tasks):
+    with open(filename_tasks, "w") as outfile:
+        outfile.write("[\n")
+        for task in new_tasks:
+            if new_tasks[0] != task:
+                outfile.write(",\n")
+            
+            dictionary = {
+                "start_node": str(task['start_node']),
+                "start_time": int(task['start_time']),
+                "max_response": int(task['directive_interval'][1]-task['start_time']),
+                "cpu": int(task['complexity']),
+                "memory": int(task['memory']),
+                "size": int(task['V']),
+                "splittable": task['splittable'],
+                "task_id": str(task['task_id'])
+            }
+            if config.Forced_destination:
+                if "forced_dst_node_split" in task:
+                    dictionary["forced_dst_node_split"] = task['forced_dst_node_split']
+                else:
+                    dictionary["forced_dst_node"] = task['forced_dst_node']      
+   
+            # serializing json
+            json_object = json.dumps(dictionary, indent=8)
+            outfile.write(json_object)
 
-        # serializing json
-        json_object = json.dumps(dictionary, indent=5)
-        outfile.write(json_object)
+        outfile.write("\n]\n")
+    
+def write_additional_information(filename_schedule, tasks):
+    with open(filename_schedule, "w") as outfile:
+        outfile.write("[\n")
+        for task in tasks:
+            if tasks[0] != task:
+                outfile.write(",\n")
+            route = str(task['path'][0])
+            for num in range(1, len(task['path'])):
+                route += " -> " + task['path'][num]
+            dictionary = {
+                "cpu": int(task['complexity']),
+                "size": int(task['V']),
+                "target_node": str(task['forced_dst_node']),
+                "route": str(route),
+                "arrival_time": int(task['directive_interval'][0]),
+                "start_time_of_execution": int(task['execution_interval'][0]),
+                "end_time_of_execution": int(task['execution_interval'][1]),
+                "task_id": str(task['task_id'])
+            }
 
-    outfile.write("\n]\n")
+            # serializing json
+            json_object = json.dumps(dictionary, indent=10)
+            outfile.write(json_object)
 
-# writing extra information about the schedule
-with open(filename_schedule, "w") as outfile:
-    outfile.write("[\n")
-    for task in tasks:
-        if tasks[0] != task:
-            outfile.write(",\n")
-        route = str(task['path'][0])
-        for num in range(1, len(task['path'])):
-            route += " -> " + task['path'][num]
-        dictionary = {
-            "target_node": str(task['target_node']),
-            "route": str(route),
-            "arrival_time": int(task['directive_interval'][0]),
-            "start_time_of_execution": int(task['execution_time'][0]),
-            "end_time_of_execution": int(task['execution_time'][1])
-        }
+        outfile.write("\n]\n")
 
-        # serializing json
-        json_object = json.dumps(dictionary, indent=5)
-        outfile.write(json_object)
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('experiment_folder', type=str,
+                        help='path to folder that contains experiment input data\n'
+                        'data_examples in this repository is an example of the structure of this folder')
+    args = parser.parse_args()
 
-    outfile.write("\n]\n")
+    Config.load_config(args.experiment_folder)
+    config = Config.config()
+    topology = InputData(args.experiment_folder).topology.get()
+    graph = Graph(topology)
+
+    Num_of_nodes = graph.n_nodes
+    Splittable = config.Splittable
+    Parts = config.Parts
+    tasks = list()  # a list of dictionaries with tasks
+    first_topology_index = int(list(graph.G.nodes)[0])  # first "label" in topology.gml: 0 or 1
+    block_of_consecutive_tasks = int()  # the quotient of dividing the number of all tasks by the number of combined tasks to distribute them evenly
+    num_of_tasks_to_combine = list()  # a list of numbers that shows how many tasks have to be combined in each block_of_consecutive_tasks
+    start_node = str()
+
+    # creating a task schedule
+    tasks = create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph)
+
+    # correcting the number of Parts for splitting tasks: it should be less than the number of all domains
+    domain_list = []
+    for j in range(Num_of_nodes):
+        if not graph.G.nodes[str(j+first_topology_index)]['domain_id'] in domain_list:
+            domain_list.append(graph.G.nodes[str(j+first_topology_index)]['domain_id'])
+    if Parts > len(domain_list):
+        Parts = len(domain_list)
+
+    # setting auxiliary variables to combine tasks if they are splittable
+    if (Splittable):
+        block_of_consecutive_tasks, num_of_tasks_to_combine = create_variables_to_combine_tasks(tasks, block_of_consecutive_tasks, num_of_tasks_to_combine, config)     
+
+    # sorting by non-increasing arrival time
+    tasks = sorted(tasks, reverse=True, key=lambda x: x['directive_interval'][0])
+
+    domains_of_cur_destinations = []  # a list of domain_ids that were chosen as destinations
+    combined_tasks = [[] for _ in range(len(num_of_tasks_to_combine))]  # tasks' indexes to combine
+ 
+    tasks_combine_index = 0
+    for i in range(len(tasks)):
+        # choosing a distinct start node for each group of combined tasks
+        nodes = graph.nodes.copy()
+        target_node = str(tasks[i]['node']+first_topology_index)
+
+        if (Splittable):
+            if tasks_combine_index > len(num_of_tasks_to_combine)-1:
+                start_node = random.choice(nodes)
+            # (tasks_combine_index == 0) or (len(combined_tasks[tasks_combine_index]) == 0 or 
+            
+            elif len(combined_tasks[tasks_combine_index]) == 0 and i % block_of_consecutive_tasks == 0:
+                domains_of_cur_destinations.clear()
+                start_node = random.choice(nodes)
+                domains_of_cur_destinations.append(graph.G.nodes[target_node]['domain_id'])   
+                combined_tasks[tasks_combine_index].append(i)
+            elif len(combined_tasks[tasks_combine_index]) != 0 and len(combined_tasks[tasks_combine_index]) < num_of_tasks_to_combine[tasks_combine_index] and not graph.G.nodes[target_node]['domain_id'] in domains_of_cur_destinations:
+                start_node = tasks[combined_tasks[tasks_combine_index][0]]['start_node']
+                domains_of_cur_destinations.append(graph.G.nodes[target_node]['domain_id'])
+                combined_tasks[tasks_combine_index].append(i)
+            else:
+                start_node = random.choice(nodes)
+            if tasks_combine_index < len(num_of_tasks_to_combine) and len(combined_tasks[tasks_combine_index]) == num_of_tasks_to_combine[tasks_combine_index]:
+                tasks_combine_index += 1
+        else:
+            start_node = random.choice(nodes)
+      
+        # searching for all paths and choosing one of them if start_node and target_node are distinct
+        if (start_node != target_node):
+            paths = graph.shortest_paths(start_node=str(start_node), target_node=str(target_node))
+            path = random.choice(paths)
+        else:
+            path = start_node
+
+        # setting the task's volume
+        V = random.randint(config.V_min, config.V_max)
+
+        tasks[i]['start_node'] = start_node
+        tasks[i]['forced_dst_node'] = target_node
+        tasks[i]['path'] = path
+        tasks[i]['V'] = V
+        tasks[i]['splittable'] = False
+
+        # allocating bandwidth
+        if (start_node != target_node):
+            # removing tasks that can not conflict with the current one as they appear later
+            for j in range(len(path)-1):
+                cur_index = 0
+                for num, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
+                    if tasks[num]['start_time'] > tasks[i]['directive_interval'][0]:
+                        graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated
+                        graph.G[path[j]][path[j+1]][0]['current_tasks'].pop(cur_index)
+                    cur_index += 1
+
+            # searching for the link on the route with the lowest bandwidth to allocate space on other links of the path
+            free_bandwidth = []
+            for j in range(len(path)-1):
+                free_bandwidth.append(graph.G[path[j]][path[j+1]][0]['free_bandwidth'])
+            available_size = min(free_bandwidth)
+
+            # creating a new available_size for other tasks on the links, since the bandwidth has to be evenly distributed
+            if available_size < V:
+                bandwidth_parts = []
+                for j in range(len(path)-1):
+                    cur_bandwidth_part = graph.G[path[j]][path[j+1]][0]['bandwidth'] / (len(graph.G[path[j]][path[j+1]][0]['current_tasks'])+1)
+                    bandwidth_parts.append(cur_bandwidth_part)
+                available_size = min(bandwidth_parts)
+
+            # when there is enough bandwidth to transmit the entire task
+            if available_size >= V:
+                tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
+                for j in range(len(path)-1):
+                    graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, V])  # [task number, V allocated]
+                    graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= V
+
+            # when it is necessary to distribute bandwidth between tasks
+            else:
+                tasks, graph = distribute_bandwidth(tasks, graph, available_size, V, path)               
+        else:
+            tasks[i]['start_time'] = tasks[i]['directive_interval'][0]
+
+    # time shifting
+    tasks = shift_time(tasks)
+
+    # rounding the times to int
+    tasks = round_time(tasks)
+    
+    # combining tasks if they are splittable
+    new_tasks = []  
+    if (Splittable): 
+        new_tasks = combine_tasks(tasks, num_of_tasks_to_combine, block_of_consecutive_tasks, config, combined_tasks)
+    else:
+        new_tasks = tasks
+
+    # sorting by start time
+    tasks = sorted(tasks, key=lambda x: x['start_time'])
+    new_tasks = sorted(new_tasks, key=lambda x: x['start_time'])
+
+    # creating output files
+    filename_tasks = "tasks_" + args.experiment_folder[14:] + ".json"
+    filename_schedule = "schedule_" + args.experiment_folder[14:] + ".json"
+
+    # writing tasks to json file
+    write_tasks(filename_tasks, new_tasks)
+    
+    # writing additional information about the schedule and parts of the combined tasks
+    write_additional_information(filename_schedule, tasks)

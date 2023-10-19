@@ -6,24 +6,28 @@ graph [
     label "1"
     max_cpu 10000
     max_memory 30000
+    domain_id 1
   ]
   node [
     id 1
     label "2"
     max_cpu 10000
     max_memory 20000
+    domain_id 1
   ]
   node [
     id 2
     label "3"
     max_cpu 20000
     max_memory 10000
+    domain_id 2
   ]
   node [
     id 3
     label "4"
     max_cpu 30000
     max_memory 30000
+    domain_id 2
   ]
   edge [
     source 0

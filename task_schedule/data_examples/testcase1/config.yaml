@@ -1,0 +1,12 @@
+T: 2500
+L: 0.9
+C_min: 300
+C_max: 700
+V_min: 200
+V_max: 4000
+G: 1.1
+Splittable: true
+M: 0.5
+Parts: 2
+Fraction: 0.5
+Forced_destination: true
