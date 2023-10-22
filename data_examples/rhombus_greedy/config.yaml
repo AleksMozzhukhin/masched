@@ -35,6 +35,10 @@ mate:
   phi_calculation_moment: task_spawn
   phi_final_interval: last_deadline
 
+greedy:
+  alpha: 0.5
+  beta: 0.5
+
 phi_calculator:
   cpu_coef: 1
   memory_coef: 1

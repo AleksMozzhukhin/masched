@@ -5,7 +5,7 @@ from cfn_stand.data_structures import Task
 from cfn_stand.resource_manager import ResourceManager
 from typing import Callable, Optional
 from cfn_stand.phi_calculator import PhiCalculator
-
+from cfn_stand.config import Config
 from functools import partial
 
 import logging
@@ -22,6 +22,11 @@ class GreedyAlgorithm(BaseAlgorithm):
         model_dir: str,
     ):
         super().__init__(resource_manager, phi_func, experiment_dir, model_dir)
+        conf = Config.config()
+        if conf is None or conf.greedy is None:
+            raise Exception("Passed conf is None")
+        self._alpha = conf.greedy.alpha
+        self._beta = conf.greedy.beta
 
     def _calculate_load(self, domain: str) -> float:
         # Calculate the load of the domain using the formula provided
@@ -30,9 +35,7 @@ class GreedyAlgorithm(BaseAlgorithm):
         C = sum(topology.nodes[node]["max_cpu"] for node in topology.nodes)
         s_used = sum(topology.nodes[node]["memory"] for node in topology.nodes)
         S = sum(topology.nodes[node]["max_memory"] for node in topology.nodes)
-        alpha = 0.5  # Coefficient for CPU usage
-        beta = 0.5  # Coefficient for memory usage
-        return alpha * (c_used / C) + beta * (s_used / S)
+        return self._alpha * (c_used / C) + self._beta * (s_used / S)
 
     def _place_task(self, task: Task, domain: str) -> Optional[str]:
         # Get the domain graph for the current domain

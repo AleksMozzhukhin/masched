@@ -36,6 +36,9 @@ class MateConfig(BaseModel):
     phi_calculation_moment: str = 'task_spawn'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
 
+class GreedyConfig(BaseModel):
+    alpha: float = 0.5
+    beta: float = 0.5
 
 class YamlConfig(BaseModel):
     algorithm: str
@@ -49,6 +52,7 @@ class YamlConfig(BaseModel):
     store_hashweights: int
     store_nexthops: int
     mate: MateConfig
+    greedy: Optional[GreedyConfig]
     phi_calculator: PhiConfig
 
 
