@@ -1,8 +1,11 @@
 import networkx as nx
+import os
 from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.data_structures import Task
 from cfn_stand.resource_manager import ResourceManager
 from typing import Callable, Optional
+from cfn_stand.phi_calculator import PhiCalculator
+
 from functools import partial
 
 import logging
@@ -67,6 +70,12 @@ class GreedyAlgorithm(BaseAlgorithm):
     def step(
         self, topology: nx.MultiDiGraph, tasks: list[Task], iteration_num: int
     ) -> nx.MultiDiGraph:
+
+        iteration_path = os.path.join(self._experiment_dir, f'iteration{iteration_num}')
+        if not os.path.exists(iteration_path):
+            os.makedirs(iteration_path)
+
+
         global_graph = self._resource_manager.get_global_graph()
         transit_graph = self._resource_manager.get_transit_graph()
         domain_graphs = self._resource_manager._domain_graphs
@@ -103,9 +112,23 @@ class GreedyAlgorithm(BaseAlgorithm):
 
                 if machine is not None and deploy_task_call(deploy=False)[0]:
                     # If the task can be placed, deploy the task
+
                     deploy_task_call()
+
+                    last_time = self._resource_manager.get_last_event_time()
+                    # self._resource_manager.perform_events(last_time + 1)
+                    self._phi(
+                        self._resource_manager.resource_history,
+                        self._resource_manager.penalty_history,
+                        0,
+                        last_time,
+                    )
+
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)
+
+        PhiCalculator.end_episode()
+        PhiCalculator.plot_result()
 
         return topology
