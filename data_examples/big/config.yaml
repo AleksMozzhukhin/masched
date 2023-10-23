@@ -22,6 +22,8 @@ mate:
   reward_computation: change
   constraints: zero_prob
   penalty: true
+  penalty_type: if_placed
+  penalty_scaling: 1.0
   max_part_estimation_steps: 4
   min_weight: 1.0
   max_weight: 1.0

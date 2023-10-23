@@ -22,6 +22,9 @@ mate:
   gae_lambda: 0.95
   reward: phi
   reward_computation: change
+  penalty: true
+  penalty_type: if_placed
+  penalty_scaling: 1.0
   min_weight: 1.0
   max_weight: 7.0
   greedy_epsilon: 0.9

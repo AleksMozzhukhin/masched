@@ -1,3 +1,5 @@
+import logging
+
 import gin.tf
 import copy
 import numpy as np
@@ -32,6 +34,8 @@ class BaseDomainEnvironment(object):
                  current_topology=None,  # unused, added for compatibility with normal Environment
                  constraints='zero_prob',  # TODO unused
                  use_penalty=True,
+                 penalty_type='if_placed',
+                 penalty_scaling=1.0,
                  max_time_diff=0,
                  penalty_to_reward=False,
                  phi_calculation_moment='task_finish',
@@ -52,6 +56,22 @@ class BaseDomainEnvironment(object):
 
         # self.constraints = constraints
         self.use_penalty = use_penalty
+        self.penalty_type = penalty_type
+        self.penalty_scaling = penalty_scaling
+
+        if self.penalty_type == "if_placed":
+            self.penalty_verbose = False
+        elif self.penalty_type == "constraints":
+            self.penalty_verbose = True
+        elif self.penalty_type == "constraints_verbose":
+            self.penalty_verbose = True
+        elif self.penalty_type == "legacy":
+            self.penalty_verbose = True
+        # If penalty_verbose = False, checking constraints for placing task on a node is stopped after the first
+        # constraint violation. Otherwise all constraints are checked (so, for example, even if task doesn't meet
+        # node's memory constraints, we will know by how much time it would miss its deadline,
+        # so we can calculate penalty based on all this information, if self.penalty_type suggests doing so).
+
         self.max_time_diff = max_time_diff
         self.penalty_to_reward = penalty_to_reward
         self.phi_calculation_moment = phi_calculation_moment
@@ -294,7 +314,8 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
         """
         task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
         cur_time = task.start_time
-        _, penalty, _, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
+        penalty = 0. # not implemented because GNNDomainEnvironment is abandoned for now
+        _, _, _, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
                                                            calculate_penalty=self.use_penalty)
         if not self.use_penalty:
             penalty = 0.
@@ -341,10 +362,15 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
     def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
                                          bandwidth_fraction: float = 1.0, bandwidth_to_take: Optional[int] = None) \
-            -> tuple[bool, Optional[float], Optional[float], Optional[int], Optional[int]]:
+            -> tuple[bool, dict, Optional[float], Optional[int], Optional[int]]:
         """
         action_value = destination node for task
-        return: constraints_met (bool), penalty, max_fraction (if task.splittable), available bandwidth on path
+        returns:
+            constraints_met (bool),
+            details on meeting constraints (brief),
+            max_fraction (if task.splittable),
+            available bandwidth on path
+            task finish time
         """
         node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
         transfer_time, path = self.all_paths[node]
@@ -352,6 +378,73 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                                                   bandwidth_fraction=bandwidth_fraction,
                                                   bandwidth_to_take=bandwidth_to_take,
                                                   calculate_penalty=False, deploy=False)
+
+    def calculate_penalty(self, task: Task, constraints_details: dict) -> float:
+        penalty = None
+        constr = constraints_details
+        if self.penalty_type == 'if_placed':
+            penalty_not_placed = lambda: 0.2
+
+            penalty = (not constr['placed']) * penalty_not_placed()
+        elif self.penalty_type == 'constraints_verbose':
+            penalty_memory_overload = lambda x: x * 0.3
+            penalty_path_unavailable = lambda: 0.2
+            penalty_deadline_miss = lambda x: x * 0.3
+            penalty_cant_split = lambda: 0.4
+
+            if constr['placed']:
+                penalty = 0.
+            else:
+                # LOG.debug(f"constraints details: {constr}")
+                if not task.splittable:
+                    penalty = (constr['memory_overload'] > 0) \
+                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              constr['path_not_found'] \
+                                  * penalty_path_unavailable() + \
+                              constr['not_schedulable'] \
+                                  * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
+                else:
+                    penalty = penalty_cant_split()
+        elif self.penalty_type == 'legacy':
+            penalty_memory_overload = lambda x: x * 0.5
+            penalty_path_unavailable = lambda: 0.2
+            penalty_non_schedulable = lambda: 0.2
+            penalty_cant_split = lambda: 0.2
+
+            if constr['placed']:
+                penalty = 0.
+            else:
+                # LOG.debug(f"constraints details: {constr}")
+                if not task.splittable:
+                    penalty = (constr['memory_overload'] > 0) \
+                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              constr['path_not_found'] \
+                                  * penalty_path_unavailable() + \
+                              constr['not_schedulable'] \
+                                  * penalty_non_schedulable()
+                else:
+                    penalty = penalty_cant_split()
+        elif self.penalty_type == 'constraints':
+            penalty_memory_overload = lambda: 0.2
+            penalty_path_unavailable = lambda: 0.2
+            penalty_non_schedulable = lambda: 0.2
+            penalty_cant_split = lambda: 0.4
+
+            if constr['placed']:
+                penalty = 0.
+            else:
+                # LOG.debug(f"constraints details: {constr}")
+                if not task.splittable:
+                    penalty = (constr['memory_overload'] > 0) \
+                                  * penalty_memory_overload() + \
+                              constr['path_not_found'] \
+                                  * penalty_path_unavailable() + \
+                              constr['not_schedulable'] \
+                                  * penalty_non_schedulable()
+                else:
+                    penalty = penalty_cant_split()
+        penalty *= self.penalty_scaling
+        return penalty
 
     def step(self, action_value: int, chosen_nodes: dict[str, int], task: Task, last: bool = False):
         """
@@ -362,10 +455,13 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        task_placed, penalty, _, _, _ = self._resource_manager.deploy_task(cur_time, task, destination_node, path=path,
-                                                                           calculate_penalty=self.use_penalty)
+        task_placed, constraints_details, _, _, _ = self._resource_manager.deploy_task(
+            cur_time, task, destination_node, path=path,
+            calculate_penalty=(self.use_penalty and self.penalty_verbose))
         if self.use_penalty:
+            penalty = self.calculate_penalty(task, constraints_details)
             LOG.debug(f"total penalty = {penalty}")
+            self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
             self.penalty_history.append(penalty)
         self.chosen_node_history.append(destination_node)
 
@@ -381,17 +477,17 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         """
         action_values = destination domains for task
         """
-        penalty = 0.
-
         cur_time = task.start_time
         all_parts_end_time = 0
+        constraints_details = {}
+        constraints_details['slices'] = {}
         if fractions is not None:
             cpu_parts = divide_int(task.cpu, fractions)
             size_parts = divide_int(task.size, fractions)
             LOG.debug(f"splitting task {task.task_id} into {fractions}: cpu {task.cpu} -> {cpu_parts}, "
                       f"size {task.size} -> {size_parts}")
             LOG.debug(f"available bandwidths = {available_bandwidths}")
-
+            all_slices_placed = True
             for action_value, cpu_part, size_part, fraction in zip(
                     action_values, cpu_parts, size_parts, fractions):
                 if cpu_part == 0:
@@ -414,27 +510,30 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     bw_to_take = float('inf')
                 else:
                     bw_to_take = floor(available_bandwidth * fraction)
-                constraints_met, cur_penalty, _, _, end_time = self._resource_manager.deploy_task(
+                slice_constraints_met, slice_constraints_details, _, _, end_time = self._resource_manager.deploy_task(
                     cur_time, task_alt, destination_node, path=path, bandwidth_to_take=bw_to_take,
-                    calculate_penalty=self.use_penalty)
+                    calculate_penalty=(self.use_penalty and self.penalty_verbose))
+                all_slices_placed = all_slices_placed and slice_constraints_met
+                if not slice_constraints_met:
+                    # algorithm works wrong, we must ensure all slices will be placed before placing any slices,
+                    # or don't place any slices
+                    LOG.debug(f"! didnt deploy task {task.task_id} "
+                              f"fraction {cpu_part/task.cpu} on node {destination_node}")
                 if all_parts_end_time is not None:
                     if end_time is None or end_time > all_parts_end_time:
                         all_parts_end_time = end_time
-                if self.use_penalty:
-                    penalty += cur_penalty
-                    if cur_penalty > 0.:
-                        LOG.debug(f"! added cur_penalty={cur_penalty} for not deploying task {task.task_id} "
-                                  f"fraction {cpu_part/task.cpu} on node {destination_node}")
-            if self.use_penalty:
-                assert(penalty == 0.)
+                constraints_details['slices'][destination_node] = slice_constraints_details  # not used anywhere so far
+            assert(all_slices_placed)
+            constraints_met = True
+            constraints_details['placed'] = constraints_met
         else:
             constraints_met = False
+            constraints_details['placed'] = constraints_met
             if self.use_penalty:
-                cur_penalty = self._resource_manager.penalty_cant_split()
-                penalty += cur_penalty
-                self._resource_manager.penalty_history.add_penalty(cur_time, cur_penalty)
-                self.penalty_history.append(penalty)
+                penalty = self.calculate_penalty(task, constraints_details)
                 LOG.debug(f"total penalty = {penalty}")
+                self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
+                self.penalty_history.append(penalty)
         reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met,
                                       task_finish_time=all_parts_end_time)
         task = self.get_next_task()

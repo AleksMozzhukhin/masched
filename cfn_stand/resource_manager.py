@@ -20,17 +20,6 @@ LOG = getLogger(__name__)
 TasksSchedule = dict[str, list[tuple[int, int]]]
 Path = list[GraphPathElement]
 
-# input will be by which fraction of node.max_memory the task would
-# overload its memory resource
-penalty_node_memory_overload = lambda x: x * 0.5
-
-penalty_path_unavailable = lambda: 0.2
-
-penalty_non_schedulable = lambda: 0.2
-
-penalty_cant_split = lambda: 0.2
-
-
 class TaskExecution(object):
     """
     Calculates how many cpu cycles of a task on a node were executed at any moment inside particular time interval.
@@ -543,17 +532,21 @@ class ResourceManager:
                                         bandwidth_to_take: Optional[int] = None,
                                         calculate_penalty: bool = True)\
             -> tuple[Optional[int], Optional[int], int,
-                     Optional[dict[str, TaskExecution]], Optional[TasksSchedule], Optional[float]]:
+                     Optional[dict[str, TaskExecution]], Optional[TasksSchedule], dict]:
         """
         This just constructs a schedule of task transfer and execution as data, doesn't schedule
         any events in event manager.
-        returns: arrival timestamp, finish timestamp (of execution), taken bandwidth of each link,
-                 task states (extended with new task), tasks schedule, penalty.
+        returns: arrival timestamp,
+                 finish timestamp (of execution),
+                 taken bandwidth of each link,
+                 task states (extended with new task),
+                 tasks schedule,
+                 details on meeting each constraint (more brief if calculate_penalty=False).
         bandwidth_fraction is which fraction of available bandwidth on the path the task would take
                            (ignored if bandwidth_to_take is specified).
         bandwidth_to_take (if specified) is how much bandwidth on the path the task would take.
         """
-        penalty = 0. if calculate_penalty else None
+        constraints_details = {}
 
         # calculating task arrival time on dst node
         available_bandwidth = self.calculate_available_bandwidth(path)
@@ -562,24 +555,25 @@ class ResourceManager:
         else:
             taken_bandwidth = bandwidth_to_take
         transfer_time = self.calculate_transfer_time(task, taken_bandwidth, path)
+        constraints_details['path_not_found'] = (transfer_time is None)
 
         if transfer_time is None:
             LOG.debug(f"CONSTRAINTS: path not found")
             if calculate_penalty:
-                penalty += penalty_path_unavailable()
                 arrival_time = cur_time
                 arrival_time_return = None
             else:
                 # no need to build task execution schedule
-                return None, None, 0, None, None, None
+                return None, None, 0, None, None, constraints_details
         else:
             arrival_time = cur_time + transfer_time
             arrival_time_return = arrival_time
 
         if arrival_time > task.start_time + task.max_response:
             LOG.debug(f'CONSTRAINTS: path does not allow the task to start on time')
+            constraints_details['non_schedulable'] = True
             if not calculate_penalty:
-                return arrival_time_return, None, taken_bandwidth, None, None, None
+                return arrival_time_return, None, taken_bandwidth, None, None, constraints_details
 
         # constructing schedule
         node_tasks = self.tasks_exec[task_dst]
@@ -597,13 +591,18 @@ class ResourceManager:
         #     for k, v in tasks_schedule.items():
         #         LOG.debug(f"task {k} schedule: {v}")
 
+        constraints_details['not_schedulable'] = not schedulable
+        if schedulable:
+            constraints_details['deadline_miss'] = 0
+
+        if calculate_penalty:
+            finish_time = tasks_schedule[task.task_id][-1][-1]
+            time_left = task.start_time + task.max_response - finish_time
+            constraints_details['deadline_miss'] = max(0, -time_left)
+
         if not schedulable:
             # deadline missed if we schedule this task
             LOG.debug(f"CONSTRAINTS: deadlines missed")
-            if calculate_penalty:
-                # finish_time = tasks_schedule[task.task_id][-1][-1]
-                # time_left = task.start_time + task.max_response - finish_time
-                penalty += penalty_non_schedulable()
             finish_time_return = None
         else:
             finish_time = tasks_schedule[task.task_id][-1][-1]
@@ -612,7 +611,8 @@ class ResourceManager:
         if arrival_time_return is None:
             finish_time_return = None
 
-        return arrival_time_return, finish_time_return, taken_bandwidth, node_tasks_extended, tasks_schedule, penalty
+        return arrival_time_return, finish_time_return, taken_bandwidth, node_tasks_extended,\
+               tasks_schedule, constraints_details
 
     def estimate_max_task_part(self, task: Task, task_dst: str, path: Optional[Path],
                                cur_time: int) -> float:
@@ -644,24 +644,23 @@ class ResourceManager:
                 fraction_numer += 1
         return max_fraction
 
-    def penalty_cant_split(self, *args) -> float:
-        return penalty_cant_split(*args)
-
     def deploy_task(self, cur_time, task: Task, task_dst: str, path: Optional[Path] = None,
                     bandwidth_fraction: float = 1.0,
                     bandwidth_to_take: Optional[int] = None,
                     calculate_penalty=True,
-                    deploy=True) -> tuple[bool, Optional[float], Optional[float], Optional[int], Optional[int]]:
+                    deploy=True) -> tuple[bool, dict, Optional[float], Optional[int], Optional[int]]:
         """
         Check if constraints for deploying task at node task_dst are met, and if true, deploy it.
-        return: bool whether constraints are met, penalty, max_fraction (if task.splittable and deploy = False),
-                available bandwidth on path before deploying, task finish time
-        Penalty measures how far it is from meeting constraints.
-        If deploy = True and calculate_penalty = True, calculated penalty is added to penalty history (self._penalty_hist).
-
-        If deploy = False, then deployment and isn't done.
-        If calculate_penalty = False, then penalty isn't calculated, and constraints are checked until first violation.
-        If task.splittable = False, max_fraction = None.
+        return: bool whether constraints are met,
+                details on meeting constraints (more brief if calculate_penalty=False),
+                max_fraction (if task.splittable and deploy = False),
+                available bandwidth on path before deploying,
+                task finish time
+        If deploy = False, then deployment isn't done.
+        If calculate_penalty = False, then constraints are checked until first violation, so there will be less
+           information in constraints_details.
+           (penalty ISN'T calculated in this function anymore though, the name of this parameter is outdated)
+        If task.splittable = False, then max_fraction = None.
         If task.splittable = True and deploy = False, then maximum fraction of task that meets the constraints is
         returned as max_fraction.
         If task.splittable = True and deploy = True, then input task's cpu and size are interpreted as a fraction
@@ -680,7 +679,8 @@ class ResourceManager:
                   f"memory = {self._global_graph.nodes[task_dst]['memory']} / "
                   f"{self._global_graph.nodes[task_dst]['max_memory']}")
 
-        penalty = 0. if calculate_penalty else None
+        constraints_details = {}
+        constraints_details['placed'] = False
         max_fraction = None
         available_bandwidth = None
         end_time = None
@@ -694,16 +694,15 @@ class ResourceManager:
         if memory_left < 0:
             constraints_met = False
             LOG.debug(f"CONSTRAINTS: overload by memory {-memory_left}")
-            if calculate_penalty:
-                penalty += penalty_node_memory_overload(
-                    max(-memory_left, 0) / self._global_graph.nodes[task_dst]['max_memory'])
+        constraints_details['memory_overload'] = max(0, -memory_left)
+        constraints_details['memory_overload_ratio'] = max(0, -memory_left) / self._global_graph.nodes[task_dst]['max_memory']
 
         if not constraints_met and not calculate_penalty:
             if deploy:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction, available_bandwidth, end_time
+            return constraints_met, constraints_details, max_fraction, available_bandwidth, end_time
 
         # scheduling transfer and execution intervals
         if not deploy and task.splittable:
@@ -714,15 +713,16 @@ class ResourceManager:
                 constraints_met = False
                 LOG.debug(f"CONSTRAINTS: max_fraction < 1.0")
         else:
+            # either task is non-splittable, or deploy=True (in the latter case we treat it as non-splittable as well,
+            # though we don't call this function with deploy=True for a splittable task anyway)
             transfer_end_time, end_time, taken_bandwidth, \
-                node_tasks_extended, tasks_schedule, penalty_inc = self.schedule_transfer_and_execution(
+                node_tasks_extended, tasks_schedule, constraints_details_add = self.schedule_transfer_and_execution(
                 task, task_dst, path, cur_time, bandwidth_fraction=bandwidth_fraction,
                 bandwidth_to_take=bandwidth_to_take, calculate_penalty=calculate_penalty)
             if transfer_end_time is None or end_time is None:
                 constraints_met = False
                 LOG.debug(f"CONSTRAINTS: no path or not schedulable")
-            if calculate_penalty:
-                penalty += penalty_inc
+            constraints_details.update(constraints_details_add)
             # LOG.debug(f"task {task.task_id} full schedule: {task.start_time}, {transfer_end_time}, {end_time}, "
             #           f"{task.start_time} + {task.max_response}")
 
@@ -731,7 +731,7 @@ class ResourceManager:
                 LOG.debug(f"DROPPING task {task.task_id}")
             if max_fraction is None:
                 max_fraction = 0.
-            return constraints_met, None, max_fraction, available_bandwidth, end_time
+            return constraints_met, constraints_details, max_fraction, available_bandwidth, end_time
 
         if not constraints_met and deploy:
             LOG.debug(f"DROPPING task {task.task_id}")
@@ -752,14 +752,10 @@ class ResourceManager:
             self._events.add(Event(cur_time, 'clear_node_resource', {'node': task_dst}))
             self.update_task_exec_states(task_dst, cur_time, node_tasks_extended)
             self.schedule_node_resources(task_dst, node_tasks_extended, tasks_schedule)
-
-        if not calculate_penalty:
-            penalty = None
-        else:
-            self._penalty_hist.add_penalty(cur_time, penalty)
+            constraints_details['placed'] = True
         if max_fraction is None:
             max_fraction = 0.
-        return constraints_met, penalty, max_fraction, available_bandwidth, end_time
+        return constraints_met, constraints_details, max_fraction, available_bandwidth, end_time
 
     def update_task_exec_states(self, node: str, cur_time: int,
                                 task_exec_states_extended: dict[str, TaskExecution]):

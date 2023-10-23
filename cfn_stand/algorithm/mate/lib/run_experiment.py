@@ -51,6 +51,8 @@ class Runner(object):
                 reward_computation=mate_config.reward_computation,
                 constraints=mate_config.constraints,
                 use_penalty=mate_config.penalty,
+                penalty_type=mate_config.penalty_type,
+                penalty_scaling=mate_config.penalty_scaling,
                 max_time_diff=mate_config.max_time_diff,
                 penalty_to_reward=bool(config.phi_calculator.penalty_calculation == 'reward'),
                 phi_calculation_moment=mate_config.phi_calculation_moment,

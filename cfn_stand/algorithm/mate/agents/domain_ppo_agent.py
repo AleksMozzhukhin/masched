@@ -776,7 +776,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 fractions = np.zeros(len(logits), dtype='float')
                 for domain_id in self.env.domain_ids:
                     domain_idx = self.env.get_domain_idx(domain_id)
-                    fractions[domain_idx] = forced_split[domain_id]
+                    fractions[domain_idx] = forced_split.get(domain_id, 0.)
                 # fractions = fractions / fractions.sum()
                 if drop_splittable_task:
                     fractions = None
