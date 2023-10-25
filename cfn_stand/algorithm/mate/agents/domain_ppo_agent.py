@@ -460,10 +460,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         avail_bw = None
         new_log_prob = d_log_prob
         new_action = d_action
-        for try_num in range(len(logits_numpy)):
-            new_action_numpy = new_action.numpy()  # chosen node idx
-            # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
-            if not task.splittable:
+        if not task.splittable:
+            for try_num in range(len(logits_numpy)):
+                new_action_numpy = new_action.numpy()  # chosen node idx
+                # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
                 if self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)[0]:
                     max_frac = 1.
                     break
@@ -476,11 +476,16 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     #  otherwise there will be less candidates and state will have less items which is not allowed
                     #  also unknown what to put as an action into history so algorithm can learn
                     #  for now just put the last node as an answer... (bad)
+                    if max_frac is None:
+                        max_frac = 0.
                     break
-            else:
-                required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ...
-                task_alt = get_task_fraction(task, required_frac)
-                task_alt.splittable = False
+        else:
+            required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ...
+            task_alt = get_task_fraction(task, required_frac)
+            task_alt.splittable = False
+            for try_num in range(len(logits_numpy)):
+                new_action_numpy = new_action.numpy()  # chosen node idx
+                # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
                 LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
                           f"meets constraints:")
                 if self.env.check_node_candidate_constraints(task_alt, new_action_numpy, domain_id,
@@ -493,6 +498,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     new_action, new_log_prob = self.choose_action(logits_numpy)
                 else:
                     # TODO for now put last node as answer... (bad)
+                    if max_frac is None:
+                        max_frac = 0.
                     break
         return new_action, new_log_prob, max_frac, avail_bw
 
