@@ -10,7 +10,7 @@ class PhiConfig(BaseModel):
     deviation_coef: float = 1
     use_cpu_in_deviation: bool = True
     use_memory_in_deviation: bool = True
-    penalty_calculation: str = 'phi'  # 'phi' or 'reward'
+    penalty_calculation: str = 'phi'  # 'phi', 'reward'
 
 
 class MateConfig(BaseModel):
@@ -18,11 +18,11 @@ class MateConfig(BaseModel):
     episodes: int
     gamma: float
     gae_lambda: float
-    reward: str
+    reward: str  # 'phi_decrement', 'phi', 'tasks', ...
     reward_computation: str
     constraints: str  # reward_penalty, zero_prob
     penalty: bool
-    penalty_type: str = 'if_placed' # 'if_placed', 'constraints', 'constraints_verbose', 'legacy'
+    penalty_type: str = 'if_placed'  # 'if_placed', 'constraints', 'constraints_verbose', 'legacy'
     penalty_scaling: float = 1.0
     mock_actor: bool = False
     max_part_estimation_steps: int
@@ -33,7 +33,7 @@ class MateConfig(BaseModel):
     max_time_diff: int = 0
     memory_to_state: bool = True
     cpu_to_state: bool = False
-    phi_calculation_moment: str = 'task_spawn'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
+    phi_calculation_moment: str = 'cur_tasks_finish'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
 
 class GreedyConfig(BaseModel):

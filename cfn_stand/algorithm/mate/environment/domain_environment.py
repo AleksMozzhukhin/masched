@@ -37,11 +37,12 @@ class BaseDomainEnvironment(object):
                  penalty_type='if_placed',
                  penalty_scaling=1.0,
                  max_time_diff=0,
+                 penalty_to_phi=True,
                  penalty_to_reward=False,
                  phi_calculation_moment='task_finish',
                  phi_final_interval='last_deadline'
                  ):
-        num_features = 2  # transfer time and execution finish time are mandatory
+        num_features = 0
         self.cpu_to_states = cpu_to_states
         if self.cpu_to_states:
             num_features += 1
@@ -53,6 +54,9 @@ class BaseDomainEnvironment(object):
 
         self.base_reward = base_reward
         self.reward_computation = reward_computation
+        if self.base_reward == "phi_decrement" and self.reward_computation != "value":
+            raise ValueError("""for reward='phi_decrement', reward_computation should be 'value'"""
+                             """ (the value of 'phi_decrement' already contains phi change)""")
 
         # self.constraints = constraints
         self.use_penalty = use_penalty
@@ -73,6 +77,7 @@ class BaseDomainEnvironment(object):
         # so we can calculate penalty based on all this information, if self.penalty_type suggests doing so).
 
         self.max_time_diff = max_time_diff
+        self.penalty_to_phi = penalty_to_phi
         self.penalty_to_reward = penalty_to_reward
         self.phi_calculation_moment = phi_calculation_moment
         self.phi_final_interval = phi_final_interval
@@ -195,7 +200,32 @@ class BaseDomainEnvironment(object):
         if task_placed:
             self.num_tasks_placed += 1
 
-        if self.base_reward == 'phi':
+        if self.base_reward == 'phi_decrement':
+            if self.phi_calculation_moment == 'task_finish':
+                res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
+                    self._resource_manager.perform_events_virtually(cur_time)
+                phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
+                                           cur_time, task_finish_time)
+                if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
+                phi_post_placing = self.phi(res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                                            cur_time, task_finish_time)
+            elif self.phi_calculation_moment == 'cur_tasks_finish':
+                res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
+                    self._resource_manager.perform_events_virtually(cur_time)
+                phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
+                                           cur_time, all_cur_tasks_end_new)
+                if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
+                phi_post_placing = self.phi(res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                                            cur_time, all_cur_tasks_end_new)
+            else:
+                raise ValueError("invalid phi_calculation_moment value for reward=phi_decrement option")
+            self.phi_history.append(phi_post_placing)
+            reward = phi_pre_placing - phi_post_placing
+            LOG.debug(f"PHI CHANGED BY: {-reward}")
+            return (-reward)
+        elif self.base_reward == 'phi':
             if self.phi_calculation_moment == 'task_spawn':
                 phi_timestamp = cur_time
                 if (self.max_time_diff > 0) and (phi_timestamp > self.max_time_diff):
@@ -280,7 +310,7 @@ class BaseDomainEnvironment(object):
         self._resource_manager.perform_events(last_time + 1)
         last_phi = self.phi(
                 self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
-        print(f'last phi = {last_phi}')
+        LOG.info(f'last phi = {last_phi:.4f}')
         self.phi_history.append(last_phi)
         self.tracker.add_value('tasks_placed', [self.num_tasks_placed])
         self.tracker.add_value('phi_values', self.phi_history)
@@ -382,6 +412,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
     def calculate_penalty(self, task: Task, constraints_details: dict) -> float:
         penalty = None
         constr = constraints_details
+        # LOG.debug(f"constraints details: {constr}")
         if self.penalty_type == 'if_placed':
             penalty_not_placed = lambda: 0.2
 
@@ -395,7 +426,6 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             if constr['placed']:
                 penalty = 0.
             else:
-                # LOG.debug(f"constraints details: {constr}")
                 if not task.splittable:
                     penalty = (constr['memory_overload'] > 0) \
                                   * penalty_memory_overload(constr['memory_overload_ratio']) + \
@@ -551,13 +581,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 transfer_time = task.max_response + 1  # TODO something better?
             max_frac = max_fractions[domain_id]
 
-            node_state = [
-                    int(transfer_time),
-                    int(self.all_end_times[chosen_node]),
-                    int(max_frac * 1000)
-            ]
-            node_utilization = self._resource_manager.resource_history._time_average(
-                    chosen_node, self.previous_time, task.start_time)
+            node_state = [int(max_frac * 1000)]
+            node_utilization = self.res_hist_extrapol_pre_placing._time_average(
+                chosen_node, task.start_time, self.all_cur_tasks_end)
             if self.memory_to_states:
                 # node_state.append(int(memory_fraction * 1000))
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
@@ -574,6 +600,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self._resource_manager.update_time_bounds(task)
             self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
             self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
+
+            # resource history extrapolation as if new tasks wouldn't spawn and current task wouldn't be placed
+            self.res_hist_extrapol_pre_placing, self.all_cur_tasks_end = \
+                self._resource_manager.perform_events_virtually(task.start_time)
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
@@ -585,12 +615,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             if transfer_time is None:
                 transfer_time = task.max_response + 1  # TODO something better?
 
-            node_state = [
-                    int(transfer_time),
-                    int(self.all_end_times[node])
-            ]
-            node_utilization = self._resource_manager.resource_history._time_average(
-                    node, self.previous_time, task.start_time)
+            node_state = []
+            node_utilization = self.res_hist_extrapol_pre_placing._time_average(
+                node, task.start_time, self.all_cur_tasks_end)
             if self.memory_to_states:
                 # node_state.append(int(memory_fraction * 1000))
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
@@ -612,7 +639,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             elif self.phi_final_interval == 'last_deadline':
                 last_time = self._resource_manager.latest_task_deadline
             last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
-            print(f'last penalty = {last_penalty}')
+            LOG.info(f'last penalty = {last_penalty:.4f}')
             self.penalty_history.append(last_penalty)
             self.tracker.add_value('penalties', self.penalty_history)
 

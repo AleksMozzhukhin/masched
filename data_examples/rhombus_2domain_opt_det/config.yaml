@@ -20,6 +20,7 @@ mate:
   gae_lambda: 0.95
   reward: tasks
   reward_computation: value
+  phi_calculation_moment: cur_tasks_finish
   constraints: zero_prob
   penalty: false
   penalty_type: if_placed
@@ -33,7 +34,6 @@ mate:
   max_time_diff: 0
   memory_to_state: true
   cpu_to_state: false
-  phi_calculation_moment: task_spawn
   phi_final_interval: last_deadline
 
 phi_calculator:

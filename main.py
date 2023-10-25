@@ -39,7 +39,7 @@ if __name__ == '__main__':
     Config.load_config(args.experiment_folder)
     config = Config.config()
 
-    folder_name = datetime.now().strftime('%H-%M-%S,%d-%m-%Y')
+    folder_name = datetime.now().strftime('%Y-%m-%d,%H-%M-%S')
     result_path = os.path.join(args.experiment_folder, args.name + '_' + folder_name)
     os.mkdir(result_path)
     shutil.copy(os.path.join(args.experiment_folder, 'config.yaml'), result_path)

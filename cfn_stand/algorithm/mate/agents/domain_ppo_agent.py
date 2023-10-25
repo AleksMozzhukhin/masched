@@ -528,6 +528,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             available_bandwidths = {}
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
+                LOG.debug(f"STATE (domain)    : {list(d_state)}")
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
@@ -546,6 +547,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 values[horizon_number] = d_value.numpy()[0]
 
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
+            LOG.debug(f"STATE (hypergraph): {list(d_state)}")
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
             if not task.splittable:
@@ -712,6 +714,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
             drop_splittable_task = False
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
+                LOG.debug(f"STATE (domain)    : {list(d_state)}")
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
                 d_action_numpy = d_action.numpy()
@@ -750,6 +753,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 values[horizon_number] = d_value.numpy()[0]
 
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
+            LOG.debug(f"STATE (hypergraph): {list(hg_state)}")
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             logits_numpy = logits.numpy()
             if not task.splittable:
