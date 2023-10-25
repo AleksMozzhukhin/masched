@@ -37,22 +37,23 @@ class GreedyAlgorithm(BaseAlgorithm):
         S = sum(topology.nodes[node]["max_memory"] for node in topology.nodes)
         return self._alpha * (c_used / C) + self._beta * (s_used / S)
 
-    def _place_task(self, task: Task, domain: str) -> Optional[str]:
+    def _place_task(
+        self, task: Task, domain: str, deploy_task_call: Callable, paths
+    ) -> Optional[str]:
         # Get the domain graph for the current domain
         domain_graph = self._resource_manager.get_domain_graph(domain)
-        machines = list(domain_graph.nodes)
+        LOG.debug("current task cpu req is %d", task.cpu)
+
+        # Sort the machines so that free machines are prioritized. They will be first because they have ["cpu"] of 0
+        free_machines = list(
+            sorted(domain_graph.nodes, key=lambda node: domain_graph.nodes[node]["cpu"])
+        )
 
         # Try to place the task on each machine in the domain
-        for machine in machines:
-            available_cpu = (
-                domain_graph.nodes[machine]["max_cpu"]
-                - domain_graph.nodes[machine]["cpu"]
-            )
-            available_memory = (
-                domain_graph.nodes[machine]["max_memory"]
-                - domain_graph.nodes[machine]["memory"]
-            )
-            if available_cpu >= task.cpu and available_memory >= task.memory:
+        for machine in free_machines:
+            if deploy_task_call(
+                task_dst=machine, path=paths.get(machine, None), deploy=False
+            )[0]:
                 # If the machine has enough resources, log the placement
                 LOG.debug(
                     "Task %s placed on machine %s in domain %s",
@@ -73,11 +74,9 @@ class GreedyAlgorithm(BaseAlgorithm):
     def step(
         self, topology: nx.MultiDiGraph, tasks: list[Task], iteration_num: int
     ) -> nx.MultiDiGraph:
-
-        iteration_path = os.path.join(self._experiment_dir, f'iteration{iteration_num}')
+        iteration_path = os.path.join(self._experiment_dir, f"iteration{iteration_num}")
         if not os.path.exists(iteration_path):
             os.makedirs(iteration_path)
-
 
         global_graph = self._resource_manager.get_global_graph()
         transit_graph = self._resource_manager.get_transit_graph()
@@ -102,21 +101,20 @@ class GreedyAlgorithm(BaseAlgorithm):
 
             for domain in sorted_domains:
                 # Try to place the task in the domain
-                machine = self._place_task(task, domain)
 
                 deploy_task_call = partial(
                     self._resource_manager.deploy_task,
                     task.start_time,
                     task,
-                    machine,
-                    path=paths.get(machine, None),
                     calculate_penalty=False,
                 )
 
-                if machine is not None and deploy_task_call(deploy=False)[0]:
+                machine = self._place_task(task, domain, deploy_task_call, paths)
+
+                if machine is not None:
                     # If the task can be placed, deploy the task
 
-                    deploy_task_call()
+                    deploy_task_call(task_dst=machine, path=paths.get(machine, None))
 
                     last_time = self._resource_manager.get_last_event_time()
                     # self._resource_manager.perform_events(last_time + 1)
