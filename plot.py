@@ -135,8 +135,8 @@ class ResultFolder:
         if max_episode:
             self._max_episode = max_episode
 
-        phi_values = [min(self._results[episode]) for episode in range(self._max_episode)]
-        # phi_values = [self._results[episode][-1] for episode in range(self._max_episode)]
+        # phi_values = [min(self._results[episode]) for episode in range(self._max_episode)]
+        phi_values = [self._results[episode][-1] for episode in range(self._max_episode)]
 
         averaged_values = []
         number_of_points = (len(phi_values) // plot_period)
