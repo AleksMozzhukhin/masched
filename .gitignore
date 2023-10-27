@@ -5,4 +5,5 @@ cfn_stand/algorithm/mate/checkpoints/
 cfn_stand/algorithm/mate/logs/
 # exclude result folders
 data_examples/*/*-*-*,*-*-*_*
+data_examples/*/*_*-*-*,*-*-*
 !.gitignore
