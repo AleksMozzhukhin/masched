@@ -1,5 +1,0 @@
-# calculated manually:
-# phi = alpha * 0.422 + beta * 0.2181666666666 + gamma * (0.046443 + 0.0120408958333333333)
-# alpha = 1.0, beta = 1.0, gamma = 1.0 =>
-# => phi = 0.6986505625
-# calculated on [0, 2000] interval, where 2000 is spawn time of the last task (phi isn't calculated any later than right after deploying the last task)

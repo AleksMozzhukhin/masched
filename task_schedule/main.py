@@ -5,6 +5,7 @@ import json
 from config import Config
 from data_structures import InputData
 from graph import Graph
+import os
 
 
 def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph):
@@ -67,31 +68,20 @@ def create_variables_to_combine_tasks(tasks, block_of_consecutive_tasks, num_of_
                 j += 1
     return block_of_consecutive_tasks, num_of_tasks_to_combine
 
-def distribute_bandwidth(tasks, graph, available_size, V, path):
-    tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
+def remove_nonconflicting_tasks(tasks, i, graph, path):
     for j in range(len(path)-1):
         cur_index = 0
         for num, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
-            if available_size < allocated:
-                cur_path = tasks[num]['path']
-                for k in range(len(cur_path)-1):
-                    for count, cur_task in enumerate(graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks']):
-                        if cur_task[0] == num and path[j] != cur_path[k]:
-                            graph.G[cur_path[k]][cur_path[k+1]][0]['free_bandwidth'] += cur_task[1] - available_size
-                            graph.G[cur_path[k]][cur_path[k+1]][0]['current_tasks'][count][1] = available_size
-
-                if tasks[i]['start_time'] > tasks[num]['start_time']:
-                    tasks[num]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[i]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0]-tasks[i]['start_time'])
-                else:
-                    tasks[num]['start_time'] -= (tasks[i]['directive_interval'][0] - tasks[num]['start_time'])*allocated/available_size - (tasks[i]['directive_interval'][0] - tasks[num]['start_time'])
-
-                graph.G[path[j]][path[j+1]][0]['current_tasks'][cur_index][1] = available_size
-                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated - available_size
+            if tasks[num]['start_time'] > tasks[i]['directive_interval'][0]:
+                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated
+                graph.G[path[j]][path[j+1]][0]['current_tasks'].pop(cur_index)
             cur_index += 1
 
-        graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
-        graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
-    return tasks, graph
+def min_available_size(graph, path):
+    free_bandwidth = []        
+    for j in range(len(path)-1):
+        free_bandwidth.append(graph.G[path[j]][path[j+1]][0]['free_bandwidth'])
+    return min(free_bandwidth)
 
 def shift_time(tasks):
     delta = 0
@@ -302,7 +292,6 @@ if __name__ == '__main__':
         if (Splittable):
             if tasks_combine_index > len(num_of_tasks_to_combine)-1:
                 start_node = random.choice(nodes)
-            # (tasks_combine_index == 0) or (len(combined_tasks[tasks_combine_index]) == 0 or 
             
             elif len(combined_tasks[tasks_combine_index]) == 0 and i % block_of_consecutive_tasks == 0:
                 domains_of_cur_destinations.clear()
@@ -337,40 +326,38 @@ if __name__ == '__main__':
         tasks[i]['splittable'] = False
 
         # allocating bandwidth
-        if (start_node != target_node):
+        if (start_node != target_node):      
             # removing tasks that can not conflict with the current one as they appear later
-            for j in range(len(path)-1):
-                cur_index = 0
-                for num, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
-                    if tasks[num]['start_time'] > tasks[i]['directive_interval'][0]:
-                        graph.G[path[j]][path[j+1]][0]['free_bandwidth'] += allocated
-                        graph.G[path[j]][path[j+1]][0]['current_tasks'].pop(cur_index)
-                    cur_index += 1
-
+            remove_nonconflicting_tasks(tasks, i, graph, path)
             # searching for the link on the route with the lowest bandwidth to allocate space on other links of the path
-            free_bandwidth = []
+            available_size = min_available_size(graph, path)
+
+            # when there is no available bandwidth for the current moment           
+            if available_size == 0:
+                start_times = []  # start times of the tasks that use links from the current path
+                for j in range(len(path)-1):
+                    cur_index = 0
+                    for num, allocated in graph.G[path[j]][path[j+1]][0]['current_tasks']:
+                        start_times.append(tasks[num]['start_time'])
+                earliest_start = min(start_times) - 1  # the earliest time when the tasks begin to use the links (and -1 to reset links)
+                
+                dir_duration = tasks[i]['directive_interval'][1] - tasks[i]['directive_interval'][0]
+                exec_duration = tasks[i]['execution_interval'][1] - tasks[i]['execution_interval'][0]
+
+                tasks[i]['execution_interval'][0] = tasks[i]['execution_interval'][0] - (tasks[i]['directive_interval'][0]-earliest_start)
+                tasks[i]['directive_interval'][0] = earliest_start
+                tasks[i]['directive_interval'][1] = tasks[i]['directive_interval'][0] + dir_duration
+                tasks[i]['execution_interval'][1] = tasks[i]['execution_interval'][0] + exec_duration
+
+                remove_nonconflicting_tasks(tasks, i, graph, path)
+                available_size = min_available_size(graph, path)
+
+            # start time and reserved bandwidth
+            tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
             for j in range(len(path)-1):
-                free_bandwidth.append(graph.G[path[j]][path[j+1]][0]['free_bandwidth'])
-            available_size = min(free_bandwidth)
-
-            # creating a new available_size for other tasks on the links, since the bandwidth has to be evenly distributed
-            if available_size < V:
-                bandwidth_parts = []
-                for j in range(len(path)-1):
-                    cur_bandwidth_part = graph.G[path[j]][path[j+1]][0]['bandwidth'] / (len(graph.G[path[j]][path[j+1]][0]['current_tasks'])+1)
-                    bandwidth_parts.append(cur_bandwidth_part)
-                available_size = min(bandwidth_parts)
-
-            # when there is enough bandwidth to transmit the entire task
-            if available_size >= V:
-                tasks[i]['start_time'] = tasks[i]['directive_interval'][0] - V / available_size
-                for j in range(len(path)-1):
-                    graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, V])  # [task number, V allocated]
-                    graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= V
-
-            # when it is necessary to distribute bandwidth between tasks
-            else:
-                tasks, graph = distribute_bandwidth(tasks, graph, available_size, V, path)               
+                graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
+                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
+                
         else:
             tasks[i]['start_time'] = tasks[i]['directive_interval'][0]
 
@@ -392,11 +379,23 @@ if __name__ == '__main__':
     new_tasks = sorted(new_tasks, key=lambda x: x['start_time'])
 
     # creating output files
-    filename_tasks = "tasks_" + args.experiment_folder[14:] + ".json"
-    filename_schedule = "schedule_" + args.experiment_folder[14:] + ".json"
+    filename_tasks = os.path.join(args.experiment_folder,
+                                  "tasks_" + os.path.normpath(args.experiment_folder).split(os.sep)[-1] + ".json")
+    filename_schedule = os.path.join(args.experiment_folder,
+                                     "schedule_" + os.path.normpath(args.experiment_folder).split(os.sep)[-1] + ".json")
 
     # writing tasks to json file
     write_tasks(filename_tasks, new_tasks)
-    
+
     # writing additional information about the schedule and parts of the combined tasks
     write_additional_information(filename_schedule, tasks)
+
+    # printing the actual cpu usage L and the number of tasks
+    used_cpu = sum(int(task['complexity']) for task in new_tasks)
+    all_cpu = sum(graph.G.nodes[str(first_topology_index+i)]['max_cpu'] for i in range(Num_of_nodes))
+    latest_time = max(task['directive_interval'][1] for task in new_tasks)
+    if latest_time < config.T:
+        latest_time = config.T    
+ 
+    print(f"Actual cpu usage L: {used_cpu/(all_cpu*latest_time)}")
+    print(f"{len(new_tasks)} tasks")
