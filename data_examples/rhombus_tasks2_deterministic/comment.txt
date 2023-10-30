@@ -1,5 +1,5 @@
 # calculated manually:
-# phi(0, 2000) = alpha * 0.422 + beta * 0.2181666666666 + gamma * (0.046443 + 0.0120408958333333333) + penalty
-# alpha = 1.0, beta = 1.0, gamma = 1.0, penalty = 0.4 for penalty_type='if_placed'
+# phi(0, 2000) = alpha * 0.1055 + beta * 0.062041666666666666 + gamma * (0.01161075 + 0.003898338541666666) + penalty
+# alpha = 1.0, beta = 1.0, gamma = 1.0, penalty (total) = 0.4 for penalty_type='if_placed'
 # (tasks '5' and '6' can't be scheduled on chosen nodes)
-# => phi(0, 2000) = 0.6986505625 + 0.4 = 1.0986505625
+# => phi(0, 2000) = 0.7322030208333333333 + 0.4 = 1.1322030208333333333

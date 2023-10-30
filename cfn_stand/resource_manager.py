@@ -695,9 +695,9 @@ class ResourceManager:
         # TODO implement behavior where occupied memory is sum of all tasks currently placed (even if not arrived yet)
         # and not finished on this node.
 
-        # memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
-        #         self._global_graph.nodes[task_dst]['memory'] + task.memory)
-        memory_left = self._global_graph.nodes[task_dst]['max_memory'] - task.memory
+        memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
+                self._global_graph.nodes[task_dst]['memory'] + task.memory)
+        # memory_left = self._global_graph.nodes[task_dst]['max_memory'] - task.memory
         constraints_met = True
         if memory_left < 0:
             constraints_met = False
@@ -767,7 +767,9 @@ class ResourceManager:
                       f"{self._global_graph.nodes[task_dst]['max_memory']} "
                       f"for some time within [{transfer_end_time}, {end_time}]")
             self.remove_node_schedule(task_dst, cur_time)
-            self._events.add(Event(cur_time, 'clear_node_resource', {'node': task_dst}))
+            self._events.add(Event(cur_time, 'clear_node_cpu', {'node': task_dst}))
+            self._events.add(Event(cur_time, 'reserve_node_resource',
+                                   {'node': task_dst, 'cpu': 0, 'memory': task.memory}))
             self.update_task_exec_states(task_dst, cur_time, node_tasks_extended)
             self.schedule_node_resources(task_dst, node_tasks_extended, tasks_schedule)
             constraints_details['placed'] = True
@@ -856,10 +858,10 @@ class ResourceManager:
                 LOG.debug(f"EVENT t={event.t}: reserve_node_resources({event.data['node']}, {event.data['cpu']}, "
                           f"{event.data['memory']})")
                 self.reserve_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
-            elif event.event_type == 'clear_node_resource':
+            elif event.event_type == 'clear_node_cpu':
                 node = event.data['node']
                 self.free_node_resources(
-                        event.t, node, self._global_graph.nodes[node]['cpu'], self._global_graph.nodes[node]['memory'])
+                        event.t, node, self._global_graph.nodes[node]['cpu'], 0)
             elif event.event_type == 'free_link':
                 LOG.debug(f"EVENT t={event.t}: free link ({event.data['link'].from_} -> {event.data['link'].to_})"
                           f"[{event.data['link'].index}] bandwidth {event.data['bandwidth']}")
@@ -875,7 +877,10 @@ class ResourceManager:
                     f"EVENT t={event.t}: finish task on {event.data['node']}, task {event.data['task_id']} "
                     f"(cpu_remained = "
                     f"{self.tasks_exec[event.data['node']][event.data['task_id']].cpu_remained_at(event.t)})")
+                self.free_node_resources(event.t, event.data['node'], event.data['cpu'], event.data['memory'])
                 self.tasks_exec[event.data['node']].pop(event.data['task_id'])
+            else:
+                raise ValueError("invalid event type: " + event.event_type)
             self._events.pop(0)
             # for node, node_data in self._global_graph.nodes(data=True):
             #     LOG.debug(f"\tnode {node}:, rsrc {node_data.get('cpu')}, {node_data.get('memory')}")
@@ -911,11 +916,12 @@ class ResourceManager:
                 new_memory = latest_resource['memory'] + event.data['memory']
                 virtual_res_hist.update_history(node, event.t, {'cpu': new_cpu,
                                                                 'memory': new_memory})
-            elif event.event_type == 'clear_node_resource':
+            elif event.event_type == 'clear_node_cpu':
                 t = event.t
                 node = event.data['node']
+                latest_resource = virtual_res_hist.get_latest_value(node)
                 virtual_res_hist.update_history(node, event.t, {'cpu': 0,
-                                                                'memory': 0})
+                                                                'memory': latest_resource['memory']})
         return virtual_res_hist, t
 
     def _reserve_link_reference(self, link: GraphPathElement, bandwidth: int) -> None:
@@ -1044,13 +1050,14 @@ class ResourceManager:
             assert(t1 >= task_state.arrival_time)
             memory = task.memory
             self._events.add(Event(t1, 'resume_task', {'node': node, 'task_id': task.task_id}))
-            self._events.add(Event(t1, 'reserve_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
-            self._events.add(Event(t2, 'free_node_resource', {'node': node, 'cpu': cpu, 'memory': memory}))
+            self._events.add(Event(t1, 'reserve_node_resource', {'node': node, 'cpu': cpu, 'memory': 0}))
+            self._events.add(Event(t2, 'free_node_resource', {'node': node, 'cpu': cpu, 'memory': 0}))
             if not last:
                 self._events.add(Event(t2, 'pause_task', {'node': node, 'task_id': task.task_id}))
                                                           # 'until': task_schedule[i+1][0]}))
             else:
-                self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id}))
+                self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id,
+                                                           'cpu': 0, 'memory': memory}))
             # LOG.debug(f"added event at t={t1}: +{cpu}, +{memory}")
             # LOG.debug(f"added event at t={t2}: -{cpu}, -{memory}")
 
