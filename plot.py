@@ -155,6 +155,76 @@ class ResultFolder:
         self._plot(averaged_values, 0, len(averaged_values) - 1, len(averaged_values),
                    f'episode batch ({plot_period} per batch)', f'{self._parameter_name}_averaged_full.png')
 
+def plot_multi(values_multi: list[list], legend: list[str], start: int, end: int, amount: int, x_name: str,
+               filename: str, folder_path: str):
+    plt.rcParams.update({'font.size': 22})
+    # plt.rc('xtick', labelsize=14)
+
+    np_linear = np.linspace(start, end, amount)
+    pixel = 1/plt.rcParams['figure.dpi']
+    figure, ax = plt.subplots(figsize=(1200*pixel, 800*pixel))
+    for values, label in zip(values_multi, legend):
+        np_values = np.array(values)
+        # print(f"shape: {np_values.shape} -- {label}")
+        ax.plot(np_linear, np_values, label=label)
+    ax.set_xlabel(x_name)
+    ax.legend(fontsize=9)
+    # plt.ylim(0.01, 0.25)
+    # plt.yticks([0.02, 0.022, 0.024, 0.026, ])
+    plt.savefig(os.path.join(folder_path, filename), bbox_inches='tight')
+    plt.close()
+
+def plot_average_and_full_multi(plot_period, folders, max_episode=None):
+    if max_episode is None:
+        max_episode = folders[0]._max_episode
+        assert(all(folder._max_episode == folders[0]._max_episode for folder in folders))
+
+    folder_path = folders[0]._folder_path
+    assert(all(folder._folder_path == folders[0]._folder_path for folder in folders))
+
+    values_multi = [[folder._results[episode][-1] for episode in range(max_episode)] for folder in folders]
+
+    averaged_values_multi = []
+    for values in values_multi:
+        averaged_values = []
+        number_of_points = (len(values) // plot_period)
+        if len(values) % plot_period != 0:
+            number_of_points += 1
+        averaged_values_multi.append(averaged_values)
+
+    for values, averaged_values in zip(values_multi, averaged_values_multi):
+        for i in range(number_of_points):
+            start = i * plot_period
+            end = min((i + 1) * plot_period, len(values))
+            averaged_values.append(sum(values[start:end]) / (end - start))
+
+    N = len(values_multi[0])
+    # print(f"lenghts: {[len(values) for values in values_multi]}")
+    assert(all(len(values) == len(values_multi[0]) for values in values_multi))
+
+    N_averaged = len(averaged_values_multi[0])
+    # print(f"lenghts: {[len(averaged_values) for averaged_values in averaged_values_multi]}")
+    assert(all(len(averaged_values) == len(averaged_values_multi[0]) for averaged_values in averaged_values_multi))
+
+    parameter_names = [folder._parameter_name for folder in folders]
+    parameter_names_str = ','.join(folder._parameter_name for folder in folders)
+
+    # for values, averaged_values, parameter_name in zip(values_multi, averaged_values_multi, parameter_names):
+    #     print(f"SHAPE: {np.array(values).shape}, {np.array(averaged_values).shape} -- {parameter_name}")
+
+    # full graph
+    plot_multi(values_multi, parameter_names, 0, N - 1, N,
+               x_name='episode',
+               filename=f'{parameter_names_str}_0-{N}.png',
+               folder_path=folder_path)
+
+    # averaged graph
+    plot_multi(averaged_values_multi, parameter_names, 0, N_averaged - 1, N_averaged,
+               x_name=f'episode batch ({plot_period} per batch)',
+               filename=f'{parameter_names_str}_averaged_full.png',
+               folder_path=folder_path)
+
+
 
 def K_experiment():
     result_path = input('Path to 1 iter result folder: ')
@@ -280,14 +350,24 @@ def normal_plot():
               '  Put xxx name here (for example phi_values of tasks_placed) to use these files to produce a graph'
               '  If empty, assumes phi_values')
         exit(1)
-    plot_period = int(sys.argv[1])
-    if len(sys.argv) == 3:
-        parameter_name = sys.argv[2]
+    result_path = None
+    argv = [] # argv without flags
+    for arg in sys.argv[1:]:
+        if arg.startswith('-'):
+            if arg == '-y':
+                result_path = '.'
+        else:
+            argv.append(arg)
+    plot_period = int(argv[0])
+    if len(argv) >= 2:
+        parameter_names = argv[1:]
     else:
-        parameter_name = 'phi_values'
-    result_path = input('Path to result folder: ')
-    folder = ResultFolder(result_path, parameter_name=parameter_name)
-    folder.plot_average_and_full(plot_period=plot_period, max_episode=None)
+        parameter_names = ['phi_values']
+    if result_path is None:
+        result_path = input('Path to result folder: ')
+    folders = [ResultFolder(result_path, parameter_name=parameter_name)
+               for parameter_name in parameter_names]
+    plot_average_and_full_multi(plot_period=plot_period, folders=folders, max_episode=None)
 
 
 if __name__ == '__main__':

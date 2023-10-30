@@ -571,7 +571,8 @@ class ResourceManager:
 
         if arrival_time > task.start_time + task.max_response:
             LOG.debug(f'CONSTRAINTS: path does not allow the task to start on time')
-            constraints_details['non_schedulable'] = True
+            constraints_details['not_schedulable'] = True
+            constraints_details['arrival_not_schedulable'] = True
             if not calculate_penalty:
                 return arrival_time_return, None, taken_bandwidth, None, None, constraints_details
 
@@ -688,12 +689,21 @@ class ResourceManager:
             available_bandwidth = self.calculate_available_bandwidth(path)
 
         # checking memory constraints
-        memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
-                    self._global_graph.nodes[task_dst]['memory'] + task.memory)
+        # In current implemented behavior, occupied memory on node is equal to memory of currently executing task,
+        # not regarding any other tasks placed on this node and not finished yet
+        # (i.e. waiting on node or transferring to node).
+        # TODO implement behavior where occupied memory is sum of all tasks currently placed (even if not arrived yet)
+        # and not finished on this node.
+
+        # memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
+        #         self._global_graph.nodes[task_dst]['memory'] + task.memory)
+        memory_left = self._global_graph.nodes[task_dst]['max_memory'] - task.memory
         constraints_met = True
         if memory_left < 0:
             constraints_met = False
             LOG.debug(f"CONSTRAINTS: overload by memory {-memory_left}")
+            # if deploy:
+            #     LOG.info(f"CONSTRAINTS task {task.task_id}: overload by memory {-memory_left}")
         constraints_details['memory_overload'] = max(0, -memory_left)
         constraints_details['memory_overload_ratio'] = max(0, -memory_left) / self._global_graph.nodes[task_dst]['max_memory']
 
@@ -722,6 +732,14 @@ class ResourceManager:
             if transfer_end_time is None or end_time is None:
                 constraints_met = False
                 LOG.debug(f"CONSTRAINTS: no path or not schedulable")
+                # if deploy:
+                #     if constraints_details_add.get('path_not_found', False):
+                #         LOG.info(f"CONSTRAINTS task {task.task_id}: no path")
+                #     if constraints_details_add.get('not_schedulable', False):
+                #         if constraints_details_add.get('arrival_not_schedulable', False):
+                #             LOG.info(f"CONSTRAINTS task {task.task_id}: not schedulable (arrival)")
+                #         else:
+                #             LOG.info(f"CONSTRAINTS task {task.task_id}: not schedulable")
             constraints_details.update(constraints_details_add)
             # LOG.debug(f"task {task.task_id} full schedule: {task.start_time}, {transfer_end_time}, {end_time}, "
             #           f"{task.start_time} + {task.max_response}")

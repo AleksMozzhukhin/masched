@@ -85,6 +85,7 @@ class BaseDomainEnvironment(object):
         self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
         self.phi_history = []
+        self.phi_components_history = [[] for i in range(4)] # cpu load, memory load, cpu deviation, memory deviation
         self.reward_history = []
         self.previous_time = 0
         self.num_tasks_placed = 0
@@ -208,8 +209,9 @@ class BaseDomainEnvironment(object):
                                            self.previous_time, task_finish_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
                     phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
-                phi_post_placing = self.phi(res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
-                                            self.previous_time, task_finish_time)
+                phi_post_placing, phi_vector_post_placing = self.phi(
+                    res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                    self.previous_time, task_finish_time, return_vector=True)
             elif self.phi_calculation_moment == 'cur_tasks_finish':
                 res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                     self._resource_manager.perform_events_virtually(cur_time)
@@ -219,30 +221,35 @@ class BaseDomainEnvironment(object):
                                            self.previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
                     phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
-                phi_post_placing = self.phi(res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
-                                            self.previous_time, end_phi_calc_time)
+                phi_post_placing, phi_vector_post_placing = self.phi(
+                    res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                    self.previous_time, end_phi_calc_time, return_vector=True)
             else:
                 raise ValueError("invalid phi_calculation_moment value for reward=phi_decrement option")
             self.phi_history.append(phi_post_placing)
+            for i in range(4):
+                self.phi_components_history[i].append(phi_vector_post_placing[i])
             reward = phi_pre_placing - phi_post_placing
             LOG.debug(f"PHI CHANGED BY: {reward}")
             return -reward
         elif self.base_reward == 'phi':
             if self.phi_calculation_moment == 'task_spawn':
                 phi_timestamp = cur_time
-                phi_value = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
-                                     self.previous_time, phi_timestamp)
+                phi_value, phi_vector = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
+                                     self.previous_time, phi_timestamp, return_vector=True)
             elif self.phi_calculation_moment == 'task_finish':
                 virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
                 phi_timestamp = task_finish_time
-                phi_value = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
-                                     self.previous_time, phi_timestamp)
+                phi_value, phi_vector = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
+                                                 self.previous_time, phi_timestamp, return_vector=True)
             elif self.phi_calculation_moment == 'cur_tasks_finish':
                 virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
                 phi_timestamp = last_timestamp
-                phi_value = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
-                                     self.previous_time, phi_timestamp)
+                phi_value, phi_vector = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
+                                                 self.previous_time, phi_timestamp, return_vector=True)
             self.phi_history.append(phi_value)
+            for i in range(4):
+                self.phi_components_history[i].append(phi_vector[i])
             return phi_value
         elif self.base_reward == 'tasks':
             if not last:
@@ -298,18 +305,27 @@ class BaseDomainEnvironment(object):
         elif self.phi_final_interval == 'last_deadline':
             last_time = self._resource_manager.latest_task_deadline
         self._resource_manager.perform_events(last_time + 1)
-        last_phi = self.phi(
-                self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
+        last_phi, last_phi_vector = self.phi(
+            self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time,
+            return_vector=True)
         LOG.info(f'last phi = {last_phi:.4f}')
         self.phi_history.append(last_phi)
+        for i in range(4):
+            self.phi_components_history[i].append(last_phi_vector[i])
         self.tracker.add_value('tasks_placed', [self.num_tasks_placed])
         self.tracker.add_value('phi_values', self.phi_history)
+        self.tracker.add_value('phi_load_cpu', self.phi_components_history[0])
+        self.tracker.add_value('phi_load_memory', self.phi_components_history[1])
+        self.tracker.add_value('phi_deviation_cpu', self.phi_components_history[2])
+        self.tracker.add_value('phi_deviation_memory', self.phi_components_history[3])
         self.tracker.add_value('rewards', self.reward_history)
 
     def end_episode(self):
         self._save_data()
         self.tracker.end_iteration()
         self.phi_history.clear()
+        for l in self.phi_components_history:
+            l.clear()
         self.reward_history.clear()
         self.previous_time = 0
         self.num_tasks_placed = 0
@@ -365,6 +381,14 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.all_end_times: dict[str, int] = {}
         self.chosen_node_history = []
         self.penalty_history = []
+
+        # integer indicating the reason why task failed to place:
+        # 0 - task placed successfully
+        # 1 - node memory overload
+        # 2 - path not found
+        # 3, -3 - task is not schedulable (-3 if task arrives at destination after the deadline)
+        # 4 - task is splittable and not placed
+        self.constraints_history = []
 
     def check_domain_candidate_constraints(self, task: Task, domain_index: int, chosen_nodes: dict[str, int]) -> bool:
         """
@@ -428,7 +452,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         elif self.penalty_type == 'legacy':
             penalty_memory_overload = lambda x: x * 0.5
             penalty_path_unavailable = lambda: 0.2
-            penalty_non_schedulable = lambda: 0.2
+            penalty_not_schedulable = lambda: 0.2
             penalty_cant_split = lambda: 0.2
 
             if constr['placed']:
@@ -441,13 +465,13 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                               constr['path_not_found'] \
                                   * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_non_schedulable()
+                                  * penalty_not_schedulable()
                 else:
                     penalty = penalty_cant_split()
         elif self.penalty_type == 'constraints':
             penalty_memory_overload = lambda: 0.2
             penalty_path_unavailable = lambda: 0.2
-            penalty_non_schedulable = lambda: 0.2
+            penalty_not_schedulable = lambda: 0.2
             penalty_cant_split = lambda: 0.4
 
             if constr['placed']:
@@ -460,7 +484,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                               constr['path_not_found'] \
                                   * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_non_schedulable()
+                                  * penalty_not_schedulable()
                 else:
                     penalty = penalty_cant_split()
         penalty *= self.penalty_scaling
@@ -483,6 +507,18 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             LOG.debug(f"total penalty = {penalty}")
             self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
             self.penalty_history.append(penalty)
+        if constraints_details['placed']:
+            constraints_brief = 0
+        elif constraints_details['memory_overload'] > 0:
+            constraints_brief = 1
+        elif constraints_details['path_not_found']:
+            constraints_brief = 2
+        elif constraints_details['not_schedulable']:
+            if constraints_details.get('arrival_not_schedulable', False):
+                constraints_brief = -3
+            else:
+                constraints_brief = 3
+        self.constraints_history.append(constraints_brief)
         self.chosen_node_history.append(destination_node)
 
         reward = self._compute_reward(cur_time, last=last, task_placed=task_placed,
@@ -546,14 +582,18 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             assert(all_slices_placed)
             constraints_met = True
             constraints_details['placed'] = constraints_met
+            constraints_brief = 0
         else:
             constraints_met = False
             constraints_details['placed'] = constraints_met
+            constraints_brief = 4
             if self.use_penalty:
                 penalty = self.calculate_penalty(task, constraints_details)
                 LOG.debug(f"total penalty = {penalty}")
                 self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
                 self.penalty_history.append(penalty)
+
+        self.constraints_history.append(constraints_brief)
         reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met,
                                       task_finish_time=all_parts_end_time)
         task = self.get_next_task()
@@ -632,6 +672,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
     def _save_data(self):
         super()._save_data()
         self.tracker.add_value('chosen_nodes', self.chosen_node_history)
+        self.tracker.add_value('constraints', self.constraints_history)
         if self.use_penalty:
             if self.phi_final_interval == 'last_finish':
                 last_time = self._resource_manager.get_last_event_time()
@@ -648,3 +689,4 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         super().end_episode()
         self.chosen_node_history.clear()
         self.penalty_history.clear()
+        self.constraints_history.clear()

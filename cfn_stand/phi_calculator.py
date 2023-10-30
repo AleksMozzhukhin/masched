@@ -73,7 +73,7 @@ class PhiCalculator:
 
     @classmethod
     def calculate_phi(cls, resource_history: ResourceHistory, penalty_history: PenaltyHistory,
-                      time_start: int, time_end: int) -> float:
+                      time_start: int, time_end: int, return_vector: bool = False):
         # calculate phi as it is in problem statement
         nodes = list(resource_history.nodes_capacity.keys())
         n_nodes = len(nodes)
@@ -105,12 +105,12 @@ class PhiCalculator:
             phi_value += coefs[rsrc] * nodes_usage_sum[rsrc]
 
         # calculating gamma*(...) part of phi value
-        nodes_deviance_sum = {'cpu': 0.0,
+        nodes_deviation_sum = {'cpu': 0.0,
                               'memory': 0.0}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
-            for rsrc in cls._resource_deviation_src:
-                nodes_deviance_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
+            for rsrc in ('cpu', 'memory'):
+                nodes_deviation_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
                                           - nodes_usage_sum[rsrc] / n_nodes, 2)
                 # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
                 #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
@@ -118,8 +118,8 @@ class PhiCalculator:
         for rsrc in cls._resource_deviation_src:
             # LOG.debug(f"phi({time_start}, {time_end}) += {cls._coef_deviations:.2f} * "
             #           f"[{' + '.join(debug_strings[rsrc])}]")
-            # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviance_sum[rsrc]:.4f}")
-            phi_value += cls._coef_deviations * nodes_deviance_sum[rsrc]
+            # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviation_sum[rsrc]:.4f}")
+            phi_value += cls._coef_deviations * nodes_deviation_sum[rsrc]
 
         # subtract all penalties on [time_start, time_end] from phi
         penalty = penalty_history.penalty_sum(time_start, time_end)
@@ -127,9 +127,14 @@ class PhiCalculator:
             phi_value += penalty
         LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")
         LOG.debug(f"PHI = {phi_value:.4f}")
+        phi_vector = (nodes_usage_sum['cpu'], nodes_usage_sum['memory'],
+                      nodes_deviation_sum['cpu'], nodes_deviation_sum['memory'], penalty)
         cls._horizons_phi_values.append(phi_value)
         cls._horizons_penalties.append(penalty)
-        return phi_value
+        if return_vector:
+            return phi_value, phi_vector
+        else:
+            return phi_value
 
     @classmethod
     def calculate_max_value(cls, topology: networkx.MultiDiGraph) -> float:

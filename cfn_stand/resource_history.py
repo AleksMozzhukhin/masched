@@ -49,13 +49,16 @@ class ResourceHistory:
         calculate average used resource for node on [time_start, time_end]
         (as integral, considering durations between recordings in resources history)
         """
-        average = {'cpu': 0.0, 'memory': 0.0}
-        if time_end == time_start:
-            return average
-        duration = 0
         _resources_hist = self._nodes_resources_hist.get(node) or deque()
         # LOG.debug(f"resources_hist at {node}: {_resources_hist}")
         assert(time_start >= _resources_hist[0][0])
+        if time_end == time_start:
+            for t, resources in _resources_hist:
+                if t >= time_start:
+                    break
+            return {k: float(v) for k, v in resources.items()}
+        average = {'cpu': 0.0, 'memory': 0.0}
+        duration = 0
         # debug_strings = {'cpu': [], 'memory': []}
         for i in range(len(_resources_hist)):
             t0, resources = _resources_hist[i]
