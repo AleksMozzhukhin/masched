@@ -22,7 +22,7 @@ class MateConfig(BaseModel):
     reward_computation: str
     constraints: str  # reward_penalty, zero_prob
     penalty: bool
-    penalty_type: str = 'if_placed'  # 'if_placed', 'constraints', 'constraints_verbose', 'legacy'
+    penalty_type: str = 'if_placed'  # 'if_placed', 'constraints', 'constraints_verbose', 'constraints_verbose_v2', 'legacy'
     penalty_scaling: float = 1.0
     mock_actor: bool = False
     max_part_estimation_steps: int

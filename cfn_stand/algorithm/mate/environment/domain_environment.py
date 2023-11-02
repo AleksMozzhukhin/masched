@@ -69,6 +69,8 @@ class BaseDomainEnvironment(object):
             self.penalty_verbose = True
         elif self.penalty_type == "constraints_verbose":
             self.penalty_verbose = True
+        elif self.penalty_type == "constraints_verbose_v2":
+            self.penalty_verbose = True
         elif self.penalty_type == "legacy":
             self.penalty_verbose = True
         # If penalty_verbose = False, checking constraints for placing task on a node is stopped after the first
@@ -198,6 +200,7 @@ class BaseDomainEnvironment(object):
 
     def compute_reward_measure(self, cur_time, task_placed=False, last=False,
                                task_finish_time: int = None):
+        # task_finish_time is not used now
         if task_placed:
             self.num_tasks_placed += 1
 
@@ -205,22 +208,22 @@ class BaseDomainEnvironment(object):
             if self.phi_calculation_moment == 'task_finish':
                 res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                     self._resource_manager.perform_events_virtually(cur_time)
+                end_phi_calc_time = self.phi_max_time
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
-                                           self.previous_time, task_finish_time)
+                                           self.previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
-                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
-                    self.previous_time, task_finish_time, return_vector=True)
+                    self.previous_time, end_phi_calc_time, return_vector=True)
             elif self.phi_calculation_moment == 'cur_tasks_finish':
                 res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                     self._resource_manager.perform_events_virtually(cur_time)
                 end_phi_calc_time = all_cur_tasks_end_new
-                # end_phi_calc_time = self.phi_max_time  # TODO which is better?
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
                                            self.previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
-                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1]
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
                     self.previous_time, end_phi_calc_time, return_vector=True)
@@ -308,7 +311,9 @@ class BaseDomainEnvironment(object):
         last_phi, last_phi_vector = self.phi(
             self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time,
             return_vector=True)
-        LOG.info(f'last phi = {last_phi:.4f}')
+        LOG.info(f'last phi = {last_phi:.4f}    (cpu load = {last_phi_vector[0]:.4f}, '
+                 f'mem load = {last_phi_vector[1]:.6f}, cpu dev = {last_phi_vector[2]:.6f}, '
+                 f'mem dev = {last_phi_vector[3]:.4f}, penalty (unscaled) = {last_phi_vector[4]:.4f})')
         self.phi_history.append(last_phi)
         for i in range(4):
             self.phi_components_history[i].append(last_phi_vector[i])
@@ -487,7 +492,27 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                                   * penalty_not_schedulable()
                 else:
                     penalty = penalty_cant_split()
-        penalty *= self.penalty_scaling
+        elif self.penalty_type == 'constraints_verbose_v2':
+            penalty_not_placed = lambda: 0.2 / 2
+            penalty_memory_overload = lambda x: x * 0.3 / 2
+            penalty_path_unavailable = lambda: 0.2 / 2
+            penalty_deadline_miss = lambda x: x * 0.3 / 2
+            penalty_cant_split = lambda: 0.4 / 2
+
+            if constr['placed']:
+                penalty = 0.
+            else:
+                if not task.splittable:
+                    penalty = penalty_not_placed() + \
+                              (constr['memory_overload'] > 0) \
+                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              constr['path_not_found'] \
+                                  * penalty_path_unavailable() + \
+                              constr['not_schedulable'] \
+                                  * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
+                else:
+                    penalty = penalty_not_placed() + \
+                              penalty_cant_split()
         return penalty
 
     def step(self, action_value: int, chosen_nodes: dict[str, int], task: Task, last: bool = False):
@@ -681,9 +706,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             elif self.phi_final_interval == 'last_deadline':
                 last_time = self._resource_manager.latest_task_deadline
             last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
-            LOG.info(f'last penalty = {last_penalty:.4f}')
+            LOG.info(f'last penalty = {last_penalty * self.penalty_scaling:.4f}')
             self.penalty_history.append(last_penalty)
-            self.tracker.add_value('penalties', self.penalty_history)
+            self.tracker.add_value('penalties_unscaled', self.penalty_history)
+            self.tracker.add_value('penalties', [x * self.penalty_scaling for x in self.penalty_history])
 
     def end_episode(self):
         super().end_episode()

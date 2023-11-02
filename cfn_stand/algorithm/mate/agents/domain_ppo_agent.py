@@ -31,7 +31,7 @@ class BaseDomainPPOAgent(object):
                  env: BaseDomainEnvironment,
                  message_iterations,
                  plot_period=1000,
-                 clip_param=0.25,
+                 clip_param=0.12,
                  critic_loss_factor=0.5,
                  entropy_loss_factor=0.001,
                  normalize_advantages=True,

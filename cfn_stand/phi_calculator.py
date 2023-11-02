@@ -41,6 +41,7 @@ class PhiCalculator:
             cls._resource_deviation_src.append('memory')
         if phi_config.penalty_calculation == 'phi':
             cls._use_penalty = True
+        cls._coef_penalty = config.mate.penalty_scaling
 
     @classmethod
     def set_plot_folder(cls, path: str) -> None:
@@ -124,13 +125,13 @@ class PhiCalculator:
         # subtract all penalties on [time_start, time_end] from phi
         penalty = penalty_history.penalty_sum(time_start, time_end)
         if cls._use_penalty:
-            phi_value += penalty
+            phi_value += penalty * cls._coef_penalty
         LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")
         LOG.debug(f"PHI = {phi_value:.4f}")
         phi_vector = (nodes_usage_sum['cpu'], nodes_usage_sum['memory'],
                       nodes_deviation_sum['cpu'], nodes_deviation_sum['memory'], penalty)
         cls._horizons_phi_values.append(phi_value)
-        cls._horizons_penalties.append(penalty)
+        cls._horizons_penalties.append(penalty * cls._coef_penalty)
         if return_vector:
             return phi_value, phi_vector
         else:
