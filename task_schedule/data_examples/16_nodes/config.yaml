@@ -7,6 +7,7 @@ V_max: 7500000
 G: 1.5
 Splittable: false
 M: 0.7
+M_var: 10
 Parts: 2
 Fraction: 0.2
 Forced_destination: true

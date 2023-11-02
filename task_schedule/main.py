@@ -2,6 +2,7 @@ import argparse
 import random
 import math
 import json
+from collections import defaultdict
 from config import Config
 from data_structures import InputData
 from graph import Graph
@@ -34,7 +35,11 @@ def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, grap
             execution_interval = [schedule[i][j], (schedule[i][j+1]-schedule[i][j])*L[i] + schedule[i][j]]  # [start, end]
             execution_duration = execution_interval[1]-execution_interval[0]
             complexity = execution_duration*graph.G.nodes[str(first_topology_index+i)]['max_cpu']
-            memory = graph.G.nodes[str(first_topology_index+i)]['max_memory'] * config.M 
+
+            # value in [min(1, config.M_var), max(1, config.M_var)] interval.
+            # these memory values will be re-scaled properly later
+            memory = math.exp(random.uniform(0, math.log(config.M_var)))
+
             difference = (execution_duration*G-execution_duration) / 2  # placing directive_interval in the middle of execution_interval
             directive_interval = [execution_interval[0]-difference, execution_interval[1]+difference]  # [start, end]
 
@@ -366,7 +371,45 @@ if __name__ == '__main__':
 
     # rounding the times to int
     tasks = round_time(tasks)
-    
+
+    # Changing task memory requirements so that each node's memory is always utilized by no more than M
+
+    # History of node's memory load in format [t, memory_increment_value]
+    # (here 'usage' means memory load, a value in [0, max_memory of the node])
+    nodes_memory_load_deltas = defaultdict(list)
+    node_tasks = defaultdict(list)
+    for task in tasks:
+        start_time = int(task['start_time'])
+        finish_time = int(task['execution_interval'][1])
+        node = str(task['forced_dst_node'])
+        node_tasks[node].append(task)
+        memory = task['memory']
+
+        nodes_memory_load_deltas[node].append((start_time, 1, memory))
+        nodes_memory_load_deltas[node].append((finish_time, 0, -memory))
+
+    # nodes_max_memory_load = {}
+    for node, node_memory_load_deltas in nodes_memory_load_deltas.items():
+        # Sort memory changing events so that all decrements within the same timestamp occur before all increments
+        node_memory_load_deltas = sorted(node_memory_load_deltas, key=lambda x: (x[0], x[1]))
+        nodes_memory_load_deltas[node] = node_memory_load_deltas
+        max_memory_load = 0
+        cur_memory_load = 0
+        for t, _, delta in node_memory_load_deltas:
+            # calculating memory load on node
+            cur_memory_load += delta
+            if cur_memory_load > max_memory_load:
+                max_memory_load = cur_memory_load
+        # nodes_max_memory_load[node] = max_memory_load
+
+        # Rescale memory requirements of all tasks placed on this node by a factor, so that
+        # max_memory_load * factor = config.M * graph.G.nodes[node]['max_memory'].
+        # So max memory usage of each node (on the whole time interval)
+        # would be config.M * graph.G.nodes[node]['max_memory'].
+        factor = config.M * graph.G.nodes[node]['max_memory'] / max_memory_load
+        for task in node_tasks[node]:
+            task['memory'] = task['memory'] * factor
+
     # combining tasks if they are splittable
     new_tasks = []  
     if (Splittable): 
@@ -397,5 +440,5 @@ if __name__ == '__main__':
     if latest_time < config.T:
         latest_time = config.T    
  
-    print(f"Actual cpu usage L: {used_cpu/(all_cpu*latest_time)}")
+    print(f"Actual cpu usage (L): {used_cpu/(all_cpu*latest_time):.4f}")
     print(f"{len(new_tasks)} tasks")

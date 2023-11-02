@@ -7,14 +7,16 @@ from pydantic import BaseModel, PositiveInt
 class YamlConfig(BaseModel):
     T: int  # time duration of the schedule
     L: float  # cpu usage
+    M: float  # max memory usage of a node
     C_min: int  # minimum tasks' duration
     C_max: int  # maximum tasks' duration
     V_min: int  # minimum tasks' volume for transmission
     V_max: int  # maximum tasks' volume for transmission
-    G: float  # tasks' degree
+    G: float  # freedom degree of directive interval
     Splittable: bool  # add splittable tasks
-    M: float  # memory usage
-    Parts: int  # how many parts can the task be splitted into 
+    M_var: float  # memory of each task is initially generated in [x, x*M_var] interval,
+                  # then scaled to fit under M * node['max_memory'] memory of target node
+    Parts: int  # how many parts can the task be split into
     Fraction: float  # fraction of tasks to combine
                    # if Fraction = 0.5, then half of the tasks will be combined
     Forced_destination: bool
