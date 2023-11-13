@@ -160,8 +160,20 @@ class BaseDomainEnvironment(object):
     def weights_to_fractions(self, weights_numpy: np.ndarray, max_fractions_dict: dict[str, float]):
         min_fraction_thres = 0.05  # TODO configurable ?
         fractions = weights_numpy / weights_numpy.sum()
-        fractions[fractions <= min_fraction_thres] = 0
-        fractions = fractions / fractions.sum()
+
+        # set random half of non-zero elements under threshold to zero,
+        # rescale fractions and repeat while there are such elements
+        if len(fractions) > 1:
+            for i in range(int(np.log2(len(fractions)))+1):
+                fractions_under_thres = np.bitwise_and(fractions <= min_fraction_thres, fractions > 0)
+                if not fractions_under_thres.any():
+                    break
+                where = np.where(fractions_under_thres)[0]
+                n_select = -(len(where) // -2) # ceil(len(where) / 2)
+                fractions[np.random.choice(where, n_select, replace=False)] = 0
+                fractions = fractions / fractions.sum()
+                # LOG.info(f"fractions updated: {fractions}")
+            assert(not np.bitwise_and(fractions <= min_fraction_thres, fractions > 0).any()) # DEBUG
 
         # convert max_fractions_dict to list with same indices of domains
         # as in weights_numpy and self._resource_manager.domain_sequence
