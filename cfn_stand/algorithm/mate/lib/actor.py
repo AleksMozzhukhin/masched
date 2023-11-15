@@ -146,7 +146,7 @@ class DomainActor(keras.Model):
         self.kernel_regularizer = None
 
         self.n_nodes = len([i for i in graph.nodes if i != 'graph_data'])
-        self.input_size = 5 + self.n_nodes * self.num_features
+        self.input_size = 4 + self.n_nodes * self.num_features
         self.define_network()
 
     def define_network(self):

@@ -4,6 +4,8 @@ import os
 import gin.tf
 import networkx
 import tensorflow as tf
+import random
+import numpy as np
 from networkx import diameter as graph_diameter
 
 from cfn_stand.algorithm.mate.agents.domain_ppo_agent import IndependentPPOAgent, MockPPOAgent
@@ -26,6 +28,17 @@ class Runner(object):
                  base_dir='cfn_stand/algorithm/mate/logs',
                  checkpoint_dir='cfn_stand/algorithm/mate/checkpoints',
                  save_checkpoints=True):
+
+        # Uncomment these to make the experiment deterministic
+        # seed = 1437
+        # os.environ['PYTHONHASHSEED'] = str(seed)
+        # random.seed(seed)
+        # tf.random.set_seed(seed)
+        # np.random.seed(seed)
+        # os.environ['TF_DETERMINISTIC_OPS'] = '1'
+        # os.environ['TF_CUDNN_DETERMINISTIC'] = '1'
+        # tf.config.threading.set_inter_op_parallelism_threads(1)
+        # tf.config.threading.set_intra_op_parallelism_threads(1)
 
         config = Config.config()
         mate_config = config.mate
@@ -59,7 +72,11 @@ class Runner(object):
                 phi_calculation_moment=mate_config.phi_calculation_moment,
                 phi_final_interval=mate_config.phi_final_interval,
                 memory_to_states=mate_config.memory_to_state,
-                cpu_to_states=mate_config.cpu_to_state
+                cpu_to_states=mate_config.cpu_to_state,
+                # THE REST ARE EXPERIMENTAL
+                task_cpu_scaling_coef=1000,
+                hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
+                use_less_memory=False
         )
         self.mock_actor = mate_config.mock_actor
         if not self.mock_actor:
@@ -76,7 +93,14 @@ class Runner(object):
                     gamma=mate_config.gamma,
                     gae_lambda=mate_config.gae_lambda,
                     greedy_eplison=mate_config.greedy_epsilon,
-                    save_checkpoints=save_checkpoints
+                    save_checkpoints=save_checkpoints,
+                    # THE REST ARE EXPERIMENTAL
+                    clip_param=0.12,
+                    epsilon_decrease_period=5,
+                    epsilon_decrease_value=0,
+                    hg_use_greedy=False,
+                    batch_size=25,
+                    partial_history_size=0
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm

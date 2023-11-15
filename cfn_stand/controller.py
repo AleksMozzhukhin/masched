@@ -56,5 +56,7 @@ class ExperimentController:
         elif self.phi_final_interval == 'last_deadline':
             last_time = self.resource_manager.latest_task_deadline
         self.resource_manager.perform_events(last_time + 1)
+        penalty = self.resource_manager.penalty_history.penalty_sum(0, last_time)
         phi = self.phi(self.resource_manager.resource_history, self.resource_manager.penalty_history, 0, last_time)
         LOG.info(f'Phi value for whole schedule: {phi}')
+        LOG.info(f'Penalty value for whole schedule: {penalty}')

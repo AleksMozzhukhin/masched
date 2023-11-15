@@ -40,7 +40,11 @@ class BaseDomainEnvironment(object):
                  penalty_to_phi=True,
                  penalty_to_reward=False,
                  phi_calculation_moment='task_finish',
-                 phi_final_interval='last_deadline'
+                 phi_final_interval='last_deadline',
+                 # THE REST ARE EXPERIMENTAL
+                 task_cpu_scaling_coef=1000,
+                 hg_greedy_heuristic='min_load',  # 'task_end' or 'min_load'
+                 use_less_memory=False
                  ):
         num_features = 0
         self.cpu_to_states = cpu_to_states
@@ -94,6 +98,22 @@ class BaseDomainEnvironment(object):
         self.phi = phi_func
         self.current_tasks: list[Task] = []
         self.task_iter = self.task_sequence()
+
+        # EXPERIMENTAL
+        # probabilities of actions seem to be more adequate if this is added
+        # maybe because task.cpu is a very big number, while other numbers are usually smaller
+        # value of 1000 seems to be good for dataset generated with task lengths set to [100;500] (uniformly chosen)
+        self.task_cpu_scaling_coef = task_cpu_scaling_coef
+        # which heuristic to use if choosing node candidate in a greedy way
+        # task_end - chooses node which can finish task as early as possible
+        #   good if minimizing total amount of used resources
+        # min_load - chooses node which currently has minimum load
+        #   good if minimizing deviation from average of used resources
+        self.hg_greedy_heuristic = hg_greedy_heuristic
+        # save less data about experiment
+        # phi components, rewards, penalties and constraints are not saved if this is set to True
+        #   (use it if experiment crashes because of insufficient memory)
+        self.use_less_memory = use_less_memory
 
     def task_sequence(self) -> Generator[Task, None, None]:
         for task in self.current_tasks:
@@ -331,11 +351,12 @@ class BaseDomainEnvironment(object):
             self.phi_components_history[i].append(last_phi_vector[i])
         self.tracker.add_value('tasks_placed', [self.num_tasks_placed])
         self.tracker.add_value('phi_values', self.phi_history)
-        self.tracker.add_value('phi_load_cpu', self.phi_components_history[0])
-        self.tracker.add_value('phi_load_memory', self.phi_components_history[1])
-        self.tracker.add_value('phi_deviation_cpu', self.phi_components_history[2])
-        self.tracker.add_value('phi_deviation_memory', self.phi_components_history[3])
-        self.tracker.add_value('rewards', self.reward_history)
+        if not self.use_less_memory:
+            self.tracker.add_value('phi_load_cpu', self.phi_components_history[0])
+            self.tracker.add_value('phi_load_memory', self.phi_components_history[1])
+            self.tracker.add_value('phi_deviation_cpu', self.phi_components_history[2])
+            self.tracker.add_value('phi_deviation_memory', self.phi_components_history[3])
+            self.tracker.add_value('rewards', self.reward_history)
 
     def end_episode(self):
         self._save_data()
@@ -406,6 +427,41 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         # 3, -3 - task is not schedulable (-3 if task arrives at destination after the deadline)
         # 4 - task is splittable and not placed
         self.constraints_history = []
+
+    def choose_domain_candidate_greedy(self, chosen_nodes: dict[str, int]):
+        if self.hg_greedy_heuristic == 'min_load':
+            return self.choose_domain_candidate_greedy_min_load(chosen_nodes)
+        elif self.hg_greedy_heuristic == 'task_end':
+            return self.choose_domain_candidate_greedy_task_end_time(chosen_nodes)
+        else:
+            raise Exception('hg_greedy_heuristic must be "min_load" or "task_end"')
+
+    def choose_domain_candidate_greedy_task_end_time(self, chosen_nodes: dict[str, int]):
+        chosen_domain_index = None
+        min_time = None
+        for domain_id, node_index in chosen_nodes.items():
+            destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            end_time = self.all_end_times[destination_node]
+            if chosen_domain_index is None or end_time < min_time:
+                min_time = end_time
+                chosen_domain_index = self._resource_manager.domain_sequence.index(domain_id)
+        return chosen_domain_index
+
+    def choose_domain_candidate_greedy_min_load(self, chosen_nodes: dict[str, int]):
+        chosen_domain_index = None
+        min_load = 0
+        for domain_id, node_index in chosen_nodes.items():
+            destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            domain_graph = self._resource_manager.get_domain_graph(domain_id)
+            node_data = domain_graph.nodes[destination_node]
+            node_utilization = self.res_hist_extrapol_pre_placing._time_average(
+                    destination_node, self.previous_time, self.phi_max_time)
+
+            load = (node_utilization['cpu'] / node_data ['max_cpu']) + (node_utilization['memory'] / node_data['max_memory'])
+            if chosen_domain_index is None or load < min_load:
+                min_load = load
+                chosen_domain_index = self._resource_manager.domain_sequence.index(domain_id)
+        return chosen_domain_index
 
     def check_domain_candidate_constraints(self, task: Task, domain_index: int, chosen_nodes: dict[str, int]) -> bool:
         """
@@ -637,7 +693,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return reward, task
 
     def get_hg_state(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
-        hg_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
+        hg_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         for domain_id in self._resource_manager.domain_sequence:
             domain_graph = self._resource_manager.get_domain_graph(domain_id)
             chosen_node_index = chosen_nodes[domain_id]
@@ -685,7 +741,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
-        domain_state = [task.start_time, task.max_response, task.size, task.cpu, task.memory]
+        domain_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         domain_graph = self._resource_manager.get_domain_graph(domain_id)
         for node in self._resource_manager.domain_node_sequence(domain_id):
             node_data = domain_graph.nodes[node]
@@ -709,7 +765,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
     def _save_data(self):
         super()._save_data()
         self.tracker.add_value('chosen_nodes', self.chosen_node_history)
-        self.tracker.add_value('constraints', self.constraints_history)
+        if not self.use_less_memory:
+            self.tracker.add_value('constraints', self.constraints_history)
+
         if self.use_penalty:
             if self.phi_final_interval == 'last_finish':
                 last_time = self._resource_manager.get_last_event_time()
@@ -720,8 +778,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
             LOG.info(f'last penalty = {last_penalty * self.penalty_scaling:.4f}')
             self.penalty_history.append(last_penalty)
-            self.tracker.add_value('penalties_unscaled', self.penalty_history)
-            self.tracker.add_value('penalties', [x * self.penalty_scaling for x in self.penalty_history])
+            if not self.use_less_memory:
+                self.tracker.add_value('penalties_unscaled', self.penalty_history)
+                self.tracker.add_value('penalties', [x * self.penalty_scaling for x in self.penalty_history])
 
     def end_episode(self):
         super().end_episode()

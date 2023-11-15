@@ -31,14 +31,12 @@ class BaseDomainPPOAgent(object):
                  env: BaseDomainEnvironment,
                  message_iterations,
                  plot_period=1000,
-                 clip_param=0.12,
                  critic_loss_factor=0.5,
                  entropy_loss_factor=0.001,
                  normalize_advantages=True,
                  max_grad_norm=1.0,
                  gamma=0.99,
                  gae_lambda=0.95,
-                 batch_size=25,
                  epochs=3,
                  eval_period=150,
                  optimizer=tf.keras.optimizers.legacy.Adam(  # for tensorflow<2.11 remove legacy!
@@ -48,14 +46,23 @@ class BaseDomainPPOAgent(object):
                  base_dir='logs',
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
-                 greedy_eplison=1):
+                 greedy_eplison=1,
+                 # THE REST ARE EXPERIMENTAL
+                 clip_param=0.12,
+                 epsilon_decrease_period=5,
+                 epsilon_decrease_value=0,
+                 hg_use_greedy=False,
+                 batch_size=25,
+                 partial_history_size=0
+                 ):
 
         self.env = env
-        self.clip_param = clip_param
 
         self.number_of_domains = self.env.number_of_domains()
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
+        # decayed_lr = tf.keras.optimizers.schedules.ExponentialDecay(0.03, 30, 0.96, staircase=True)
+        # optimizer = tf.keras.optimizers.legacy.Adam(learning_rate=decayed_lr, beta_1=0.9, epsilon=0.00001)
         self.optimizer = optimizer
         self.critic_loss_factor = critic_loss_factor
         self.entropy_loss_factor = entropy_loss_factor
@@ -65,7 +72,6 @@ class BaseDomainPPOAgent(object):
         self.gamma = gamma
         self.gae_lambda = gae_lambda
         self.epochs = epochs
-        self.batch_size = batch_size
         self.eval_period = eval_period
         self.base_dir = base_dir
         self.checkpoint_dir = checkpoint_dir
@@ -74,6 +80,39 @@ class BaseDomainPPOAgent(object):
         self.eps = greedy_eplison
         self.plot_period = plot_period
         self.tracker = HistoryTracker()
+
+        # EXPERIMENTAL
+        # how often to decrease epsilon (number of episodes)
+        self.epsilon_decrease_period = epsilon_decrease_period
+        # by how much to decrease epsilon in each period
+        # epsilon varies from starting value in config (mate.greedy_epsilon) to 0, so set these two values accordingly
+        self.epsilon_decrease_value = epsilon_decrease_value
+
+        # if true, node candidates will be chosen by greedy algorithm
+        # heuristic is controlled by environment's 'hg_greedy_heuristic' parameter
+        self.hg_use_greedy = hg_use_greedy
+
+        # PPO learns by taking a random sample (batch) of actions-rewards from the whole episode
+        #   and feeding them to gradient calculation algorithm
+        # this parameter controls the size of this batch
+        self.batch_size = batch_size
+        # if set to positive value, general advantage estimation and PPO learning
+        #   happen on action-reward history of the given size
+        # this is different from batch size in a sense that batches are taken from the history,
+        #   and this parameter controls the size of the history
+        # for example (very simplified):
+        #   batch_size = 25, partial_history_size = 100, number of tasks = 1000:
+        #       PPO will learn 10 times, each time it will be on the history of 100 actions,
+        #           during learning it will take random batches of 25 from these 100 actions
+        #   batch_size = 50, partial_history_size = 0, number of tasks = 500:
+        #       PPO will learn 1 time on the whole history of 500 actions
+        #           during learning it will take random batches of 50 from these 500 actions
+        # this was introduced because on very long lists of tasks it is unknown if small batch size is adequate
+        self.partial_history_size = partial_history_size
+        # PPO limits how large changes to model can be
+        #   this is kinda like percentage of how different new NN weights can be from old ones
+        self.clip_param = clip_param
+
         self.set_experiment_identifier(False)
 
     def set_checkpoint_dir(self, checkpoint_dir):
@@ -102,7 +141,7 @@ class BaseDomainPPOAgent(object):
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
-    def gae_estimation(self, rewards, values, last_value):
+    def _calc_gae(self, rewards, values, last_value):
         last_gae_lambda = 0
         advantages = np.zeros_like(values, dtype=np.float32)
         n_horizons = len(rewards)
@@ -117,6 +156,22 @@ class BaseDomainPPOAgent(object):
         if self.normalize_advantages:
             advantages = (advantages - np.mean(advantages)) / (np.std(advantages) + 1e-8)
         return returns, advantages
+
+    def gae_estimation_partial(self, rewards, values, last_value):
+        # rewards = rewards / (np.std(rewards) + 1e-8)
+        advantages = np.zeros_like(values, dtype=np.float32)
+        returns = np.zeros_like(values, dtype=np.float32)
+        for start in range(0, len(rewards), 100):
+            end = min(start + 100, len(values))
+            last_value = values[end] if end < len(values) else last_value
+            batch_returns, batch_advantages = self._calc_gae(rewards[start:end], values[start:end], last_value)
+            advantages[start:end] = batch_advantages
+            returns[start:end] = batch_returns
+        return returns, advantages
+
+    def gae_estimation_full(self, rewards, values, last_value):
+        # rewards = rewards / (np.std(rewards) + 1e-8)
+        return self._calc_gae(rewards, values, last_value)
 
     def prepare_domain_history(self, n_tasks, domain_id):
         states = np.zeros((n_tasks, self.env.get_number_of_nodes(domain_id) *
@@ -156,21 +211,47 @@ class BaseDomainPPOAgent(object):
                 losses.append(loss.numpy())
         return actor_losses, critic_losses, losses
 
+    def run_update_partial(self, rewards, values, last_value, states, actions, log_probs, domain_history):
+        returns, advantages = self.gae_estimation_partial(rewards, values, last_value)
+        for start in range(0, len(states), self.partial_history_size):
+            end = min(start + self.partial_history_size, len(states))
+            self.run_update(self.hg_actor, self.hg_critic,
+                            states[start:end], actions[start:end], returns[start:end],
+                            advantages[start:end], log_probs[start:end])
+
+        for domain_id, history in domain_history.items():
+            d_states, d_actions, d_rewards, d_log_probs, d_values, _ = history
+            d_values, d_last_value = d_values[:-1], d_values[-1]
+            d_returns, d_advantages = self.gae_estimation_partial(d_rewards, d_values, d_last_value)
+            for start in range(0, len(d_states), self.partial_history_size):
+                end = min(start + self.partial_history_size, len(d_states))
+                self.run_update(
+                        self.domain_actors[domain_id], self.domain_critics[domain_id],
+                        d_states[start:end], d_actions[start:end], d_returns[start:end],
+                        d_advantages[start:end], d_log_probs[start:end]
+                )
+
+    def run_update_full(self, rewards, values, last_value, states, actions, log_probs, domain_history):
+        returns, advantages = self.gae_estimation_full(rewards, values, last_value)
+        self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs)
+        for domain_id, history in domain_history.items():
+            d_states, d_actions, d_rewards, d_log_probs, d_values, _ = history
+            d_values, d_last_value = d_values[:-1], d_values[-1]
+            d_returns, d_advantages = self.gae_estimation_full(d_rewards, d_values, d_last_value)
+            self.run_update(
+                    self.domain_actors[domain_id], self.domain_critics[domain_id],
+                    d_states, d_actions, d_returns, d_advantages, d_log_probs
+            )
+
     def train_and_evaluate(self):
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
             states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
 
-            returns, advantages = self.gae_estimation(rewards, values, last_value)
-            self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs)
-            for domain_id, history in domain_history.items():
-                d_states, d_actions, d_rewards, d_log_probs, d_values, _ = history
-                d_values, d_last_value = d_values[:-1], d_values[-1]
-                d_returns, d_advantages = self.gae_estimation(d_rewards, d_values, d_last_value)
-                self.run_update(
-                        self.domain_actors[domain_id], self.domain_critics[domain_id],
-                        d_states, d_actions, d_returns, d_advantages, d_log_probs
-                )
+            if self.partial_history_size > 0:
+                self.run_update_partial(rewards, values, last_value, states, actions, log_probs, domain_history)
+            else:
+                self.run_update_full(rewards, values, last_value, states, actions, log_probs, domain_history)
 
             if training_episode == self.eval_period - 1:
                 if self.save_checkpoints:
@@ -184,6 +265,9 @@ class BaseDomainPPOAgent(object):
 
             if (training_episode + 1) % self.plot_period == 0:
                 PhiCalculator.plot_result()
+
+            if (training_episode + 1) % self.epsilon_decrease_period == 0:
+                self.eps -= self.epsilon_decrease_value
 
     @tf.function
     def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
@@ -558,7 +642,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
             if not task.splittable:
-                action, log_prob = self._check_domain_candidates(task, action, log_prob, logits.numpy(), chosen_nodes)
+                if self.hg_use_greedy:
+                    action = tf.convert_to_tensor(self.env.choose_domain_candidate_greedy(chosen_nodes))
+                else:
+                    action, log_prob = self._check_domain_candidates(task, action, log_prob, logits.numpy(), chosen_nodes)
                 reward, task = self.env.step(action.numpy(), chosen_nodes, task, last=(horizon_number == n_tasks - 1))
             else:
                 # assert(abs(sum(raw_probs) - 1.) <= 1e-5)  # DEBUG
@@ -588,14 +675,14 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         last_value = value.numpy()[0]
 
         for domain_id, history in domain_history.items():
-            d_states, _, _, _, d_values, _ = history
+            d_states, _, _, _, d_values, d_raw_probs = history
+            # self.tracker.add_value('probabilities', d_raw_probs)
+            # self.tracker.add_value('states', d_states)
             d_state = d_states[-1]
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
             d_values[-1] = d_last_value.numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
-        # self.tracker.add_value('rewards', hg_rewards)
-        # self.tracker.add_value('probabilities', hg_probabilities)
         return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
 
     @tf.function
