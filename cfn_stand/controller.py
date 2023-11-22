@@ -32,7 +32,7 @@ class ExperimentController:
         return self.input_data.topology.get()
 
     def _end_iteration(self):
-        PhiCalculator.end_iteration_and_plot_graph()
+        PhiCalculator.end_iteration()
 
     def run(self):
         topo = self.input_data.topology.get()

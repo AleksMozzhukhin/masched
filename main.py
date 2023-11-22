@@ -64,5 +64,3 @@ if __name__ == '__main__':
             algo, path_calculator, phi_func, resource_manager, result_path,
             config.mate.phi_final_interval)
     controller.run()
-
-    PhiCalculator.plot_full(all_iterations=True)

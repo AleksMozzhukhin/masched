@@ -60,12 +60,7 @@ class PhiCalculator:
         cls._horizons_penalties.clear()
 
     @classmethod
-    def end_iteration_and_plot_graph(cls) -> None:
-        phi_values = (phi for phi, _ in cls._episodes_phi_values)
-        penalties = (p for p, _ in cls._episodes_penalties)
-        cls._all_phi_values.extend(phi_values)
-        cls._all_penalties.extend(penalties)
-        cls.plot_full(all_iterations=False)  # not plotting anything related to penalties yet
+    def end_iteration(cls) -> None:
         cls._episodes_phi_values.clear()
         cls._horizons_phi_values.clear()
         cls._episodes_penalties.clear()
@@ -217,16 +212,19 @@ class PhiCalculator:
         phi_values_without_penalty = [phi - pen for phi, pen in zip(phi_horizon_values, pen_horizon_values)]
 
         start = (cls._plot_number - 1) * plot_period
-        end_phi = min(cls._plot_number * plot_period, len(episode_phi_values))
-        end_pen = min(cls._plot_number * plot_period, len(episode_penalties))
+        end_phi = min(cls._plot_number * plot_period, start + len(episode_phi_values))
+        end_pen = min(cls._plot_number * plot_period, start + len(episode_penalties))
 
-        cls._plot(episode_phi_values[start:end_phi],
+        cls._plot(episode_phi_values,
                   start, end_phi - 1, end_phi - start,
                   'episode', f'plot_{start}-{end_phi - 1}.png')
-        cls._plot(episode_penalties[start:end_pen],
+        cls._plot(episode_penalties,
                   start, end_pen - 1, end_pen - start,
                   'episode', f'penalty_{start}-{end_pen - 1}.png')
         cls._plot(phi_horizon_values, 0, len(phi_horizon_values) - 1, len(phi_horizon_values),
                   'task number', f'episode_dynamic_{cls._plot_number * plot_period}')
         cls._plot(phi_values_without_penalty, 0, len(phi_values_without_penalty) - 1, len(phi_values_without_penalty),
                   'task number', f'episode_dynamic_no_penalty_{cls._plot_number * plot_period}')
+
+        cls._episodes_phi_values.clear()
+        cls._episodes_penalties.clear()
