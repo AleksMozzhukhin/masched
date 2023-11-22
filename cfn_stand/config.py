@@ -5,8 +5,8 @@ from pydantic import BaseModel, PositiveInt
 
 
 class PhiConfig(BaseModel):
-    cpu_coef: float = 1
-    memory_coef: float = 1
+    cpu_coef: float = 0
+    memory_coef: float = 0
     deviation_coef: float = 1
     use_cpu_in_deviation: bool = True
     use_memory_in_deviation: bool = True
@@ -32,7 +32,9 @@ class MateConfig(BaseModel):
     message_iterations: int = -1
     max_time_diff: int = 0
     memory_to_state: bool = True
-    cpu_to_state: bool = False
+    cpu_to_state: bool = True
+    memory_deviation_to_state: bool = False
+    cpu_deviation_to_state: bool = False
     phi_calculation_moment: str = 'cur_tasks_finish'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
 

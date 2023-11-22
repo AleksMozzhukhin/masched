@@ -26,6 +26,8 @@ class BaseDomainEnvironment(object):
                  phi_func,
                  cpu_to_states=True,
                  memory_to_states=True,
+                 cpu_deviation_to_states=False,
+                 memory_deviation_to_states=False,
                  in_traffic_to_states=True,
                  out_traffic_to_states=True,
                  probs_to_states=False,
@@ -52,6 +54,12 @@ class BaseDomainEnvironment(object):
             num_features += 1
         self.memory_to_states = memory_to_states
         if self.memory_to_states:
+            num_features += 1
+        self.memory_deviation_to_state = memory_deviation_to_states
+        if self.memory_deviation_to_state:
+            num_features += 1
+        self.cpu_deviation_to_state = cpu_deviation_to_states
+        if self.cpu_deviation_to_state:
             num_features += 1
         self.num_features = num_features
         self.hg_num_features = num_features + 1  # maximum fraction is mandatory
@@ -692,6 +700,32 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         task = self.get_next_task()
         return reward, task
 
+    def _calculate_resource_usage(self, resource_history, start_time, end_time):
+        global_graph = self._resource_manager.get_global_graph()
+        self.nodes_usage_sum = {'cpu': 0.0, 'memory': 0.0}
+        self.nodes_timeavg_usages = {}
+        for node in global_graph.nodes():
+            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
+            timeavg_rem = resource_history._time_average(node, start_time, end_time)
+            timeavg_usage = dict(
+                (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
+            )
+            self.nodes_timeavg_usages[node] = timeavg_usage
+            for rsrc in ('cpu', 'memory'):
+                self.nodes_usage_sum[rsrc] += timeavg_usage[rsrc]
+
+    def _calculate_usage_deviation(self, node):
+        global_graph = self._resource_manager.get_global_graph()
+        deviation_cpu = pow(
+            self.nodes_timeavg_usages[node]['cpu'] - self.nodes_usage_sum['cpu'] / global_graph.number_of_nodes(),
+            2
+        )
+        deviation_memory = pow(
+            self.nodes_timeavg_usages[node]['memory'] - self.nodes_usage_sum['memory'] / global_graph.number_of_nodes(),
+            2
+        )
+        return deviation_cpu, deviation_memory
+
     def get_hg_state(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
         hg_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         for domain_id in self._resource_manager.domain_sequence:
@@ -708,10 +742,15 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
                     chosen_node, self.previous_time, self.phi_max_time)
             if self.memory_to_states:
-                # node_state.append(int(memory_fraction * 1000))
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
             if self.cpu_to_states:
                 node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                deviation_cpu, deviation_memory = self._calculate_usage_deviation(chosen_node)
+                if self.memory_deviation_to_state:
+                    node_state.append(int(deviation_memory * 1000))
+                if self.cpu_deviation_to_state:
+                    node_state.append(int(deviation_cpu * 1000))
 
             hg_state.extend(node_state)
         return np.fromiter(hg_state, dtype=np.int64)
@@ -738,6 +777,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self.phi_max_time = max(self.all_end_times.values())  # TODO which is better?
             # TODO maybe calculation which is based on max task finish time should be different for domain and hg
             #  (calculate it only for domain nodes (for domain) or node candidates (for hg))
+
+            if self.cpu_deviation_to_state or self.memory_deviation_to_state:
+                self._calculate_resource_usage(self.res_hist_extrapol_pre_placing, self.previous_time, self.phi_max_time)
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
@@ -757,6 +799,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
             if self.cpu_to_states:
                 node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                deviation_cpu, deviation_memory = self._calculate_usage_deviation(node)
+                if self.memory_deviation_to_state:
+                    node_state.append(int(deviation_memory * 1000))
+                if self.cpu_deviation_to_state:
+                    node_state.append(int(deviation_cpu * 1000))
 
             domain_state.extend(node_state)
 

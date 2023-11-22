@@ -33,6 +33,8 @@ mate:
   max_time_diff: 200
   memory_to_state: true
   cpu_to_state: true
+  memory_deviation_to_state: true
+  cpu_deviation_to_state: true
   phi_calculation_moment: cur_tasks_finish
   phi_final_interval: last_deadline
 

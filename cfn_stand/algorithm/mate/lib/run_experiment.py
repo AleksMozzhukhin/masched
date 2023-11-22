@@ -73,6 +73,8 @@ class Runner(object):
                 phi_final_interval=mate_config.phi_final_interval,
                 memory_to_states=mate_config.memory_to_state,
                 cpu_to_states=mate_config.cpu_to_state,
+                cpu_deviation_to_states=mate_config.cpu_deviation_to_state,
+                memory_deviation_to_states=mate_config.memory_deviation_to_state,
                 # THE REST ARE EXPERIMENTAL
                 task_cpu_scaling_coef=1000,
                 hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
