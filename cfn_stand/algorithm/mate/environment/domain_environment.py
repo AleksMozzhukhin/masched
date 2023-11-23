@@ -83,12 +83,6 @@ class BaseDomainEnvironment(object):
         self.cpu_deviation_to_state = cpu_deviation_to_states
         if self.cpu_deviation_to_state:
             num_features += 1
-        self.memory_deviation_to_state = memory_deviation_to_states
-        if self.memory_deviation_to_state:
-            num_features += 1
-        self.cpu_deviation_to_state = cpu_deviation_to_states
-        if self.cpu_deviation_to_state:
-            num_features += 1
         self.num_features = num_features
         self.hg_num_features = num_features + 1  # maximum fraction is mandatory
         self.normalize_state = normalize_state
