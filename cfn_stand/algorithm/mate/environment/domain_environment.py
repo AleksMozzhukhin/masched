@@ -209,22 +209,22 @@ class BaseDomainEnvironment(object):
         return None
 
     def weights_to_fractions(self, weights_numpy: np.ndarray, max_fractions_dict: dict[str, float]):
-        min_fraction_thres = 0.05  # TODO configurable ?
+        # min_fraction_thres = 0.05
         fractions = weights_numpy / weights_numpy.sum()
 
-        # set random half of non-zero elements under threshold to zero,
-        # rescale fractions and repeat while there are such elements
-        if len(fractions) > 1:
-            for i in range(int(np.log2(len(fractions)))+1):
-                fractions_under_thres = np.bitwise_and(fractions <= min_fraction_thres, fractions > 0)
-                if not fractions_under_thres.any():
-                    break
-                where = np.where(fractions_under_thres)[0]
-                n_select = -(len(where) // -2) # ceil(len(where) / 2)
-                fractions[np.random.choice(where, n_select, replace=False)] = 0
-                fractions = fractions / fractions.sum()
-                # LOG.info(f"fractions updated: {fractions}")
-            assert(not np.bitwise_and(fractions <= min_fraction_thres, fractions > 0).any()) # DEBUG
+        # # set random half of non-zero elements under threshold to zero,
+        # # rescale fractions and repeat while there are such elements
+        # if len(fractions) > 1:
+        #     for i in range(int(np.log2(len(fractions))) + 1):
+        #         fractions_under_thres = np.bitwise_and(fractions <= min_fraction_thres, fractions > 0)
+        #         if not fractions_under_thres.any():
+        #             break
+        #         where = np.where(fractions_under_thres)[0]
+        #         n_select = -(len(where) // -2)  # ceil(len(where) / 2)
+        #         fractions[np.random.choice(where, n_select, replace=False)] = 0
+        #         fractions = fractions / fractions.sum()
+        #         # LOG.info(f"fractions updated: {fractions}")
+        #     assert (not np.bitwise_and(fractions <= min_fraction_thres, fractions > 0).any())  # DEBUG
 
         # convert max_fractions_dict to list with same indices of domains
         # as in weights_numpy and self._resource_manager.domain_sequence
@@ -668,6 +668,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         all_parts_end_time = 0
         constraints_details = {}
         constraints_details['slices'] = {}
+        chosen_split = []
         if fractions is not None:
             cpu_parts = divide_int(task.cpu, fractions)
             size_parts = divide_int(task.size, fractions)
@@ -692,6 +693,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 #     assert(cpu_part == 0)  # DEBUG
                 #     continue
                 destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
+                chosen_split.append((destination_node, fraction))
                 _, path = self.all_paths[destination_node]
                 if isinf(available_bandwidth):
                     bw_to_take = float('inf')
@@ -701,30 +703,47 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     cur_time, task_alt, destination_node, path=path, bandwidth_to_take=bw_to_take,
                     calculate_penalty=(self.use_penalty and self.penalty_verbose))
                 all_slices_placed = all_slices_placed and slice_constraints_met
-                if not slice_constraints_met:
-                    # algorithm works wrong, we must ensure all slices will be placed before placing any slices,
-                    # or don't place any slices
-                    LOG.debug(f"! didnt deploy task {task.task_id} "
-                              f"fraction {cpu_part/task.cpu} on node {destination_node}")
                 if all_parts_end_time is not None:
                     if end_time is None or end_time > all_parts_end_time:
                         all_parts_end_time = end_time
                 constraints_details['slices'][destination_node] = slice_constraints_details  # not used anywhere so far
-            assert(all_slices_placed)
-            constraints_met = True
-            constraints_details['placed'] = constraints_met
-            constraints_brief = 0
+                if not slice_constraints_met:
+                    # algorithm works wrong, we must ensure all slices will be placed before placing any slices,
+                    # or don't place any slices.
+                    # but in MockPPOAgent it can happen if forced chosen nodes and fractions for task splitting
+                    # can't be satisfied.
+                    LOG.info(f"ERROR! didnt deploy task {task.task_id} "
+                              f"fraction {cpu_part/task.cpu} on node {destination_node}")
+            if not all_slices_placed:
+                constraints_met = False
+                LOG.info(f"ERROR! didnt deploy all slices of task {task.task_id}")
+                LOG.info(f"constraints: {constraints_details}")
+                chosen_nodes_list = [self._resource_manager.domain_node_sequence(
+                    self._resource_manager.domain_sequence[action_value]
+                )[chosen_nodes[self._resource_manager.domain_sequence[action_value]]]
+                     for action_value in action_values]
+                chosen_nodes_fractions_ = {x: y for x, y in zip(chosen_nodes_list, fractions)}
+                available_bandwidths_ = [available_bandwidths[self._resource_manager.domain_sequence[action_value]]
+                                         for action_value in action_values]
+                # available_bandwidths_dict2 = {x: y for x, y in zip(chosen_nodes_list, available_bandwidths_)}
+                LOG.info(f"chosen nodes and fractions: {chosen_nodes_fractions_}")
+                LOG.info(f"available bandwidths: {available_bandwidths_}")
+            else:
+                constraints_met = True
         else:
             constraints_met = False
-            constraints_details['placed'] = constraints_met
-            constraints_brief = 4
-            if self.use_penalty:
-                penalty = self.calculate_penalty(task, constraints_details)
-                LOG.debug(f"total penalty = {penalty}")
-                self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
-                self.penalty_history.append(penalty)
+        constraints_details['placed'] = constraints_met
+        constraints_brief = 0 if constraints_met else 4
+        # LOG.info(f"{task.task_id}: {constraints_details}")
+        if self.use_penalty:
+            penalty = self.calculate_penalty(task, constraints_details)
+            LOG.debug(f"total penalty = {penalty}")
+            self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
+            self.penalty_history.append(penalty)
 
         self.constraints_history.append(constraints_brief)
+        chosen_split_str = " ".join((f"{node}:{round(frac, 6)}" for node, frac in chosen_split))
+        self.chosen_node_history.append(chosen_split_str)
         reward = self._compute_reward(cur_time, last=last, task_placed=constraints_met,
                                       task_finish_time=all_parts_end_time)
         task = self.get_next_task()

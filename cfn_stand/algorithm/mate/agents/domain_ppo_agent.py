@@ -830,8 +830,6 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     d_action_numpy = d_action.numpy()
                     if task.splittable:
                         _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(task, d_action_numpy, domain_id)
-                        if max_frac < forced_split[domain_id]:
-                            drop_splittable_task = True
                         max_fractions[domain_id] = max_frac
                         available_bandwidths[domain_id] = avail_bw
 
@@ -876,8 +874,6 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     domain_idx = self.env.get_domain_idx(domain_id)
                     fractions[domain_idx] = forced_split.get(domain_id, 0.)
                 # fractions = fractions / fractions.sum()
-                if drop_splittable_task:
-                    fractions = None
                 reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
                                                    available_bandwidths=available_bandwidths,
                                                    last=(horizon_number == n_tasks - 1))
