@@ -35,6 +35,7 @@ class MateConfig(BaseModel):
     cpu_to_state: bool = True
     memory_deviation_to_state: bool = False
     cpu_deviation_to_state: bool = False
+    normalize_state: bool = True
     phi_calculation_moment: str = 'cur_tasks_finish'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
 

@@ -75,8 +75,9 @@ class Runner(object):
                 cpu_to_states=mate_config.cpu_to_state,
                 cpu_deviation_to_states=mate_config.cpu_deviation_to_state,
                 memory_deviation_to_states=mate_config.memory_deviation_to_state,
+                normalize_state=mate_config.normalize_state,
                 # THE REST ARE EXPERIMENTAL
-                task_cpu_scaling_coef=1000,
+                task_cpu_scaling_coef=1,
                 hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
                 use_less_memory=False
         )

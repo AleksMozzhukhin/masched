@@ -5,7 +5,7 @@ import copy
 import numpy as np
 import itertools
 import sys
-from math import floor, isinf
+from math import floor, isinf, sqrt
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
@@ -19,6 +19,27 @@ LOG = getLogger(__name__)
 
 Path = list[GraphPathElement]
 
+
+class WelfordStateNormalizer:
+    def __init__(self, size: int):
+        self.size = size
+        self.reset()
+
+    def reset(self):
+        self._state_num = 1
+        self._state_mean = np.zeros(shape=self.size, dtype=np.float64)
+        self._state_mean_diff = np.ones(shape=self.size, dtype=np.float64)
+
+    def __call__(self, state):
+        if self._state_num == 1:
+            self._state_num += 1
+            return state
+        state_old = self._state_mean
+        self._state_mean += (state - state_old) / self._state_num
+        self._state_mean_diff += (state - state_old) * (state - state_old)
+        self._state_num += 1
+        return (state - self._state_mean) / np.sqrt(self._state_mean_diff / self._state_num)
+
 @gin.configurable
 class BaseDomainEnvironment(object):
     def __init__(self,
@@ -28,6 +49,7 @@ class BaseDomainEnvironment(object):
                  memory_to_states=True,
                  cpu_deviation_to_states=False,
                  memory_deviation_to_states=False,
+                 normalize_state=True,
                  in_traffic_to_states=True,
                  out_traffic_to_states=True,
                  probs_to_states=False,
@@ -61,8 +83,15 @@ class BaseDomainEnvironment(object):
         self.cpu_deviation_to_state = cpu_deviation_to_states
         if self.cpu_deviation_to_state:
             num_features += 1
+        self.memory_deviation_to_state = memory_deviation_to_states
+        if self.memory_deviation_to_state:
+            num_features += 1
+        self.cpu_deviation_to_state = cpu_deviation_to_states
+        if self.cpu_deviation_to_state:
+            num_features += 1
         self.num_features = num_features
         self.hg_num_features = num_features + 1  # maximum fraction is mandatory
+        self.normalize_state = normalize_state
 
         self.base_reward = base_reward
         self.reward_computation = reward_computation
@@ -436,6 +465,13 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         # 4 - task is splittable and not placed
         self.constraints_history = []
 
+        hg_n_nodes = len([i for i in self._resource_manager.get_hyper_graph().nodes if i != 'graph_data'])
+        self.domain_state_normalizers = {}
+        self.hg_state_normalizer = WelfordStateNormalizer(4 + self.hg_num_features * hg_n_nodes)
+        for domain_id, domain_graph in self._resource_manager._domain_graphs.items():
+            n_nodes = len([i for i in domain_graph.nodes if i != 'graph_data'])
+            self.domain_state_normalizers[domain_id] = WelfordStateNormalizer(4 + self.num_features * n_nodes)
+
     def choose_domain_candidate_greedy(self, chosen_nodes: dict[str, int]):
         if self.hg_greedy_heuristic == 'min_load':
             return self.choose_domain_candidate_greedy_min_load(chosen_nodes)
@@ -753,7 +789,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     node_state.append(int(deviation_cpu * 1000))
 
             hg_state.extend(node_state)
-        return np.fromiter(hg_state, dtype=np.int64)
+        if self.normalize_state:
+            return self.hg_state_normalizer(np.fromiter(hg_state, dtype=np.int64))
+        else:
+            return np.fromiter(hg_state, dtype=np.int64)
 
     def get_next_task(self):
         task = next(self.task_iter)
@@ -808,7 +847,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
             domain_state.extend(node_state)
 
-        return np.fromiter(domain_state, dtype=np.int64)
+        if self.normalize_state:
+            return self.domain_state_normalizers[domain_id](np.fromiter(domain_state, dtype=np.int64))
+        else:
+            return np.fromiter(domain_state, dtype=np.int64)
 
     def _save_data(self):
         super()._save_data()
@@ -835,3 +877,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.chosen_node_history.clear()
         self.penalty_history.clear()
         self.constraints_history.clear()
+
+    def reset(self):
+        super().reset()
+        if self.normalize_state:
+            self.hg_state_normalizer.reset()
+            for d_norm in self.domain_state_normalizers.values():
+                d_norm.reset()
