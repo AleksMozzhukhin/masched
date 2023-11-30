@@ -7,6 +7,7 @@ from typing import Callable, Optional
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.config import Config
 from functools import partial
+from itertools import cycle, islice
 
 import logging
 
@@ -45,23 +46,52 @@ class GreedyAlgorithm(BaseAlgorithm):
         LOG.debug("current task cpu req is %d", task.cpu)
 
         # Sort the machines so that free machines are prioritized. They will be first because they have ["cpu"] of 0
-        free_machines = list(
-            sorted(domain_graph.nodes, key=lambda node: domain_graph.nodes[node]["cpu"])
-        )
+        # free_machines = list(
+        #     sorted(domain_graph.nodes, key=lambda node: domain_graph.nodes[node]["cpu"]))
+
+        free_machines = list(islice(cycle(domain_graph), self._offsets[domain], self._offsets[domain] + len(domain_graph)))
+
+        # LOG.debug("%s", list(islice(free_machines, len(domain_graph))))
 
         # Try to place the task on each machine in the domain
+        iter_offset = 0
         for machine in free_machines:
-            if deploy_task_call(
-                task_dst=machine, path=paths.get(machine, None), deploy=False
-            )[0]:
+            if (
+                deploy_task_call(
+                    task_dst=machine, path=paths.get(machine, None), deploy=False
+                )[0]
+                and domain_graph.nodes[machine]["cpu"] == 0
+            ):
                 # If the machine has enough resources, log the placement
-                LOG.debug(
+                LOG.info(
                     "Task %s placed on machine %s in domain %s",
                     task.task_id,
                     machine,
                     domain,
                 )
+                self._offsets[domain] += iter_offset + 1
                 return machine
+            else:
+                iter_offset += 1
+
+        iter_offset = 0
+        for machine in free_machines:
+            if (
+                deploy_task_call(
+                    task_dst=machine, path=paths.get(machine, None), deploy=False
+                )[0]
+            ):
+                # If the machine has enough resources, log the placement
+                LOG.info(
+                    "Task %s placed on machine %s in domain %s",
+                    task.task_id,
+                    machine,
+                    domain,
+                )
+                self._offsets[domain] += iter_offset + 1
+                return machine
+            else:
+                iter_offset += 1
 
         LOG.debug(
             "Failed to place task %s in domain %s; trying the next domain",
@@ -74,6 +104,12 @@ class GreedyAlgorithm(BaseAlgorithm):
     def step(
         self, topology: nx.MultiDiGraph, tasks: list[Task], iteration_num: int
     ) -> nx.MultiDiGraph:
+
+        self._offsets = {
+            dom : 0
+            for dom in self._resource_manager.get_domain_ids()
+        }
+
         iteration_path = os.path.join(self._experiment_dir, f"iteration{iteration_num}")
         if not os.path.exists(iteration_path):
             os.makedirs(iteration_path)
@@ -92,7 +128,8 @@ class GreedyAlgorithm(BaseAlgorithm):
             LOG.debug(domain_loads)
             # Sort domains by load
             sorted_domains = sorted(domain_loads, key=domain_loads.get)
-
+            
+            self._resource_manager.update_time_bounds(task)
             self._resource_manager.perform_events(task.start_time)
 
             paths = self._resource_manager._path_calculator.calculate_all(
