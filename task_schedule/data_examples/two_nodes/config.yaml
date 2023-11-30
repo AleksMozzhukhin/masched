@@ -2,13 +2,13 @@ T: 300
 L: 0.9
 C_min: 90
 C_max: 100
-V_min: 2800
-V_max: 8000
+V_min: 800
+V_max: 4000
 G: 1.3
 Splittable: true
 M: 0.9
 M_var: 10
 Parts: 2
-Fraction: 0.8
+Fraction: 0.5
 Forced_destination: true
 
