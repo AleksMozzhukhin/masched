@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 500
+  episodes: 100
   gamma: 0.9
   gae_lambda: 0.95
   reward: phi_decrement
