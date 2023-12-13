@@ -366,6 +366,8 @@ if __name__ == '__main__':
             V = new_tasks[i]['V']
             split_part = 1
 
+        actions_todo = []
+
         cur_task_parts = 0
         while (cur_task_parts < task_parts):
             if new_tasks[i]['splittable']:
@@ -406,10 +408,8 @@ if __name__ == '__main__':
                     new_tasks[i]['start_time'] = min(new_tasks[i]['start_time'], earliest_start - V / available_size)
                 else:
                     new_tasks[i]['start_time'] = earliest_start - V / available_size
-              
-                for j in range(len(path)-1):
-                    graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
-                    graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
+
+                actions_todo.append((path, available_size))
                     
             else:
                 if new_tasks[i]['splittable'] and cur_task_parts > 0:
@@ -418,6 +418,11 @@ if __name__ == '__main__':
                     new_tasks[i]['start_time'] = new_tasks[i]['directive_interval'][0]
 
             cur_task_parts += 1
+
+        for path, available_size in actions_todo:
+            for j in range(len(path) - 1):
+                graph.G[path[j]][path[j+1]][0]['current_tasks'].append([i, available_size])
+                graph.G[path[j]][path[j+1]][0]['free_bandwidth'] -= available_size
 
     # corrections for splittable tasks
     for i in range(len(new_tasks)):
