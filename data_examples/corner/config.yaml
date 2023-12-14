@@ -28,7 +28,7 @@ mate:
   max_part_estimation_steps: 4
   min_weight: 1.0
   max_weight: 1.0
-  greedy_epsilon: 0.85
+  greedy_epsilon: 1
   message_iterations: 2
   max_time_diff: 0
   memory_to_state: true

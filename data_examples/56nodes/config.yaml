@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 100
+  episodes: 400
   gamma: 0.9
   gae_lambda: 0.95
   reward: phi_decrement
@@ -38,6 +38,10 @@ mate:
   normalize_state: true
   phi_calculation_moment: cur_tasks_finish
   phi_final_interval: last_deadline
+
+greedy:
+  alpha: 0.5
+  beta: 0.5
 
 phi_calculator:
   cpu_coef: 0

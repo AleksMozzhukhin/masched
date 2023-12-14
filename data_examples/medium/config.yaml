@@ -3,7 +3,7 @@ path_calculator: cfn_stand.paths.mcp_dijkstra.MCPCalculator
 phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
 iterations: 1
-plot_period: 2
+plot_period: 5
 
 log_path: ./experiment.log
 log_level: INFO
@@ -15,7 +15,7 @@ store_nexthops: 0
 
 mate:
   episode_duration: 20000
-  episodes: 4
+  episodes: 200
   gamma: 0.9
   gae_lambda: 0.95
   reward: phi_decrement
@@ -23,20 +23,21 @@ mate:
   phi_calculation_moment: cur_tasks_finish
   constraints: zero_prob
   penalty: true
-  penalty_type: if_placed
-  penalty_scaling: 1.0
+  penalty_type: constraints_verbose_v2
+  penalty_scaling: 0.5
   max_part_estimation_steps: 4
   min_weight: 1.0
   max_weight: 1.0
-  greedy_epsilon: 0.9
+  greedy_epsilon: 1
   max_time_diff: 0
-  memory_to_state: false
+  memory_to_state: true
   cpu_to_state: true
+  normalize_state: true
   phi_final_interval: last_deadline
 
 phi_calculator:
-  cpu_coef: 1
-  memory_coef: 1
+  cpu_coef: 0
+  memory_coef: 0
   deviation_coef: 1
   use_cpu_in_deviation: true
   use_memory_in_deviation: true
