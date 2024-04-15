@@ -38,10 +38,14 @@ class MateConfig(BaseModel):
     normalize_state: bool = True
     phi_calculation_moment: str = 'cur_tasks_finish'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
+    state_time_diff: int = 0
+    reward_time_diff: int = 0
+
 
 class GreedyConfig(BaseModel):
     alpha: float = 0.5
     beta: float = 0.5
+
 
 class YamlConfig(BaseModel):
     algorithm: str

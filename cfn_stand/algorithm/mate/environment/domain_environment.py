@@ -61,6 +61,8 @@ class BaseDomainEnvironment(object):
                  penalty_type='if_placed',
                  penalty_scaling=1.0,
                  max_time_diff=0,
+                 state_time_diff=0,
+                 reward_time_diff=0,
                  penalty_to_phi=True,
                  penalty_to_reward=False,
                  phi_calculation_moment='task_finish',
@@ -114,6 +116,8 @@ class BaseDomainEnvironment(object):
         # so we can calculate penalty based on all this information, if self.penalty_type suggests doing so).
 
         self.max_time_diff = max_time_diff
+        self.state_time_diff = state_time_diff
+        self.reward_time_diff = reward_time_diff
         self.penalty_to_phi = penalty_to_phi
         self.penalty_to_reward = penalty_to_reward
         self.phi_calculation_moment = phi_calculation_moment
@@ -124,7 +128,8 @@ class BaseDomainEnvironment(object):
         self.phi_history = []
         self.phi_components_history = [[] for i in range(4)] # cpu load, memory load, cpu deviation, memory deviation
         self.reward_history = []
-        self.previous_time = 0
+        self.state_previous_time = 0
+        self.reward_previous_time = 0
         self.num_tasks_placed = 0
         self.phi = phi_func
         self.current_tasks: list[Task] = []
@@ -273,23 +278,23 @@ class BaseDomainEnvironment(object):
                     self._resource_manager.perform_events_virtually(cur_time)
                 end_phi_calc_time = self.phi_max_time
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
-                                           self.previous_time, end_phi_calc_time)
+                                           self.reward_previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
                     phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
-                    self.previous_time, end_phi_calc_time, return_vector=True)
+                    self.reward_previous_time, end_phi_calc_time, return_vector=True)
             elif self.phi_calculation_moment == 'cur_tasks_finish':
                 res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                     self._resource_manager.perform_events_virtually(cur_time)
                 end_phi_calc_time = all_cur_tasks_end_new
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
-                                           self.previous_time, end_phi_calc_time)
+                                           self.reward_previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
                     phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
-                    self.previous_time, end_phi_calc_time, return_vector=True)
+                    self.reward_previous_time, end_phi_calc_time, return_vector=True)
             else:
                 raise ValueError("invalid phi_calculation_moment value for reward=phi_decrement option")
             self.phi_history.append(phi_post_placing)
@@ -302,17 +307,17 @@ class BaseDomainEnvironment(object):
             if self.phi_calculation_moment == 'task_spawn':
                 phi_timestamp = cur_time
                 phi_value, phi_vector = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
-                                     self.previous_time, phi_timestamp, return_vector=True)
+                                     self.reward_previous_time, phi_timestamp, return_vector=True)
             elif self.phi_calculation_moment == 'task_finish':
                 virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
                 phi_timestamp = task_finish_time
                 phi_value, phi_vector = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
-                                                 self.previous_time, phi_timestamp, return_vector=True)
+                                                 self.reward_previous_time, phi_timestamp, return_vector=True)
             elif self.phi_calculation_moment == 'cur_tasks_finish':
                 virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
                 phi_timestamp = last_timestamp
                 phi_value, phi_vector = self.phi(virtual_resource_history, self._resource_manager.penalty_history,
-                                                 self.previous_time, phi_timestamp, return_vector=True)
+                                                 self.reward_previous_time, phi_timestamp, return_vector=True)
             self.phi_history.append(phi_value)
             for i in range(4):
                 self.phi_components_history[i].append(phi_vector[i])
@@ -334,6 +339,11 @@ class BaseDomainEnvironment(object):
 
     def _compute_reward(self, cur_time, current_reward_measure=None, last=False, task_placed=False,
                         task_finish_time: int = None):
+        if cur_time > self.reward_time_diff:
+            self.reward_previous_time = cur_time - self.reward_time_diff
+        else:
+            self.reward_previous_time = 0
+
         if current_reward_measure is None:
             current_reward_measure = self.compute_reward_measure(cur_time, task_placed=task_placed, last=last,
                                                                  task_finish_time=task_finish_time)
@@ -342,7 +352,7 @@ class BaseDomainEnvironment(object):
         elif self.reward_computation == 'change':
             reward = self.reward_measure - current_reward_measure
             if self.penalty_to_reward:
-                penalty = self._resource_manager.penalty_history.penalty_sum(self.previous_time, cur_time)
+                penalty = self._resource_manager.penalty_history.penalty_sum(self.reward_previous_time, cur_time)
                 reward -= penalty
         elif self.reward_computation == 'change_with_bonus':
             bonus = 0
@@ -396,7 +406,8 @@ class BaseDomainEnvironment(object):
         for l in self.phi_components_history:
             l.clear()
         self.reward_history.clear()
-        self.previous_time = 0
+        self.state_previous_time = 0
+        self.reward_previous_time = 0
         self.num_tasks_placed = 0
 
 
@@ -493,7 +504,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             domain_graph = self._resource_manager.get_domain_graph(domain_id)
             node_data = domain_graph.nodes[destination_node]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    destination_node, self.previous_time, self.phi_max_time)
+                    destination_node, self.state_previous_time, self.phi_max_time)
 
             load = (node_utilization['cpu'] / node_data ['max_cpu']) + (node_utilization['memory'] / node_data['max_memory'])
             if chosen_domain_index is None or load < min_load:
@@ -789,7 +800,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
             node_state = [int(max_frac * 1000)]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    chosen_node, self.previous_time, self.phi_max_time)
+                    chosen_node, self.state_previous_time, self.phi_max_time)
             if self.memory_to_states:
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
             if self.cpu_to_states:
@@ -816,10 +827,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
 
             cur_time = task.start_time
-            if cur_time > self.max_time_diff:
-                self.previous_time = cur_time - self.max_time_diff
+            if cur_time > self.state_time_diff:
+                self.state_previous_time = cur_time - self.state_time_diff
             else:
-                self.previous_time = 0
+                self.state_previous_time = 0
 
             # resource history extrapolation as if new tasks wouldn't spawn and current task wouldn't be placed
             self.res_hist_extrapol_pre_placing, self.all_cur_tasks_end = \
@@ -831,7 +842,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             #  (calculate it only for domain nodes (for domain) or node candidates (for hg))
 
             if self.cpu_deviation_to_state or self.memory_deviation_to_state:
-                self._calculate_resource_usage(self.res_hist_extrapol_pre_placing, self.previous_time, self.phi_max_time)
+                self._calculate_resource_usage(self.res_hist_extrapol_pre_placing, self.state_previous_time, self.phi_max_time)
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
@@ -845,7 +856,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
             node_state = []
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    node, self.previous_time, self.phi_max_time)
+                    node, self.state_previous_time, self.phi_max_time)
             if self.memory_to_states:
                 # node_state.append(int(memory_fraction * 1000))
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
