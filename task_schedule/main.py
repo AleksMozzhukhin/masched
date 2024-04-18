@@ -9,7 +9,7 @@ from graph import Graph
 import os
 
 
-def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph):
+def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph, dirmode):
     T = config.T
     G = config.G
     L = [config.L] * Num_of_nodes
@@ -40,8 +40,16 @@ def create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, grap
             # these memory values will be re-scaled properly later
             memory = math.exp(random.uniform(0, math.log(config.M_var)))
 
-            difference = (execution_duration*G-execution_duration) / 2  # placing directive_interval in the middle of execution_interval
-            directive_interval = [execution_interval[0]-difference, execution_interval[1]+difference]  # [start, end]
+            if dirmode == 'random':
+                difference = int(execution_duration * (G - 1))
+                x = random.randint(0, difference)  # placing directive_interval at a random point of the extended interval
+                directive_interval = [execution_interval[0] - difference + x, execution_interval[1] + x]  # [start, end]
+            elif dirmode == 'symmetric':
+                difference = (execution_duration*G-execution_duration) / 2  # placing directive_interval in the middle of execution_interval
+                directive_interval = [execution_interval[0] - difference, execution_interval[1] + difference]  # [start, end]
+            else:
+                print('dirmode must be "random" or "symmetric"')
+                exit(1)
 
             cur_task['node'] = i
             cur_task['task_id'] = task_id
@@ -257,6 +265,10 @@ if __name__ == '__main__':
     parser.add_argument('experiment_folder', type=str,
                         help='path to folder that contains experiment input data\n'
                         'data_examples in this repository is an example of the structure of this folder')
+    parser.add_argument('-m', '--dirmode', type=str, default='random',
+                        help='How to generate directive intervals for a task in a schedule.\n'
+                             '"random" - directive interval is randomly expanded based on G parameter.\n'
+                             '"symmetric" - directive interval is symmetrically expanded based on G parameter.')
     args = parser.parse_args()
 
     Config.load_config(args.experiment_folder)
@@ -279,7 +291,7 @@ if __name__ == '__main__':
     random.seed(seed)
 
     # creating a task schedule
-    tasks = create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph)
+    tasks = create_task_schedule(Num_of_nodes, tasks, first_topology_index, config, graph, args.dirmode)
 
     # correcting the number of Parts for splitting tasks: it should be less than the number of all domains
     domain_list = []
