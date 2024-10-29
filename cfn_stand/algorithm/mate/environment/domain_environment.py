@@ -822,7 +822,16 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 transfer_time = task.max_response + 1  # TODO something better?
             max_frac = max_fractions[domain_id]
 
-            node_state = [int(max_frac * 1000)]
+            c_used = sum(domain_graph.nodes[node]["cpu"] for node in domain_graph.nodes)
+            C = sum(domain_graph.nodes[node]["max_cpu"] for node in domain_graph.nodes)
+            s_used = sum(domain_graph.nodes[node]["memory"] for node in domain_graph.nodes)
+            S = sum(domain_graph.nodes[node]["max_memory"] for node in domain_graph.nodes)
+            domain_load = int((c_used / C) * 1000)
+
+            if task.splittable:
+                node_state = [int(max_frac * 1000)]
+            else:
+                node_state = [domain_load]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
                     chosen_node, self.state_previous_time, self.phi_max_time)
             if self.memory_to_states:
