@@ -23,6 +23,8 @@ class MateAlgorithm(BaseAlgorithm):
                     save_checkpoints=True, reload_model=bool(self._model_dir), model_dir=self._model_dir
             )
         self._runner.update(tasks, os.path.join(self._experiment_dir, f'iteration{iteration_num}', 'model'))
+        if self._greedy_phi:
+            self._runner.set_greedy_phi(self._greedy_phi)
 
         self._runner.run_experiment()
         return self._resource_manager.get_global_graph()

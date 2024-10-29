@@ -44,6 +44,7 @@ if __name__ == '__main__':
     os.mkdir(result_path)
     shutil.copy(os.path.join(args.experiment_folder, 'config.yaml'), result_path)
     shutil.copy(os.path.join(args.experiment_folder, 'tasks.json'), result_path)
+    shutil.copy(os.path.join(args.experiment_folder, 'topology.gml'), result_path)
     PhiCalculator.set_plot_folder(result_path)
     HistoryTracker.set_result_folder(result_path)
 

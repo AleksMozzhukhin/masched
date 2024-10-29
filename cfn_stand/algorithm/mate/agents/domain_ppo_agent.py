@@ -505,10 +505,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
+        # self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features, first_hidden_layer_size=2048, final_hidden_layer_size=1280)
         self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
+            # domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features, first_hidden_layer_size=2048, final_hidden_layer_size=1280)
             domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
@@ -674,10 +676,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         value = self.run_critic(self.hg_critic, hg_states[-1])
         last_value = value.numpy()[0]
 
+        # self.tracker.add_value('rewards', hg_rewards)
         for domain_id, history in domain_history.items():
             d_states, _, _, _, d_values, d_raw_probs = history
-            # self.tracker.add_value('probabilities', d_raw_probs)
-            # self.tracker.add_value('states', d_states)
+            # self.tracker.add_value(f'probabilities_{domain_id}', d_raw_probs)
+            # self.tracker.add_value(f'states_{domain_id}', d_states)
             d_state = d_states[-1]
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
             d_values[-1] = d_last_value.numpy()[0]
@@ -692,10 +695,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         probabilities = [probs.prob(x) for x in range(len(logits))]
         if random.uniform(0, 1) > self.eps:
             action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-            # action = tf.argmax(logits)
         else:
             action = tf.cast(probs.sample(), tf.dtypes.int64)
-            # action = probs.sample()
 
         # if tf.math.is_nan(logits[0]):
         #     # 0, workaround for now, because self.actor currently tends to return nans in logits
@@ -710,10 +711,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         logits = tf.convert_to_tensor(logits_numpy)
         probs = tfp.distributions.Categorical(logits=logits)
         if random.uniform(0, 1) > self.eps:
-            # action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
             action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
         else:
-            # action = tf.cast(probs.sample(), tf.dtypes.int64)
             action = tf.cast(probs.sample(), tf.dtypes.int64)
 
         return action, probs.log_prob(action)

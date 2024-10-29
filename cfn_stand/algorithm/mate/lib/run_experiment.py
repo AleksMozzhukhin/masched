@@ -128,3 +128,6 @@ class Runner(object):
 
     def run_experiment(self) -> None:
         self.agent.train_and_evaluate()
+
+    def set_greedy_phi(self, greedy_phi):
+        self.env.set_greedy_phi(greedy_phi)

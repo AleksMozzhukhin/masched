@@ -1,11 +1,14 @@
+import networkx
 import networkx as nx
 import os
+import json
 from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.data_structures import Task
 from cfn_stand.resource_manager import ResourceManager
 from typing import Callable, Optional
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.config import Config
+from cfn_stand.history import HistoryTracker
 from functools import partial
 from itertools import cycle, islice
 
@@ -28,6 +31,9 @@ class GreedyAlgorithm(BaseAlgorithm):
             raise Exception("Passed conf is None")
         self._alpha = conf.greedy.alpha
         self._beta = conf.greedy.beta
+        self._reward_time_diff = conf.mate.reward_time_diff
+        self.placements = []
+        self.phi_history = []
 
     def _calculate_load(self, domain: str) -> float:
         # Calculate the load of the domain using the formula provided
@@ -37,6 +43,17 @@ class GreedyAlgorithm(BaseAlgorithm):
         s_used = sum(topology.nodes[node]["memory"] for node in topology.nodes)
         S = sum(topology.nodes[node]["max_memory"] for node in topology.nodes)
         return self._alpha * (c_used / C) + self._beta * (s_used / S)
+
+    def bfs_slice(self, task: Task, graph: networkx.MultiDiGraph, domain: str, depth: int):
+        # for distance in range(networkx.diameter(graph) + 1):
+        # for distance in range(int(networkx.diameter(graph) / 2) + 1):
+        for distance in range(depth):
+            nodes_at_distance = networkx.descendants_at_distance(graph, task.start_node, distance)
+            # sorted_nodes = list(islice(cycle(nodes_at_distance), self._offsets[domain], self._offsets[domain] + len(graph)))
+            # sorted_nodes = list(sorted(nodes_at_distance, key=lambda node: graph.nodes[node]["cpu"]))
+            sorted_nodes = list(nodes_at_distance)
+            for n in sorted_nodes:
+                yield n
 
     def _place_task(
         self, task: Task, domain: str, deploy_task_call: Callable, paths
@@ -50,6 +67,7 @@ class GreedyAlgorithm(BaseAlgorithm):
         #     sorted(domain_graph.nodes, key=lambda node: domain_graph.nodes[node]["cpu"]))
 
         free_machines = list(islice(cycle(domain_graph), self._offsets[domain], self._offsets[domain] + len(domain_graph)))
+        # free_machines = self.bfs_slice(task, domain_graph, domain, 2)
 
         # LOG.debug("%s", list(islice(free_machines, len(domain_graph))))
 
@@ -63,7 +81,7 @@ class GreedyAlgorithm(BaseAlgorithm):
                 and domain_graph.nodes[machine]["cpu"] == 0
             ):
                 # If the machine has enough resources, log the placement
-                LOG.info(
+                LOG.debug(
                     "Task %s placed on machine %s in domain %s",
                     task.task_id,
                     machine,
@@ -74,6 +92,7 @@ class GreedyAlgorithm(BaseAlgorithm):
             else:
                 iter_offset += 1
 
+        # free_machines = self.bfs_slice(task, domain_graph, domain, 7)
         iter_offset = 0
         for machine in free_machines:
             if (
@@ -82,7 +101,7 @@ class GreedyAlgorithm(BaseAlgorithm):
                 )[0]
             ):
                 # If the machine has enough resources, log the placement
-                LOG.info(
+                LOG.debug(
                     "Task %s placed on machine %s in domain %s",
                     task.task_id,
                     machine,
@@ -147,26 +166,46 @@ class GreedyAlgorithm(BaseAlgorithm):
                 )
 
                 machine = self._place_task(task, domain, deploy_task_call, paths)
+                self.placements.append(machine)
 
                 if machine is not None:
                     # If the task can be placed, deploy the task
 
                     deploy_task_call(task_dst=machine, path=paths.get(machine, None))
 
-                    last_time = self._resource_manager.get_last_event_time()
+                    last_time = self._resource_manager.latest_task_deadline
+                    # last_time = self._resource_manager.get_last_event_time()
                     # self._resource_manager.perform_events(last_time + 1)
-                    self._phi(
-                        self._resource_manager.resource_history,
-                        self._resource_manager.penalty_history,
-                        0,
-                        last_time,
+                    res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
+                        self._resource_manager.perform_events_virtually(task.start_time)
+
+                    phi_start_time = (
+                            task.start_time - self._reward_time_diff
+                            if task.start_time > self._reward_time_diff
+                            else 0
                     )
+                    phi = self._phi(
+                        res_hist_extrapol_post_placing,
+                        self._resource_manager.penalty_history,
+                        # 0,
+                        phi_start_time,
+                        all_cur_tasks_end_new,
+                    )
+                    self.phi_history.append(phi)
 
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)
 
         PhiCalculator.end_episode()
-        PhiCalculator.plot_result()
+        # PhiCalculator.plot_result()
+
+        placements_json = json.dumps([self.placements])
+        with open(os.path.join(HistoryTracker._result_folder, 'greedy_placements_0-0.json'), 'w') as f:
+            f.write(placements_json)
+
+        phi_json = json.dumps([self.phi_history])
+        with open(os.path.join(HistoryTracker._result_folder, 'greedy_phi.json'), 'w') as f:
+            f.write(phi_json)
 
         return topology

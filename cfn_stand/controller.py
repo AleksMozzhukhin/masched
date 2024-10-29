@@ -7,6 +7,7 @@ from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.paths.base import BasePathCalculator
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.history import HistoryTracker
+from cfn_stand.config import Config
 from typing import Optional, Callable
 
 import logging
@@ -27,6 +28,10 @@ class ExperimentController:
         self.resource_manager = resource_manager
         self.experiment_dir = experiment_dir
         self.phi_final_interval = phi_final_interval
+
+        config = Config.config()
+        if config.mate.reward == 'greedy_phi':
+            self.algorithm.set_greedy_phi(self.input_data.greedy_phi)
 
     def _get_current_topology(self) -> networkx.MultiDiGraph:
         return self.input_data.topology.get()
@@ -57,6 +62,8 @@ class ExperimentController:
             last_time = self.resource_manager.latest_task_deadline
         self.resource_manager.perform_events(last_time + 1)
         penalty = self.resource_manager.penalty_history.penalty_sum(0, last_time)
-        phi = self.phi(self.resource_manager.resource_history, self.resource_manager.penalty_history, 0, last_time)
-        LOG.info(f'Phi value for whole schedule: {phi}')
+        phi, phi_vector = self.phi(self.resource_manager.resource_history, self.resource_manager.penalty_history, 0, last_time, return_vector=True)
+        LOG.info(f'Phi value for whole schedule: {phi} (cpu load = {phi_vector[0]:.4f}, '
+                 f'mem load = {phi_vector[1]:.6f}, cpu dev = {phi_vector[2]:.6f}, '
+                 f'mem dev = {phi_vector[3]:.4f}, penalty (unscaled) = {phi_vector[4]:.4f})')
         LOG.info(f'Penalty value for whole schedule: {penalty}')

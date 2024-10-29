@@ -40,6 +40,7 @@ class WelfordStateNormalizer:
         self._state_num += 1
         return (state - self._state_mean) / np.sqrt(self._state_mean_diff / self._state_num)
 
+
 @gin.configurable
 class BaseDomainEnvironment(object):
     def __init__(self,
@@ -150,6 +151,13 @@ class BaseDomainEnvironment(object):
         # phi components, rewards, penalties and constraints are not saved if this is set to True
         #   (use it if experiment crashes because of insufficient memory)
         self.use_less_memory = use_less_memory
+
+        self._greedy_phi = None
+        self.current_task_number = -1
+
+    def set_greedy_phi(self, greedy_phi):
+        self._greedy_phi = greedy_phi
+        print(f'greedy_phi = {self._greedy_phi}')
 
     def task_sequence(self) -> Generator[Task, None, None]:
         for task in self.current_tasks:
@@ -336,6 +344,21 @@ class BaseDomainEnvironment(object):
                 # last_phi = self.phi(
                 #     self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
                 # return 10.0 / (last_phi + 1e-3)
+        elif self.base_reward == 'greedy_phi':
+            res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
+                self._resource_manager.perform_events_virtually(cur_time)
+            phi_post_placing, phi_vector_post_placing = self.phi(
+                res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                self.reward_previous_time, all_cur_tasks_end_new, return_vector=True)
+            self.phi_history.append(phi_post_placing)
+            for i in range(4):
+                self.phi_components_history[i].append(phi_vector_post_placing[i])
+            current_greedy_phi = self._greedy_phi[self.current_task_number]
+            if phi_post_placing > current_greedy_phi:
+                return 0.1
+            else:
+                return -0.1
+            # return phi_post_placing - current_greedy_phi
 
     def _compute_reward(self, cur_time, current_reward_measure=None, last=False, task_placed=False,
                         task_finish_time: int = None):
@@ -409,6 +432,7 @@ class BaseDomainEnvironment(object):
         self.state_previous_time = 0
         self.reward_previous_time = 0
         self.num_tasks_placed = 0
+        self.current_task_number = -1
 
 
 @gin.configurable
@@ -820,6 +844,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
     def get_next_task(self):
         task = next(self.task_iter)
+        self.current_task_number += 1
         if task:
             self._resource_manager.perform_events(task.start_time)
             self._resource_manager.update_time_bounds(task)

@@ -12,6 +12,10 @@ class BaseAlgorithm(metaclass=abc.ABCMeta):
         self._phi = phi_func
         self._experiment_dir = experiment_dir
         self._model_dir = model_dir
+        self._greedy_phi = None
+
+    def set_greedy_phi(self, greedy_phi):
+        self._greedy_phi = greedy_phi
 
     @abc.abstractmethod
     def step(self, topology: networkx.MultiDiGraph, tasks: list[Task], iteration_num: int) -> networkx.MultiDiGraph:
