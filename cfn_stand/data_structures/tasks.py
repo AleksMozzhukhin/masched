@@ -55,6 +55,7 @@ class Tasks:
 
     def get_all(self) -> list[Task]:
         try:
+            LOG.info(len(self._tasks.__root__))
             return sorted(self._tasks, key=lambda task: task.start_time)
         except KeyError:
             return []

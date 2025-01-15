@@ -62,6 +62,7 @@ def normilized_cut(G, groups):
 
 def quotient_cut(G, groups):
     res = 0
+    print(len(groups))
     for i in range(len(groups)):
         for j in range(i, len(groups)):
             if i != j:
