@@ -331,13 +331,22 @@ class BaseDomainEnvironment(object):
                 self.phi_components_history[i].append(phi_vector[i])
             return phi_value
         elif self.base_reward == 'tasks':
-            if not last:
-                if task_placed:
-                    return 0.0
-                else:
-                    return 0.5
+            # if not last:
+            res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
+                self._resource_manager.perform_events_virtually(cur_time)
+            end_phi_calc_time = all_cur_tasks_end_new
+            phi_post_placing, phi_vector_post_placing = self.phi(
+                res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
+                self.reward_previous_time, end_phi_calc_time, return_vector=True)
+            self.phi_history.append(phi_post_placing)
+            for i in range(4):
+                self.phi_components_history[i].append(phi_vector_post_placing[i])
+            if task_placed:
+                return -1.0 / len(self.current_tasks)
             else:
-                return -self.num_tasks_placed
+                return 50.0 / len(self.current_tasks)
+            # else:
+            #     return -self.num_tasks_placed
                 # last_time = self._resource_manager.get_last_event_time()
                 # self._resource_manager.perform_events(last_time + 1)
                 #
@@ -410,6 +419,7 @@ class BaseDomainEnvironment(object):
         LOG.info(f'last phi = {last_phi:.4f}    (cpu load = {last_phi_vector[0]:.4f}, '
                  f'mem load = {last_phi_vector[1]:.6f}, cpu dev = {last_phi_vector[2]:.6f}, '
                  f'mem dev = {last_phi_vector[3]:.4f}, penalty (unscaled) = {last_phi_vector[4]:.4f})')
+        LOG.info(f'tasks_placed = {self.num_tasks_placed}')
         self.phi_history.append(last_phi)
         for i in range(4):
             self.phi_components_history[i].append(last_phi_vector[i])
@@ -479,12 +489,16 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
 
 @gin.configurable
 class IndependentDomainEnvironment(BaseDomainEnvironment):
-    def __init__(self, *args, **kwargs):
+    # def __init__(self, *args, state_mode='sorted', **kwargs):
+    def __init__(self, *args, state_mode='sequence', **kwargs):
         super(IndependentDomainEnvironment, self).__init__(*args, **kwargs)
         self.all_paths: dict[str, tuple[int, Path]] = {}
         self.all_end_times: dict[str, int] = {}
         self.chosen_node_history = []
         self.penalty_history = []
+        self.state_mode = state_mode
+        self.domain_state_to_sequence = {}
+        self.hg_state_to_sequence = {}
 
         # integer indicating the reason why task failed to place:
         # 0 - task placed successfully
@@ -513,7 +527,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         chosen_domain_index = None
         min_time = None
         for domain_id, node_index in chosen_nodes.items():
-            destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            if self.state_mode == 'sequence':
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            else:
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
             end_time = self.all_end_times[destination_node]
             if chosen_domain_index is None or end_time < min_time:
                 min_time = end_time
@@ -524,7 +541,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         chosen_domain_index = None
         min_load = 0
         for domain_id, node_index in chosen_nodes.items():
-            destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            if self.state_mode == 'sequence':
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+            else:
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
             domain_graph = self._resource_manager.get_domain_graph(domain_id)
             node_data = domain_graph.nodes[destination_node]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
@@ -541,8 +561,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         domain_index = destination domain for task
         return: constraints_met (bool), penalty, max_fraction (if task.splittable), available bandwidth on path
         """
-        domain_id = self._resource_manager.domain_sequence[domain_index]
-        destination_node_id = chosen_nodes[domain_id]
+        if self.state_mode == 'sequence':
+            domain_id = self._resource_manager.domain_sequence[domain_index]
+            destination_node_id = chosen_nodes[domain_id]
+        else:
+            domain_id = self._resource_manager.domain_sequence[self.hg_state_to_sequence[domain_index]]
+            destination_node_id = self.domain_state_to_sequence[domain_id][chosen_nodes[domain_id]]
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
@@ -562,7 +586,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             available bandwidth on path
             task finish time
         """
-        node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+        if self.state_mode == 'sequence':
+            node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
+        else:
+            node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
         transfer_time, path = self.all_paths[node]
         return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
                                                   bandwidth_fraction=bandwidth_fraction,
@@ -660,8 +687,12 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         """
         action_value = destination domain for task
         """
-        domain_id = self._resource_manager.domain_sequence[action_value]
-        destination_node_id = chosen_nodes[domain_id]
+        if self.state_mode == 'sequence':
+            domain_id = self._resource_manager.domain_sequence[action_value]
+            destination_node_id = chosen_nodes[domain_id]
+        else:
+            domain_id = self._resource_manager.domain_sequence[self.hg_state_to_sequence[action_value]]
+            destination_node_id = self.domain_state_to_sequence[domain_id][chosen_nodes[domain_id]]
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
@@ -699,6 +730,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         """
         action_values = destination domains for task
         """
+        if self.state_mode == 'sequence':
+            new_chosen_nodes = {domain : self.domain_state_to_sequence[domain][node] for domain, node in chosen_nodes.items()}
+        else:
+            new_chosen_nodes = chosen_nodes
         cur_time = task.start_time
         all_parts_end_time = 0
         constraints_details = {}
@@ -721,7 +756,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 task_alt.size = size_part
 
                 domain_id = self._resource_manager.domain_sequence[action_value]
-                destination_node_id = chosen_nodes[domain_id]
+                destination_node_id = new_chosen_nodes[domain_id]
                 available_bandwidth = available_bandwidths[domain_id]
                 # destination_node_id = chosen_nodes.get(domain_id)
                 # if destination_node_id is None:
@@ -755,7 +790,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 LOG.info(f"constraints: {constraints_details}")
                 chosen_nodes_list = [self._resource_manager.domain_node_sequence(
                     self._resource_manager.domain_sequence[action_value]
-                )[chosen_nodes[self._resource_manager.domain_sequence[action_value]]]
+                )[new_chosen_nodes[self._resource_manager.domain_sequence[action_value]]]
                      for action_value in action_values]
                 chosen_nodes_fractions_ = {x: y for x, y in zip(chosen_nodes_list, fractions)}
                 available_bandwidths_ = [available_bandwidths[self._resource_manager.domain_sequence[action_value]]
@@ -811,6 +846,71 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return deviation_cpu, deviation_memory
 
     def get_hg_state(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
+        if self.state_mode == 'sequence':
+            return self._get_hg_state_sequence(task, chosen_nodes, max_fractions)
+        else:
+            return self._get_hg_state_sorted(task, chosen_nodes, max_fractions)
+        # a = self._get_hg_state_sequence(task, chosen_nodes, max_fractions)
+        # b = self._get_hg_state_sorted(task, chosen_nodes, max_fractions)
+        # tf.print(f'sequence = {a}')
+        # tf.print(f'sorted = {b}')
+        # print(f'{self.hg_state_to_sequence}\n\n\n')
+        # return b
+
+    def _get_hg_state_sorted(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
+        hg_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
+        node_util_and_index = []
+        for seq_index, domain_id in enumerate(self._resource_manager.domain_sequence):
+            domain_graph = self._resource_manager.get_domain_graph(domain_id)
+            chosen_node_index = self.domain_state_to_sequence[domain_id][chosen_nodes[domain_id]]
+            # print(f'Taking node {chosen_node_index} from index {chosen_nodes[domain_id]} for domain {domain_id}')
+            chosen_node = self._resource_manager.domain_node_sequence(domain_id)[chosen_node_index]
+            node_data = domain_graph.nodes[chosen_node]
+            transfer_time, _ = self.all_paths[chosen_node]
+            if transfer_time is None:
+                transfer_time = task.max_response + 1  # TODO something better?
+            max_frac = max_fractions[domain_id]
+
+            c_used = sum(domain_graph.nodes[node]["cpu"] for node in domain_graph.nodes)
+            C = sum(domain_graph.nodes[node]["max_cpu"] for node in domain_graph.nodes)
+            s_used = sum(domain_graph.nodes[node]["memory"] for node in domain_graph.nodes)
+            S = sum(domain_graph.nodes[node]["max_memory"] for node in domain_graph.nodes)
+            domain_load = int((c_used / C) * 1000)
+
+            node_utilization = self.res_hist_extrapol_pre_placing._time_average(
+                    chosen_node, self.state_previous_time, self.phi_max_time)
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                deviation_cpu, deviation_memory = self._calculate_usage_deviation(chosen_node)
+                node_util_and_index.append((seq_index, domain_load, node_utilization, node_data, deviation_cpu, deviation_memory))
+            elif task.splittable:
+                node_util_and_index.append((seq_index, int(max_frac * 1000), node_utilization, node_data, None, None))
+            else:
+                node_util_and_index.append((seq_index, domain_load, node_utilization, node_data, None, None))
+
+        # node_util_and_index.sort(key=lambda x: x[2]['cpu'] / x[3]['max_cpu'])
+        node_util_and_index.sort(key=lambda x: x[1])
+        for state_index, elem in enumerate(node_util_and_index):
+            seq_index, dom_info, node_utilization, node_data, deviation_cpu, deviation_memory = elem
+            node_state = [dom_info]
+            if self.memory_to_states:
+                node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
+            if self.cpu_to_states:
+                node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                if self.memory_deviation_to_state:
+                    node_state.append(int(deviation_memory * 1000))
+                if self.cpu_deviation_to_state:
+                    node_state.append(int(deviation_cpu * 1000))
+
+            self.hg_state_to_sequence[state_index] = seq_index
+            hg_state.extend(node_state)
+
+        if self.normalize_state:
+            return self.hg_state_normalizer(np.fromiter(hg_state, dtype=np.int64))
+        else:
+            return np.fromiter(hg_state, dtype=np.int64)
+
+    def _get_hg_state_sequence(self, task: Task, chosen_nodes: dict[str, int], max_fractions: dict[str, float]):
         hg_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         for domain_id in self._resource_manager.domain_sequence:
             domain_graph = self._resource_manager.get_domain_graph(domain_id)
@@ -852,7 +952,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             return np.fromiter(hg_state, dtype=np.int64)
 
     def get_next_task(self):
+        # print('-------------------')
         task = next(self.task_iter)
+        self.domain_state_to_sequence = {}
+        self.hg_state_to_sequence = {}
         self.current_task_number += 1
         if task:
             self._resource_manager.perform_events(task.start_time)
@@ -880,6 +983,61 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
+        if self.state_mode == 'sequence':
+            return self._get_domain_state_sequence(task, domain_id)
+        else:
+            return self._get_domain_state_sorted(task, domain_id)
+        # a = self._get_domain_state_sequence(task, domain_id)
+        # b = self._get_domain_state_sorted(task, domain_id)
+        # tf.print(f'sequence = {a}', summarize=-1)
+        # tf.print(f'sorted = {b}', summarize=-1)
+        # print(f'{self.domain_state_to_sequence}\n\n\n')
+        # return b
+
+    def _get_domain_state_sorted(self, task: Task, domain_id: str):
+        domain_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
+        domain_graph = self._resource_manager.get_domain_graph(domain_id)
+        state_to_sequence = {}
+        node_util_and_index = []
+        for seq_index, node in enumerate(self._resource_manager.domain_node_sequence(domain_id)):
+            node_data = domain_graph.nodes[node]
+            transfer_time, _ = self.all_paths[node]
+            if transfer_time is None:
+                transfer_time = task.max_response + 1  # TODO something better?
+
+            node_utilization = self.res_hist_extrapol_pre_placing._time_average(
+                    node, self.state_previous_time, self.phi_max_time)
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                deviation_cpu, deviation_memory = self._calculate_usage_deviation(node)
+                node_util_and_index.append((seq_index, node_utilization, node_data, deviation_cpu, deviation_memory))
+            else:
+                node_util_and_index.append((seq_index, node_utilization, node_data, None, None))
+
+        node_util_and_index.sort(key=lambda x: x[1]['cpu'] / x[2]['max_cpu'])
+        for state_index, elem in enumerate(node_util_and_index):
+            seq_index, node_utilization, node_data, deviation_cpu, deviation_memory = elem
+            node_state = []
+            if self.memory_to_states:
+                # node_state.append(int(memory_fraction * 1000))
+                node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
+            if self.cpu_to_states:
+                node_state.append(int(node_utilization['cpu'] / node_data['max_cpu'] * 1000))
+            if self.memory_deviation_to_state or self.cpu_deviation_to_state:
+                if self.memory_deviation_to_state:
+                    node_state.append(int(deviation_memory * 1000))
+                if self.cpu_deviation_to_state:
+                    node_state.append(int(deviation_cpu * 1000))
+            state_to_sequence[state_index] = seq_index
+
+            domain_state.extend(node_state)
+
+        self.domain_state_to_sequence[domain_id] = state_to_sequence
+        if self.normalize_state:
+            return self.domain_state_normalizers[domain_id](np.fromiter(domain_state, dtype=np.int64))
+        else:
+            return np.fromiter(domain_state, dtype=np.int64)
+
+    def _get_domain_state_sequence(self, task: Task, domain_id: str):
         domain_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         domain_graph = self._resource_manager.get_domain_graph(domain_id)
         for node in self._resource_manager.domain_node_sequence(domain_id):
