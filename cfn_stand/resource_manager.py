@@ -2,6 +2,7 @@ import copy
 import networkx
 import bisect
 import numpy as np
+from cfn_stand.history import HistoryTracker
 from typing import Any, Optional
 from math import ceil
 from collections import defaultdict
@@ -141,6 +142,10 @@ class ResourceManager:
         self._penalty_hist = PenaltyHistory()
 
         self.max_part_estimation_steps = max_part_estimation_steps
+        self.memory_fail = 0
+        self.transfer_fail = 0
+        self.deadline_fail = 0
+        self.fail_tracker = HistoryTracker()
 
     @property
     def number_of_domains(self):
@@ -332,6 +337,7 @@ class ResourceManager:
         self._initialized = True
 
     def reset_graph_attributes(self, edge_attributes=None, node_attributes=None):
+        self.fail_tracker.add_value("failures_deadline_mem_transfer", [self.deadline_fail, self.memory_fail, self.transfer_fail])
         if edge_attributes is None:
             edge_attributes = list(DEFAULT_EDGE_ATTRIBUTES.keys())
         if type(edge_attributes) != list:
@@ -372,6 +378,10 @@ class ResourceManager:
         self.tasks_exec = defaultdict(dict)
         self._res_hist = ResourceHistory(self.get_global_graph())
         self._penalty_hist = PenaltyHistory()
+        self.memory_fail = 0
+        self.transfer_fail = 0
+        self.deadline_fail = 0
+        self.fail_tracker.end_iteration()
 
     def _calculate_transit_maximum_occupied_bandwidth(self, edge_path):
         max_bw = None
@@ -559,6 +569,7 @@ class ResourceManager:
 
         if transfer_time is None:
             LOG.debug(f"CONSTRAINTS: path not found")
+            self.transfer_fail += 1
             if calculate_penalty:
                 arrival_time = cur_time
                 arrival_time_return = None
@@ -571,6 +582,7 @@ class ResourceManager:
 
         if arrival_time > task.start_time + task.max_response:
             LOG.debug(f'CONSTRAINTS: path does not allow the task to start on time')
+            self.transfer_fail += 1
             constraints_details['not_schedulable'] = True
             constraints_details['arrival_not_schedulable'] = True
             if not calculate_penalty:
@@ -603,6 +615,7 @@ class ResourceManager:
 
         if not schedulable:
             # deadline missed if we schedule this task
+            self.deadline_fail += 1
             LOG.debug(f"CONSTRAINTS: deadlines missed")
             finish_time_return = None
         else:
@@ -701,6 +714,7 @@ class ResourceManager:
         constraints_met = True
         if memory_left < 0:
             constraints_met = False
+            self.memory_fail += 1
             LOG.debug(f"CONSTRAINTS: overload by memory {-memory_left}")
             # if deploy:
             #     LOG.info(f"CONSTRAINTS task {task.task_id}: overload by memory {-memory_left}")
@@ -896,7 +910,7 @@ class ResourceManager:
         virtual_res_hist = copy.deepcopy(self._res_hist)
         t = cur_time # last timestamp
         for event in self._events.events:
-            if event.event_type == 'free_node_resource':
+            if event.event_type == 'free_node_resource' or event.event_type == 'finish_task':
                 # LOG.debug(f"VIRTUAL EVENT t={event.t}: free_node_resources({event.data['node']}, {event.data['cpu']}, "
                 #           f"{event.data['memory']})")
                 t = event.t

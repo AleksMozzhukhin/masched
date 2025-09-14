@@ -27,6 +27,9 @@ class PhiCalculator:
     _resource_deviation_src = []
     _use_penalty = False
 
+    _n_nodes = 1
+    _task_start_times = []
+
     @classmethod
     def init_from_config(cls):
         config = Config.config()
@@ -42,6 +45,11 @@ class PhiCalculator:
         if phi_config.penalty_calculation == 'phi':
             cls._use_penalty = True
         cls._coef_penalty = config.mate.penalty_scaling
+
+    @classmethod
+    def init_input_data_values(cls, task_start_times, n_nodes):
+        cls._task_start_times = task_start_times
+        cls._n_nodes = n_nodes
 
     @classmethod
     def set_plot_folder(cls, path: str) -> None:
@@ -119,6 +127,76 @@ class PhiCalculator:
 
         # subtract all penalties on [time_start, time_end] from phi
         penalty = penalty_history.penalty_sum(time_start, time_end)
+        if cls._use_penalty:
+            phi_value += penalty * cls._coef_penalty
+        LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")
+        LOG.debug(f"PHI = {phi_value:.4f}")
+        phi_vector = (nodes_usage_sum['cpu'], nodes_usage_sum['memory'],
+                      nodes_deviation_sum['cpu'], nodes_deviation_sum['memory'], penalty)
+        cls._horizons_phi_values.append(phi_value)
+        cls._horizons_penalties.append(penalty * cls._coef_penalty)
+        if return_vector:
+            return phi_value, phi_vector
+        else:
+            return phi_value
+
+    @classmethod
+    def calculate_phi_normalized(cls, resource_history: ResourceHistory, penalty_history: PenaltyHistory,
+                      time_start: int, time_end: int, return_vector: bool = False):
+        # calculate phi as it is in problem statement
+        nodes = list(resource_history.nodes_capacity.keys())
+        n_nodes = len(nodes)
+        phi_value = 0.0
+
+        # calculating alpha*(...) and beta*(...) parts of phi value (results also used in the gamma*(...) part)
+        coefs = {'cpu': cls._coef_cpu,
+                 'memory': cls._coef_memory}
+        nodes_usage_sum = {'cpu': 0.0,
+                           'memory': 0.0}
+        nodes_timeavg_usages = {}
+        # debug_strings = {'cpu': [], 'memory': []}
+        for node in nodes:
+            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
+            timeavg_rem = resource_history._time_average(node, time_start, time_end)
+            timeavg_usage = dict(
+                (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
+            )
+            nodes_timeavg_usages[node] = timeavg_usage
+            for rsrc in ('cpu', 'memory'):
+                nodes_usage_sum[rsrc] += timeavg_usage[rsrc]
+                # debug_strings[rsrc].append(f"{timeavg_usage[rsrc]:.4f}")
+
+        # adding alpha*(...) and beta*(...) parts to phi value
+        for rsrc in ('cpu', 'memory'):
+            # LOG.debug(f"phi({time_start}, {time_end}) += {coefs[rsrc]:.2f} * "
+            #           f"[{' + '.join(debug_strings[rsrc])}]")
+            # LOG.debug(f" = {coefs[rsrc]:.2f} * {nodes_usage_sum[rsrc]:.4f}")
+            phi_value += coefs[rsrc] * nodes_usage_sum[rsrc]
+
+        # calculating gamma*(...) part of phi value
+        nodes_deviation_sum = {'cpu': 0.0,
+                              'memory': 0.0}
+        # debug_strings = {'cpu': [], 'memory': []}
+        for node in nodes:
+            for rsrc in ('cpu', 'memory'):
+                nodes_deviation_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
+                                          - nodes_usage_sum[rsrc] / n_nodes, 2)
+                # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
+                #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
+
+        for rsrc in ('cpu', 'memory'):
+            nodes_deviation_sum[rsrc] /= cls._n_nodes
+            nodes_usage_sum[rsrc] /= cls._n_nodes
+
+        for rsrc in cls._resource_deviation_src:
+            # LOG.debug(f"phi({time_start}, {time_end}) += {cls._coef_deviations:.2f} * "
+            #           f"[{' + '.join(debug_strings[rsrc])}]")
+            # LOG.debug(f" = {cls._coef_deviations:.2f} * {nodes_deviation_sum[rsrc]:.4f}")
+            phi_value += cls._coef_deviations * nodes_deviation_sum[rsrc]
+
+        num_tasks_spawned_in_interval = sum(1 for t in cls._task_start_times if time_start <= t <= time_end)
+        # subtract all penalties on [time_start, time_end] from phi
+        penalty = penalty_history.penalty_sum(time_start, time_end) / num_tasks_spawned_in_interval
         if cls._use_penalty:
             phi_value += penalty * cls._coef_penalty
         LOG.debug(f"phi({time_start}, {time_end}) += penalty = {penalty}")

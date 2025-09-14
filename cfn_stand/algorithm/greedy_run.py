@@ -139,6 +139,9 @@ class GreedyAlgorithm(BaseAlgorithm):
 
         for task in tasks:
             task.splittable = False
+            self._resource_manager.update_time_bounds(task)
+            self._resource_manager.perform_events(task.start_time)
+
             # Calculate load for each domain
             domain_loads = {
                 domain: self._calculate_load(domain)
@@ -147,9 +150,6 @@ class GreedyAlgorithm(BaseAlgorithm):
             LOG.debug(domain_loads)
             # Sort domains by load
             sorted_domains = sorted(domain_loads, key=domain_loads.get)
-            
-            self._resource_manager.update_time_bounds(task)
-            self._resource_manager.perform_events(task.start_time)
 
             paths = self._resource_manager._path_calculator.calculate_all(
                 global_graph, transit_graph, domain_graphs, task.start_node
@@ -166,9 +166,9 @@ class GreedyAlgorithm(BaseAlgorithm):
                 )
 
                 machine = self._place_task(task, domain, deploy_task_call, paths)
-                self.placements.append(machine)
 
                 if machine is not None:
+                    self.placements.append(machine)
                     # If the task can be placed, deploy the task
 
                     deploy_task_call(task_dst=machine, path=paths.get(machine, None))
@@ -178,6 +178,8 @@ class GreedyAlgorithm(BaseAlgorithm):
                     # self._resource_manager.perform_events(last_time + 1)
                     res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                         self._resource_manager.perform_events_virtually(task.start_time)
+
+                    self._resource_manager.penalty_history.add_penalty(task.start_time, 0.0)
 
                     phi_start_time = (
                             task.start_time - self._reward_time_diff
@@ -196,6 +198,7 @@ class GreedyAlgorithm(BaseAlgorithm):
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)
+                self._resource_manager.penalty_history.add_penalty(task.start_time, 0.2)
 
         PhiCalculator.end_episode()
         # PhiCalculator.plot_result()

@@ -43,6 +43,7 @@ class ExperimentController:
         topo = self.input_data.topology.get()
         self.resource_manager.initialize_topology(topo)
         PhiCalculator.init_from_config()
+        PhiCalculator.init_input_data_values([t.start_time for t in self.input_data.tasks.get_all()], len(topo.nodes()))
 
         for iteration in range(self.num_iterations):
             LOG.debug(f"ITERATION {iteration}:")
