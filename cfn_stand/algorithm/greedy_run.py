@@ -32,6 +32,7 @@ class GreedyAlgorithm(BaseAlgorithm):
         self._alpha = conf.greedy.alpha
         self._beta = conf.greedy.beta
         self._reward_time_diff = conf.mate.reward_time_diff
+        self._penalty_scaling = conf.mate.penalty_scaling
         self.placements = []
         self.phi_history = []
 
@@ -198,7 +199,7 @@ class GreedyAlgorithm(BaseAlgorithm):
                     break
             else:
                 LOG.error("Failed to place task %s", task.task_id)
-                self._resource_manager.penalty_history.add_penalty(task.start_time, 0.2)
+                self._resource_manager.penalty_history.add_penalty(task.start_time, 0.2 * self._penalty_scaling)
 
         PhiCalculator.end_episode()
         # PhiCalculator.plot_result()
