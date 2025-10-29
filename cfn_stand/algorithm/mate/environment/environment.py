@@ -1,4 +1,4 @@
-import gin.tf
+import gin
 import copy
 import numpy as np
 import networkx as nx

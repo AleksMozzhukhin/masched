@@ -1,11 +1,12 @@
 import csv
 import os
 import random
-import gin.tf
+import gin
 import numpy as np
-import tensorflow as tf
-import tensorflow_probability as tfp
-from tensorflow import keras
+import torch
+from torch.distributions import Categorical
+import torch.optim as optim
+from torch.nn.utils import clip_grad_norm_
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.environment import Environment
@@ -14,12 +15,13 @@ from cfn_stand.algorithm.mate.lib.critic import Critic
 from cfn_stand.history import HistoryTracker
 
 from logging import getLogger
+
 LOG = getLogger(__name__)
 
 
 @gin.configurable
 class PPOAgent(object):
-    """An implementation of a GNN-based PPO Agent"""
+    """An implementation of a GNN-based PPO Agent (PyTorch port)."""
 
     def __init__(self,
                  env: Environment,
@@ -35,10 +37,7 @@ class PPOAgent(object):
                  batch_size=25,
                  epochs=3,
                  eval_period=150,
-                 optimizer=tf.keras.optimizers.legacy.Adam(  # for tensorflow<2.11 remove legacy!
-                     learning_rate=0.0003,
-                     beta_1=0.9,
-                     epsilon=0.00001),
+                 optimizer=None,
                  base_dir='logs',
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
@@ -50,7 +49,23 @@ class PPOAgent(object):
         self.actor = None
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
-        self.optimizer = optimizer
+
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # self.device='cpu'
+        self.actor.to(self.device)
+        self.critic.to(self.device)
+
+        # Оптимизатор: замена keras.optimizers.Adam -> torch.optim.Adam
+        if optimizer is None:
+            self.optimizer = optim.Adam(
+                list(self.actor.parameters()) + list(self.critic.parameters()),
+                lr=0.0003,
+                betas=(0.9, 0.999),
+                eps=1e-5,
+            )
+        else:
+            self.optimizer = optimizer
+
         self.critic_loss_factor = critic_loss_factor
         self.entropy_loss_factor = entropy_loss_factor
         self.normalize_advantages = normalize_advantages
@@ -80,7 +95,8 @@ class PPOAgent(object):
         self.actor = Actor(self.env.G, num_actions=1, num_features=self.env.num_features,
                            message_iterations=self.message_iterations)
         self.actor.build()
-        self.critic = Critic(self.env.G, num_features=self.env.num_features, message_iterations=self.message_iterations)
+        self.critic = Critic(self.env.G, num_features=self.env.num_features,
+                             message_iterations=self.message_iterations)
         self.critic.build()
 
     def gae_estimation(self, rewards, values, last_value):
@@ -101,7 +117,7 @@ class PPOAgent(object):
 
     def run_episode(self):
         self.env.reset()
-        n_tasks = len(self.env.current_tasks) # number of horizons in this episode
+        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
         state, task = self.env.get_state()
         states = np.zeros((n_tasks, self.env.n_nodes *
                            self.actor.num_features), dtype=np.float32)
@@ -118,13 +134,12 @@ class PPOAgent(object):
             print()
             LOG.debug(f"state: {self.env.num_features}, {self.env.n_nodes}, {state.shape}, {state}")
             action, log_prob, raw_probs, logits = self.act(state)
-            # LOG.debug(f"raw_probs {len(raw_probs)}, {raw_probs}")
             value = self.run_critic(state)
 
             if self.env.constraints == 'zero_prob':
                 # set logits to -inf for actions not satisfying constraints,
                 # then choose the action according to new logits
-                logits_numpy = logits.numpy()
+                logits_numpy = logits.detach().cpu().numpy()
                 changed = False
                 max_fractions = []
                 for action2 in range(len(logits)):
@@ -140,35 +155,41 @@ class PPOAgent(object):
             else:
                 max_fractions = np.ones(len(logits))
 
-            action_numpy = action.numpy()  # chosen node idx
+            action_numpy = action.detach().cpu().numpy()  # chosen node idx
             if action_numpy >= len(logits):
                 # can't deploy task on any node, but we'll still choose one (TODO different approach)
-                action_numpy = random.randint(0, len(logits)-1)
-                action = tf.convert_to_tensor(action_numpy)
+                action_numpy = random.randint(0, len(logits) - 1)
+                action = torch.as_tensor(action_numpy)
+
             log_prob = raw_probs[action_numpy]
-            LOG.debug(f"logits {logits.numpy()}, action {action_numpy}")
-            LOG.debug(f"raw_probs {[float(x.numpy()) for x in raw_probs]}")
+            LOG.debug(f"logits {logits.detach().cpu().numpy()}, action {action_numpy}")
+            LOG.debug(f"raw_probs {[float(x.detach().cpu().numpy()) for x in raw_probs]}")
             action_node = self.env.node_labels[action_numpy]
             if not task.splittable:
                 next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
             else:
                 actions_to_split = list(range(len(logits)))
                 # assert(abs(sum(raw_probs) - 1.) <= 1e-5)
-                raw_probs_numpy = np.array([float(x.numpy()) for x in raw_probs])
+                raw_probs_numpy = np.array([float(x.detach().cpu().numpy()) for x in raw_probs])
                 fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
                 LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
-                next_state, task, reward = self.env.step_split(actions_to_split, task, fractions, last=(horizon_number == n_tasks - 1))
+                next_state, task, reward = self.env.step_split(
+                    actions_to_split,
+                    task,
+                    fractions,
+                    last=(horizon_number == n_tasks - 1)
+                )
             probabilities.append(raw_probs)
             action_labels.append(action_node)
             states[horizon_number] = state
             actions[horizon_number] = action
             rewards[horizon_number] = reward
             log_probs[horizon_number] = log_prob
-            values[horizon_number] = value.numpy()[0]
+            values[horizon_number] = value.detach().cpu().numpy()[0]
             state = next_state
             horizon_number += 1
         value = self.run_critic(state)
-        last_value = value.numpy()[0]
+        last_value = value.detach().cpu().numpy()[0]
         self.tracker.add_value('actions', actions)
         self.tracker.add_value('action_labels', action_labels)
         self.tracker.add_value('rewards', rewards)
@@ -190,9 +211,9 @@ class PPOAgent(object):
                                                                                      advantages[minibatch_ind],
                                                                                      log_probs[minibatch_ind])
                 self.apply_grads(grads)
-                actor_losses.append(actor_loss.numpy())
-                critic_losses.append(critic_loss.numpy())
-                losses.append(loss.numpy())
+                actor_losses.append(actor_loss.detach().cpu().numpy())
+                critic_losses.append(critic_loss.detach().cpu().numpy())
+                losses.append(loss.detach().cpu().numpy())
         return actor_losses, critic_losses, losses
 
     def train_and_evaluate(self):
@@ -216,98 +237,141 @@ class PPOAgent(object):
                 PhiCalculator.plot_result()
         return self.env.G
 
-    @tf.function
     def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
-        ratio = tf.exp(new_log_probs - old_log_probs)
+        ratio = torch.exp(new_log_probs - old_log_probs)
         pg_loss_1 = - advantages * ratio
-        pg_loss_2 = - advantages * \
-            tf.clip_by_value(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
-        actor_loss = tf.reduce_mean(tf.maximum(pg_loss_1, pg_loss_2))
+        pg_loss_2 = - advantages * torch.clamp(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
+        actor_loss = torch.mean(torch.maximum(pg_loss_1, pg_loss_2))
         return actor_loss
 
-    @tf.function
     def get_new_log_prob_and_entropy(self, state, action):
-        logits = self.actor(state, training=True)
-        probs = tfp.distributions.Categorical(logits=logits)
-        return (probs.log_prob(action), probs.entropy())
+        # Режим обучения: включаем dropout и т.д.
+        self.actor.train()
+        if not isinstance(state, torch.Tensor):
+            state_t = torch.as_tensor(state, dtype=torch.float32, device=self.device)
+        else:
+            state_t = state.to(dtype=torch.float32, device=self.device)
 
-    @tf.function
+        logits = self.actor(state_t)
+
+        dist = Categorical(logits=logits)
+        action_t = torch.as_tensor(action, dtype=torch.int64, device=self.device)
+        log_prob = dist.log_prob(action_t)
+        entropy = dist.entropy()
+        return log_prob, entropy
+
     def compute_losses_and_grads(self, states, actions, returns, advantages, old_log_probs):
-        with tf.GradientTape(persistent=True) as tape:
-            new_log_probs, entropy = tf.map_fn(lambda x: self.get_new_log_prob_and_entropy(x[0], x[1]),
-                                               (states, actions), fn_output_signature=(tf.float32, tf.float32))
-            values = tf.map_fn(lambda x: self.critic(x, training=True),
-                               states, fn_output_signature=tf.float32)
-            values = tf.reshape(values, [-1])
-            critic_loss = tf.reduce_mean(tf.square(returns - values))
-            entropy_loss = tf.reduce_mean(entropy)
-            actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs, advantages)
-            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
-        grads = tape.gradient(loss, self.actor.trainable_variables +
-                              self.critic.trainable_variables)
+        # Переключаем модели в train() для корректной работы Dropout
+        self.actor.train()
+        self.critic.train()
+
+        self.optimizer.zero_grad()
+
+        new_log_probs_list = []
+        entropy_list = []
+        values_list = []
+
+        for i in range(len(states)):
+            state_t = torch.as_tensor(states[i], dtype=torch.float32, device=self.device)
+            action_t = torch.as_tensor(actions[i], dtype=torch.int64, device=self.device)
+
+            # get_new_log_prob_and_entropy уже кладёт входы на self.device,
+            # но мы передаём action_t/state_t для единообразия:
+            log_p_i, ent_i = self.get_new_log_prob_and_entropy(state_t, action_t)
+
+            new_log_probs_list.append(log_p_i)
+            entropy_list.append(ent_i)
+
+            # critic уже на self.device, state_t тоже -> values_list на self.device
+            values_list.append(self.critic(state_t))
+
+        new_log_probs = torch.stack(new_log_probs_list).reshape(-1)
+        entropy = torch.stack(entropy_list).reshape(-1)
+        values = torch.stack(values_list).reshape(-1)
+
+        # ВАЖНО: перенос вспомогательных тензоров на self.device
+        returns_t = torch.as_tensor(returns, dtype=torch.float32, device=self.device)
+        advantages_t = torch.as_tensor(advantages, dtype=torch.float32, device=self.device)
+        old_log_probs_t = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
+
+        critic_loss = torch.mean((returns_t - values) ** 2)
+        entropy_loss = torch.mean(entropy)
+        actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs_t, advantages_t)
+
+        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+
+        loss.backward()
+
         if self.max_grad_norm is not None:
-            grads, _grad_norm = tf.clip_by_global_norm(grads, self.max_grad_norm)
+            clip_grad_norm_(list(self.actor.parameters()) + list(self.critic.parameters()),
+                            self.max_grad_norm)
+
+        grads = [p.grad for p in self.actor.parameters()] + [p.grad for p in self.critic.parameters()]
+
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, grads):
-        self.optimizer.apply_gradients(
-            zip(grads, self.actor.trainable_variables + self.critic.trainable_variables))
+        # В PyTorch шаг оптимизатора использует накопленные .grad
+        self.optimizer.step()
 
-    @tf.function
     def act(self, state):
-        logits = self.actor(state)
-        if tf.math.reduce_any(tf.math.is_nan(logits)):
-            logits = tf.ones(logits.shape, dtype=tf.dtypes.float32)
-        probs = tfp.distributions.Categorical(logits=logits)
-        probabilities = [probs.prob(x) for x in range(len(logits))]
-        if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-        else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
-        log_probs = None
-        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
+        # inference mode: Dropout выключен
+        self.actor.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
+            logits = self.actor(state_t)
+            if torch.isnan(logits).any():
+                logits = torch.ones(logits.shape, dtype=torch.float32)
+            dist = Categorical(logits=logits)
+            probabilities = [dist.probs[x] for x in range(len(logits))]
+            if random.uniform(0, 1) > self.eps:
+                action = torch.argmax(logits).to(torch.int64)
+            else:
+                action = dist.sample().to(torch.int64)
+            log_probs = None
+            # log_probs = dist.log_prob(action) # activate this when fixed nans issue
         return action, log_probs, probabilities, logits
 
     # TODO what to do if any action violates the constraints? e.g. all logits are zeros
-    @tf.function
     def choose_action(self, logits_numpy):
-        logits = tf.convert_to_tensor(logits_numpy)
-        probs = tfp.distributions.Categorical(logits=logits)
-        probabilities = [probs.prob(x) for x in range(len(logits))]
+        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+        dist = Categorical(logits=logits)
+        probabilities = [dist.probs[x] for x in range(len(logits))]
         if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+            action = torch.argmax(logits).to(torch.int64)
         else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
+            action = dist.sample().to(torch.int64)
 
         log_probs = None
-        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
+        # log_probs = dist.log_prob(action) # activate this when fixed nans issue
         return action, log_probs, probabilities, logits
 
-    @tf.function
     def run_critic(self, state):
-        return self.critic(state)
+        self.critic.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
+            return self.critic(state_t)
 
     def save_model(self, checkpoint_dir):
-        self.actor.save(checkpoint_dir + '/actor')
-        self.critic.save(checkpoint_dir + '/critic')
+        torch.save(self.actor.state_dict(), checkpoint_dir + '/actor.pt')
+        torch.save(self.critic.state_dict(), checkpoint_dir + '/critic.pt')
 
     def load_model(self, actor_model, critic_model):
-        for w_model, w_actor in zip(actor_model,
-                                    self.actor.trainable_variables):
-            w_actor.assign(w_model)
-        for w_model, w_critic in zip(critic_model,
-                                     self.critic.trainable_variables):
-            w_critic.assign(w_model)
+        # В новой версии ожидаем state_dict (PyTorch)
+        if isinstance(actor_model, dict):
+            self.actor.load_state_dict(actor_model)
+        if isinstance(critic_model, dict):
+            self.critic.load_state_dict(critic_model)
 
     def load_saved_model(self, model_dir):
-        model = keras.models.load_model(model_dir + '/actor')
-        for w_model, w_actor in zip(model.trainable_variables,
-                                    self.actor.trainable_variables):
-            w_actor.assign(w_model)
-        model = keras.models.load_model(model_dir + '/critic')
-        for w_model, w_critic in zip(model.trainable_variables,
-                                     self.critic.trainable_variables):
-            w_critic.assign(w_model)
+        self.actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
+        self.critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
         self.model_dir = model_dir
         self.reload_model = True
 
@@ -326,8 +390,8 @@ class PPOAgent(object):
             # PPOAGENT
             batch = 'batch' + str(self.batch_size)
             gae_lambda = 'gae' + str(self.gae_lambda)
-            lr = 'lr' + str(self.optimizer.get_config()['learning_rate'])
-            epsilon = 'epsilon' + str(self.optimizer.epsilon)
+            lr = 'lr' + str(self.optimizer.param_groups[0]['lr'])
+            epsilon = 'epsilon' + str(self.optimizer.defaults['eps'])
             clip = 'clip' + str(self.clip_param)
             gamma = 'gamma' + str(self.gamma)
             episodes = 'episodes' + str(self.eval_period)
@@ -344,9 +408,9 @@ class PPOAgent(object):
             dropout = 'drop' + str(self.actor.dropout_rate)
             activation = self.actor.activation_fn
             base_reward = self.env.base_reward
-            reward_comp = self.env.reward_computation
+            reward_computation = self.env.reward_computation
             function_folder = '-'.join((state_size, iters, aggregation, nn_size, dropout, activation,
-                                        base_reward, reward_comp))
+                                        base_reward, reward_computation))
 
             self.experiment_identifier = os.path.join(agent_folder, function_folder)
 

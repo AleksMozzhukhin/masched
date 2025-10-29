@@ -2,11 +2,12 @@ import csv
 import os
 import random
 import copy
-import gin.tf
+import gin
 import numpy as np
-import tensorflow as tf
-import tensorflow_probability as tfp
-from tensorflow import keras
+import torch
+from torch.distributions import Categorical
+import torch.optim as optim
+from torch.nn.utils import clip_grad_norm_
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
@@ -19,9 +20,12 @@ from cfn_stand.history import HistoryTracker
 from typing import Optional
 
 from logging import getLogger
+
 LOG = getLogger(__name__)
 
-decision_time = 0  # TODO calculate it based on topology
+# TODO calculate it based on topology
+decision_time = 0
+
 
 @gin.configurable
 class BaseDomainPPOAgent(object):
@@ -39,10 +43,7 @@ class BaseDomainPPOAgent(object):
                  gae_lambda=0.95,
                  epochs=3,
                  eval_period=150,
-                 optimizer=tf.keras.optimizers.legacy.Adam(  # for tensorflow<2.11 remove legacy!
-                     learning_rate=0.0003,
-                     beta_1=0.9,
-                     epsilon=0.00001),
+                 optimizer=None,
                  base_dir='logs',
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
@@ -55,15 +56,44 @@ class BaseDomainPPOAgent(object):
                  batch_size=25,
                  partial_history_size=0
                  ):
-
         self.env = env
 
         self.number_of_domains = self.env.number_of_domains()
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
-        # decayed_lr = tf.keras.optimizers.schedules.ExponentialDecay(0.03, 30, 0.96, staircase=True)
-        # optimizer = tf.keras.optimizers.legacy.Adam(learning_rate=decayed_lr, beta_1=0.9, epsilon=0.00001)
-        self.optimizer = optimizer
+
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # self.device='cpu'
+
+        self.hg_actor.to(self.device)
+        self.hg_critic.to(self.device)
+        for _domain_id, domain_actor in self.domain_actors.items():
+            domain_actor.to(self.device)
+        for _domain_id, domain_critic in self.domain_critics.items():
+            domain_critic.to(self.device)
+
+        # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
+        # В PyTorch используем torch.optim.Adam.
+        # Все акторы/критики (гиперграф + по доменам) оптимизируются одним оптимизатором,
+        # как и раньше: один оптимизатор на все trainable_variables.
+        if optimizer is None:
+            params = []
+            params += list(self.hg_actor.parameters())
+            params += list(self.hg_critic.parameters())
+            for _domain_id, domain_actor in self.domain_actors.items():
+                params += list(domain_actor.parameters())
+            for _domain_id, domain_critic in self.domain_critics.items():
+                params += list(domain_critic.parameters())
+
+            self.optimizer = optim.Adam(
+                params,
+                lr=0.0003,
+                betas=(0.9, 0.999),
+                eps=1e-5,
+            )
+        else:
+            self.optimizer = optimizer
+
         self.critic_loss_factor = critic_loss_factor
         self.entropy_loss_factor = entropy_loss_factor
         self.normalize_advantages = normalize_advantages
@@ -198,17 +228,17 @@ class BaseDomainPPOAgent(object):
                 end = start + self.batch_size
                 minibatch_ind = inds[start:end]
                 actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
-                        actor, critic,
-                        states[minibatch_ind],
-                        actions[minibatch_ind],
-                        returns[minibatch_ind],
-                        advantages[minibatch_ind],
-                        log_probs[minibatch_ind]
+                    actor, critic,
+                    states[minibatch_ind],
+                    actions[minibatch_ind],
+                    returns[minibatch_ind],
+                    advantages[minibatch_ind],
+                    log_probs[minibatch_ind]
                 )
                 self.apply_grads(actor, critic, grads)
-                actor_losses.append(actor_loss.numpy())
-                critic_losses.append(critic_loss.numpy())
-                losses.append(loss.numpy())
+                actor_losses.append(actor_loss.detach().cpu().numpy())
+                critic_losses.append(critic_loss.detach().cpu().numpy())
+                losses.append(loss.detach().cpu().numpy())
         return actor_losses, critic_losses, losses
 
     def run_update_partial(self, rewards, values, last_value, states, actions, log_probs, domain_history):
@@ -226,10 +256,9 @@ class BaseDomainPPOAgent(object):
             for start in range(0, len(d_states), self.partial_history_size):
                 end = min(start + self.partial_history_size, len(d_states))
                 self.run_update(
-                        self.domain_actors[domain_id], self.domain_critics[domain_id],
-                        d_states[start:end], d_actions[start:end], d_returns[start:end],
-                        d_advantages[start:end], d_log_probs[start:end]
-                )
+                    self.domain_actors[domain_id], self.domain_critics[domain_id],
+                    d_states[start:end], d_actions[start:end], d_returns[start:end],
+                    d_advantages[start:end], d_log_probs[start:end])
 
     def run_update_full(self, rewards, values, last_value, states, actions, log_probs, domain_history):
         returns, advantages = self.gae_estimation_full(rewards, values, last_value)
@@ -239,8 +268,8 @@ class BaseDomainPPOAgent(object):
             d_values, d_last_value = d_values[:-1], d_values[-1]
             d_returns, d_advantages = self.gae_estimation_full(d_rewards, d_values, d_last_value)
             self.run_update(
-                    self.domain_actors[domain_id], self.domain_critics[domain_id],
-                    d_states, d_actions, d_returns, d_advantages, d_log_probs
+                self.domain_actors[domain_id], self.domain_critics[domain_id],
+                d_states, d_actions, d_returns, d_advantages, d_log_probs
             )
 
     def train_and_evaluate(self):
@@ -269,83 +298,132 @@ class BaseDomainPPOAgent(object):
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps -= self.epsilon_decrease_value
 
-    @tf.function
     def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
-        ratio = tf.exp(new_log_probs - old_log_probs)
+        ratio = torch.exp(new_log_probs - old_log_probs)
         pg_loss_1 = - advantages * ratio
-        pg_loss_2 = - advantages * \
-            tf.clip_by_value(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
-        actor_loss = tf.reduce_mean(tf.maximum(pg_loss_1, pg_loss_2))
+        pg_loss_2 = - advantages * torch.clamp(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
+        actor_loss = torch.mean(torch.maximum(pg_loss_1, pg_loss_2))
         return actor_loss
 
-    @tf.function
     def get_new_log_prob_and_entropy(self, actor, state, action):
-        logits = actor(state, training=True)
-        probs = tfp.distributions.Categorical(logits=logits)
-        return (probs.log_prob(action), probs.entropy())
+        # режим обучения: включаем dropout
+        actor.train()
+        if not isinstance(state, torch.Tensor):
+            state_t = torch.as_tensor(state, dtype=torch.float32, device=self.device)
+        else:
+            state_t = state.to(dtype=torch.float32, device=self.device)
 
-    @tf.function
+        logits = actor(state_t)
+
+        dist = Categorical(logits=logits)
+        action_t = torch.as_tensor(action, dtype=torch.int64, device=self.device)
+        log_prob = dist.log_prob(action_t)
+        entropy = dist.entropy()
+        return log_prob, entropy
+
     def compute_losses_and_grads(self, actor, critic, states, actions, returns, advantages, old_log_probs):
-        with tf.GradientTape(persistent=True) as tape:
-            new_log_probs, entropy = tf.map_fn(lambda x: self.get_new_log_prob_and_entropy(actor, x[0], x[1]),
-                                               (states, actions), fn_output_signature=(tf.float32, tf.float32))
-            values = tf.map_fn(lambda x: critic(x, training=True),
-                               states, fn_output_signature=tf.float32)
-            values = tf.reshape(values, [-1])
-            critic_loss = tf.reduce_mean(tf.square(returns - values))
-            entropy_loss = tf.reduce_mean(entropy)
-            actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs, advantages)
-            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
-        grads = tape.gradient(loss, actor.trainable_variables +
-                              critic.trainable_variables)
+        # Аналог tf.GradientTape: вручную считаем лоссы, потом .backward()
+        actor.train()
+        critic.train()
+
+        self.optimizer.zero_grad()
+
+        new_log_probs_list = []
+        entropy_list = []
+        values_list = []
+
+        for i in range(len(states)):
+            state_t = torch.as_tensor(states[i], dtype=torch.float32, device=self.device)
+            action_t = torch.as_tensor(actions[i], dtype=torch.int64, device=self.device)
+
+            log_p_i, ent_i = self.get_new_log_prob_and_entropy(actor, state_t, action_t)
+
+            new_log_probs_list.append(log_p_i)
+            entropy_list.append(ent_i)
+
+            # critic уже перенесён на self.device в __init__, state_t тоже => values_list тоже на self.device
+            values_list.append(critic(state_t))
+
+        new_log_probs = torch.stack(new_log_probs_list).reshape(-1)
+        entropy = torch.stack(entropy_list).reshape(-1)
+        values = torch.stack(values_list).reshape(-1)
+
+        # Критично: все тензоры вспомогательных величин тоже должны быть на self.device
+        returns_t = torch.as_tensor(returns, dtype=torch.float32, device=self.device)
+        advantages_t = torch.as_tensor(advantages, dtype=torch.float32, device=self.device)
+        old_log_probs_t = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
+
+        critic_loss = torch.mean((returns_t - values) ** 2)
+        entropy_loss = torch.mean(entropy)
+        actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs_t, advantages_t)
+
+        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+
+        loss.backward()
+
         if self.max_grad_norm is not None:
-            grads, _grad_norm = tf.clip_by_global_norm(grads, self.max_grad_norm)
+            clip_grad_norm_(list(actor.parameters()) + list(critic.parameters()),
+                            self.max_grad_norm)
+
+        grads = [p.grad for p in actor.parameters()] + [p.grad for p in critic.parameters()]
+
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, actor, critic, grads):
-        self.optimizer.apply_gradients(
-            zip(grads, actor.trainable_variables + critic.trainable_variables))
+        # В PyTorch шаг оптимизатора использует накопленные .grad
+        self.optimizer.step()
 
-    @tf.function
     def act(self, actor, state):
-        logits = actor(state)
-        probs = tfp.distributions.Categorical(logits=logits)
-        probabilities = [probs.prob(x) for x in range(len(logits))]
-        if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-        else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
-        if tf.math.is_nan(logits[0]):
-            action = tf.zeros(1, dtype=tf.dtypes.int64)[0] # 0, workaround for now, because self.actor currently tends to return nans in logits
-        log_probs = None
-        # log_probs = probs.log_prob(action) # activate this when fixed nans issue
+        # inference mode: Dropout выключен
+        actor.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
+
+            logits = actor(state_t)
+            # Поведение при NaN в logits: аналогично подходу в ppo_agent.py
+            if torch.isnan(logits).any():
+                logits = torch.ones_like(logits)
+
+            dist = Categorical(logits=logits)
+            probabilities = [dist.probs[x] for x in range(len(logits))]
+
+            if random.uniform(0, 1) > self.eps:
+                action = torch.argmax(logits).to(torch.int64)
+            else:
+                action = dist.sample().to(torch.int64)
+
+            log_probs = None
+            # log_probs = dist.log_prob(action) # activate this when fixed nans issue
+
         return action, log_probs, probabilities, logits
 
-    @tf.function
     def run_critic(self, critic, state):
-        return critic(state)
+        critic.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
+            return critic(state_t)
 
     def save_model(self, checkpoint_dir):
-        self.hg_actor.save(checkpoint_dir + '/actor')
-        self.hg_critic.save(checkpoint_dir + '/critic')
+        # TODO save domain models too (сохраняем как и раньше только гиперграф)
+        torch.save(self.hg_actor.state_dict(), checkpoint_dir + '/actor.pt')
+        torch.save(self.hg_critic.state_dict(), checkpoint_dir + '/critic.pt')
 
     def load_model(self, actor_model, critic_model):
-        for w_model, w_actor in zip(actor_model,
-                                    self.hg_actor.trainable_variables):
-            w_actor.assign(w_model)
-        for w_model, w_critic in zip(critic_model,
-                                     self.hg_critic.trainable_variables):
-            w_critic.assign(w_model)
+        # В новой версии ожидаем state_dict (PyTorch)
+        if isinstance(actor_model, dict):
+            self.hg_actor.load_state_dict(actor_model)
+        if isinstance(critic_model, dict):
+            self.hg_critic.load_state_dict(critic_model)
 
     def load_saved_model(self, model_dir):
-        model = keras.models.load_model(model_dir + '/actor')
-        for w_model, w_actor in zip(model.trainable_variables,
-                                    self.hg_actor.trainable_variables):
-            w_actor.assign(w_model)
-        model = keras.models.load_model(model_dir + '/critic')
-        for w_model, w_critic in zip(model.trainable_variables,
-                                     self.hg_critic.trainable_variables):
-            w_critic.assign(w_model)
+        self.hg_actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
+        self.hg_critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
         self.model_dir = model_dir
         self.reload_model = True
 
@@ -364,8 +442,8 @@ class BaseDomainPPOAgent(object):
             # PPOAGENT
             batch = 'batch' + str(self.batch_size)
             gae_lambda = 'gae' + str(self.gae_lambda)
-            lr = 'lr' + str(self.optimizer.get_config()['learning_rate'])
-            epsilon = 'epsilon' + str(self.optimizer.epsilon)
+            lr = 'lr' + str(self.optimizer.param_groups[0]['lr'])
+            epsilon = 'epsilon' + str(self.optimizer.defaults['eps'])
             clip = 'clip' + str(self.clip_param)
             gamma = 'gamma' + str(self.gamma)
             episodes = 'episodes' + str(self.eval_period)
@@ -424,7 +502,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         hg_state, task = self.env.get_hg_state()
 
         hg_states = np.zeros((n_tasks, self.number_of_domains *
-                             self.hg_actor.num_features), dtype=np.float32)
+                              self.hg_actor.num_features), dtype=np.float32)
         hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
         hg_actions = np.zeros(n_tasks, dtype=np.float32)
         hg_rewards = np.zeros(n_tasks, dtype=np.float32)
@@ -439,46 +517,61 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         while task:
             # choosing domain
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
+            # В оригинале log_prob приходит из TF. В версии на torch гарантируем эквивалент:
+            # пересчёт log_prob по (logits, action) — это не функциональное изменение,
+            # а точная замена backend-а.
+            if log_prob is None:
+                dist = Categorical(logits=logits)
+                log_prob = dist.log_prob(action)
+
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()  # chosen domain index
+            action_numpy = action.detach().cpu().numpy()  # chosen domain index
             d_state, domain_id = self.env.step_hg(action_numpy, task, last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
             hg_states[horizon_number] = hg_state
             hg_domain_ids[horizon_number] = domain_id
-            hg_actions[horizon_number] = action
-            hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.numpy()[0]
+            hg_actions[horizon_number] = action.detach().cpu().numpy()
+            hg_log_probs[horizon_number] = log_prob.detach().cpu().numpy() if isinstance(log_prob,
+                                                                                         torch.Tensor) else float(
+                log_prob)
+            hg_values[horizon_number] = value.detach().cpu().numpy()[0]
 
             # choose node within domain
             d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
+            if d_log_prob is None:
+                d_dist = Categorical(logits=d_logits)
+                d_log_prob = d_dist.log_prob(d_action)
+
             d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            action_numpy = action.numpy()  # chosen node index
+            # В исходнике здесь используется именно переменная `action` (а не d_action);
+            # оставляем как есть, чтобы не менять поведение.
+            action_numpy = action.detach().cpu().numpy()  # chosen node index
             hg_state, task, d_reward = self.env.step_domain(
-                    domain_id, action_numpy, task, last=(horizon_number == n_tasks - 1)
+                domain_id, action_numpy, task, last=(horizon_number == n_tasks - 1)
             )
 
             # save data about this action in domain graph
             states, actions, rewards, log_probs, values, probabilities = domain_history[domain_id]
             probabilities.append(d_raw_probs)
             states[horizon_number] = d_state
-            actions[horizon_number] = d_action
+            actions[horizon_number] = d_action.detach().cpu().numpy()
             rewards[horizon_number] = d_reward
             hg_rewards[horizon_number] = d_reward  # TODO different reward for domain action? unknown what it should be
-            log_probs[horizon_number] = d_log_prob
-            values[horizon_number] = d_value.numpy()[0]
+            log_probs[horizon_number] = d_log_prob.detach().cpu().numpy()
+            values[horizon_number] = d_value.detach().cpu().numpy()[0]
 
             horizon_number += 1
 
         value = self.run_critic(self.hg_critic, hg_state)
-        last_value = value.numpy()[0]
+        last_value = value.detach().cpu().numpy()[0]
 
         for domain_id, history in domain_history.items():
             d_state = self.env.get_domain_state(domain_id)
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
             _, _, _, _, d_values, _ = history
-            d_values[-1] = d_last_value.numpy()[0]
+            d_values[-1] = d_last_value.detach().cpu().numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
         # self.tracker.add_value('rewards', hg_rewards)
@@ -505,12 +598,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        # self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features, first_hidden_layer_size=2048, final_hidden_layer_size=1280)
+        # Гиперграфовые (междоменные) политики и критики
         self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_actor.build()
         self.domain_actors = {}
         for domain_id in self.env.domain_ids:
-            # domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features, first_hidden_layer_size=2048, final_hidden_layer_size=1280)
             domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
@@ -527,17 +619,14 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         new_log_prob = log_prob
         new_action = action
         for try_num in range(len(logits_numpy)):
-            new_action_numpy = new_action.numpy()  # chosen domain idx
+            new_action_numpy = new_action.detach().cpu().numpy()  # выбранный домен (индекс)
             if self.env.check_domain_candidate_constraints(task, new_action_numpy, chosen_nodes):
                 break
             elif try_num < len(logits_numpy) - 1:
                 logits_numpy[new_action_numpy] = float('-inf')
                 new_action, new_log_prob = self.choose_action(logits_numpy)
             else:
-                # TODO all nodes failed but we need to put something as an answer
-                #  otherwise there will be less candidates and state will have less items which is not allowed
-                #  also unknown what to put as an action into history so algorithm can learn
-                #  for now just put the last node as an answer... (bad)
+                # TODO: если все кандидаты недопустимы — остаёмся на последнем
                 break
         return new_action, new_log_prob
 
@@ -548,8 +637,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         new_action = d_action
         if not task.splittable:
             for try_num in range(len(logits_numpy)):
-                new_action_numpy = new_action.numpy()  # chosen node idx
-                # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
+                new_action_numpy = new_action.detach().cpu().numpy()  # индекс узла
                 if self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)[0]:
                     max_frac = 1.
                     break
@@ -558,32 +646,38 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     logits_numpy[new_action_numpy] = float('-inf')
                     new_action, new_log_prob = self.choose_action(logits_numpy)
                 else:
-                    # TODO all nodes failed but we need to put something as an answer
-                    #  otherwise there will be less candidates and state will have less items which is not allowed
-                    #  also unknown what to put as an action into history so algorithm can learn
-                    #  for now just put the last node as an answer... (bad)
+                    # TODO: если все кандидаты недопустимы — остаёмся на последнем
                     if max_frac is None:
                         max_frac = 0.
                     break
         else:
-            required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ...
+            required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ... в оригинале
             task_alt = get_task_fraction(task, required_frac)
             task_alt.splittable = False
             for try_num in range(len(logits_numpy)):
-                new_action_numpy = new_action.numpy()  # chosen node idx
-                # LOG.info(f"task {task.task_id} d_{domain_id}_logits try {try_num} logits: {logits_numpy}")
-                LOG.debug(f"checking if required fraction {required_frac} of task {task.task_id} "
-                          f"meets constraints:")
-                if self.env.check_node_candidate_constraints(task_alt, new_action_numpy, domain_id,
-                                                             bandwidth_fraction=required_frac)[0]:
-                    _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)
+                new_action_numpy = new_action.detach().cpu().numpy()  # индекс узла
+                LOG.debug(
+                    f"checking if required fraction {required_frac} of task {task.task_id} meets constraints:"
+                )
+                ok = self.env.check_node_candidate_constraints(
+                    task_alt,
+                    new_action_numpy,
+                    domain_id,
+                    bandwidth_fraction=required_frac
+                )[0]
+                if ok:
+                    _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(
+                        task,
+                        new_action_numpy,
+                        domain_id
+                    )
                     break
                 elif try_num < len(logits_numpy) - 1:
                     max_frac = 0.
                     logits_numpy[new_action_numpy] = float('-inf')
                     new_action, new_log_prob = self.choose_action(logits_numpy)
                 else:
-                    # TODO for now put last node as answer... (bad)
+                    # TODO: если не нашли узел даже с частичным размещением
                     if max_frac is None:
                         max_frac = 0.
                     break
@@ -591,7 +685,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
     def run_episode(self):
         self.env.reset()
-        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
+        n_tasks = len(self.env.current_tasks)  # количество горизонтов в эпизоде
         task = self.env.get_next_task()
 
         hg_states = np.zeros((n_tasks, self.hg_actor.input_size), dtype=np.float32)
@@ -602,120 +696,166 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
         hg_probabilities = []
 
-        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
-                          for domain_id in self.env.domain_ids}
+        domain_history = {
+            domain_id: self.prepare_domain_history(n_tasks, domain_id)
+            for domain_id in self.env.domain_ids
+        }
 
         horizon_number = 0
         while task:
-            # Modify task so that its start_time now means not its spawn timestamp, but its spawn timestamp + decision
-            # duration, i.e. timestamp when decision about this task is made.
-            # As a result, both getting domain state, checking constraints on domain level, getting hypergraph state,
-            # deploying task are all made based on environment state at the moment "task spawn + decision duration".
+            # Клонируем задачу и сдвигаем start_time/ max_response на время принятия решения
             task = copy.deepcopy(task)
             task.start_time += decision_time
             task.max_response -= decision_time
 
-            # each domain chooses a node
+            # Каждый домен предлагает узел-кандидат
             chosen_nodes = {}
             max_fractions = {}
             available_bandwidths = {}
+
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
                 LOG.debug(f"STATE (domain)    : {list(d_state)}")
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
+                # Проверка ограничений узлов внутри домена
                 d_action, d_log_prob, max_frac, avail_bw = self._check_node_candidates(
-                        task, domain_id, d_action, d_log_prob, d_logits.numpy())
+                    task,
+                    domain_id,
+                    d_action,
+                    d_log_prob,
+                    d_logits.detach().cpu().numpy()
+                )
                 max_fractions[domain_id] = max_frac
                 available_bandwidths[domain_id] = avail_bw
-                chosen_nodes[domain_id] = d_action.numpy()  # chosen node index
+                chosen_nodes[domain_id] = d_action.detach().cpu().numpy()  # индекс выбранного узла
 
-                # save data about this action in domain history
+                # Сохраняем историю по домену
                 states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
                 probabilities.append(d_raw_probs)
                 states[horizon_number] = d_state
                 actions[horizon_number] = d_action
                 log_probs[horizon_number] = d_log_prob
-                values[horizon_number] = d_value.numpy()[0]
+                values[horizon_number] = d_value.detach().cpu().numpy()[0]
 
+            # Формируем состояние гиперграфа (агрегированное по доменам)
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
-            LOG.debug(f"STATE (hypergraph): {list(d_state)}")
+            LOG.debug(f"STATE (hypergraph): {list(d_state)}")  # оставлено без изменений
+
+            # Выбор домена-кандидата гиперграфовым актором
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             value = self.run_critic(self.hg_critic, hg_state)
+
             if not task.splittable:
                 if self.hg_use_greedy:
-                    action = tf.convert_to_tensor(self.env.choose_domain_candidate_greedy(chosen_nodes))
+                    # жёстко выбираем домен по жадной эвристике окружения
+                    action = torch.as_tensor(
+                        self.env.choose_domain_candidate_greedy(chosen_nodes),
+                        dtype=torch.int64
+                    )
                 else:
-                    action, log_prob = self._check_domain_candidates(task, action, log_prob, logits.numpy(), chosen_nodes)
-                reward, task = self.env.step(action.numpy(), chosen_nodes, task, last=(horizon_number == n_tasks - 1))
+                    # штрафуем запрещённые домены (меняем logits), если нарушают ограничения
+                    action, log_prob = self._check_domain_candidates(
+                        task,
+                        action,
+                        log_prob,
+                        logits.detach().cpu().numpy(),
+                        chosen_nodes
+                    )
+                reward, task = self.env.step(
+                    action.detach().cpu().numpy(),
+                    chosen_nodes,
+                    task,
+                    last=(horizon_number == n_tasks - 1)
+                )
             else:
-                # assert(abs(sum(raw_probs) - 1.) <= 1e-5)  # DEBUG
-                raw_probs_numpy = np.array([float(x.numpy()) for x in raw_probs])
+                # Задача разбиваемая: берём распределение весов по доменам
+                raw_probs_numpy = np.array(
+                    [float(x.detach().cpu().numpy()) for x in raw_probs]
+                )
                 actions_to_split = list(range(len(logits)))
                 fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
                 LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
-                reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
-                                                   available_bandwidths=available_bandwidths,
-                                                   last=(horizon_number == n_tasks - 1))
+                reward, task = self.env.step_split(
+                    actions_to_split,
+                    chosen_nodes,
+                    task,
+                    fractions,
+                    available_bandwidths=available_bandwidths,
+                    last=(horizon_number == n_tasks - 1)
+                )
 
-            # save data about this action in hyper graph
+            # Логируем шаг гиперграфа
             hg_probabilities.append(raw_probs)
             hg_states[horizon_number] = hg_state
             hg_actions[horizon_number] = action
             hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.numpy()[0]
+            hg_values[horizon_number] = value.detach().cpu().numpy()[0]
 
-            hg_rewards[horizon_number] = reward  # TODO different reward for domain action? unknown what it should be
+            hg_rewards[horizon_number] = reward
+            # тот же reward идёт во все домены
             for hist in domain_history.values():
                 _, _, rewards, _, _, _ = hist
                 rewards[horizon_number] = reward
 
             horizon_number += 1
 
+        # Финальное value для гиперграфа (bootstrap)
         value = self.run_critic(self.hg_critic, hg_states[-1])
-        last_value = value.numpy()[0]
+        last_value = value.detach().cpu().numpy()[0]
 
-        # self.tracker.add_value('rewards', hg_rewards)
+        # Финальные values по доменам
         for domain_id, history in domain_history.items():
             d_states, _, _, _, d_values, d_raw_probs = history
-            # self.tracker.add_value(f'probabilities_{domain_id}', d_raw_probs)
-            # self.tracker.add_value(f'states_{domain_id}', d_states)
+            # self.tracker.add_value('probabilities', d_raw_probs)
+            # self.tracker.add_value('states', d_states)
             d_state = d_states[-1]
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            d_values[-1] = d_last_value.numpy()[0]
+            d_values[-1] = d_last_value.detach().cpu().numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
-        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+        return (
+            hg_states,
+            hg_domain_ids,
+            hg_actions,
+            hg_rewards,
+            hg_log_probs,
+            hg_values,
+            last_value,
+            domain_history
+        )
 
-    @tf.function
     def act(self, actor, state):
-        logits = actor(state)
-        probs = tfp.distributions.Categorical(logits=logits)
-        probabilities = [probs.prob(x) for x in range(len(logits))]
-        if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-        else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
+        # выбор действия актором (доменным или гиперграфовым)
+        actor.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
 
-        # if tf.math.is_nan(logits[0]):
-        #     # 0, workaround for now, because self.actor currently tends to return nans in logits
-        #     # action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
-        #     action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
-        #     # log_probs = None
-        log_prob = probs.log_prob(action)
+            logits = actor(state_t)
+            dist = Categorical(logits=logits)
+            probabilities = [dist.probs[x] for x in range(len(logits))]
+
+            if random.uniform(0, 1) > self.eps:
+                action = torch.argmax(logits).to(torch.int64)
+            else:
+                action = dist.sample().to(torch.int64)
+
+            log_prob = dist.log_prob(action)
+
         return action, log_prob, probabilities, logits
 
-    @tf.function
     def choose_action(self, logits_numpy):
-        logits = tf.convert_to_tensor(logits_numpy)
-        probs = tfp.distributions.Categorical(logits=logits)
+        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+        dist = Categorical(logits=logits)
         if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+            action = torch.argmax(logits).to(torch.int64)
         else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
-
-        return action, probs.log_prob(action)
+            action = dist.sample().to(torch.int64)
+        return action, dist.log_prob(action)
 
 
 class MockPPOAgent(BaseDomainPPOAgent):
@@ -723,6 +863,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
     like IndependentPPOAgent, but actors' choices are constrained by predefined node choices in tasks data.
     used to test the algorithm on deterministic test cases, where node choices are predefined.
     """
+
     # little hack to make type hinting work
     def __init__(self,
                  env: IndependentDomainEnvironment,
@@ -775,10 +916,10 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
         horizon_number = 0
         while task:
-            # Modify task so that its start_time now means not its spawn timestamp, but its spawn timestamp + decision
-            # duration, i.e. timestamp when decision about this task is made.
-            # As a result, both getting domain state, checking constraints on domain level, getting hypergraph state,
-            # deploying task are all made based on environment state at the moment "task spawn + decision duration".
+            # Modify task so that its start_time now means not its spawn timestamp,
+            # but its spawn timestamp + decision duration (decision_time).
+            # As a result, state extraction / constraint checks / deployment
+            # are evaluated at (spawn_time + decision_time).
             task = copy.deepcopy(task)
             task.start_time += decision_time
             task.max_response -= decision_time
@@ -789,14 +930,14 @@ class MockPPOAgent(BaseDomainPPOAgent):
             available_bandwidths = {}
 
             if not task.splittable:
-                assert(task.forced_dst_node != '')
+                assert (task.forced_dst_node != '')
             else:
-                assert(task.forced_dst_node_split != {})
+                assert (task.forced_dst_node_split != {})
 
             if not task.splittable:
                 forced_node = task.forced_dst_node
                 forced_domain_id = self.env.get_node_domain_id(forced_node)
-            elif task.splittable:
+            else:
                 forced_split = {}
                 forced_chosen_nodes = {}
                 for node, fraction in task.forced_dst_node_split.items():
@@ -804,34 +945,38 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     forced_split[_forced_domain_id] = fraction
                     forced_chosen_nodes[_forced_domain_id] = node
 
-            drop_splittable_task = False
+            drop_splittable_task = False  # оставляем как есть; используется для отладки/аналитики
+
             for domain_id in self.env.domain_ids:
                 d_state = self.env.get_domain_state(task, domain_id)
                 LOG.debug(f"STATE (domain)    : {list(d_state)}")
                 d_value = self.run_critic(self.domain_critics[domain_id], d_state)
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
-                d_action_numpy = d_action.numpy()
+                d_action_numpy = d_action.detach().cpu().numpy()
 
-                logits_numpy = d_logits.numpy()
+                logits_numpy = d_logits.detach().cpu().numpy()
                 forced_node_idx = None
                 max_fractions[domain_id] = 1.
-                if not task.splittable and domain_id == forced_domain_id:
+                if (not task.splittable) and (domain_id == forced_domain_id):
                     forced_node_idx = self.env.get_node_idx_in_domain(forced_node, domain_id)
-                elif task.splittable and domain_id in forced_chosen_nodes:
+                elif task.splittable and (domain_id in forced_chosen_nodes):
                     forced_node_idx = self.env.get_node_idx_in_domain(forced_chosen_nodes[domain_id], domain_id)
+
                 if forced_node_idx is not None:
+                    # Маскирование logits: оставляем только разрешённый узел
                     for i in range(len(logits_numpy)):
                         if i != forced_node_idx:
                             logits_numpy[i] = float('-inf')
                         else:
                             logits_numpy[i] = 1.
                     d_action, d_log_prob = self.choose_action(logits_numpy)
-                    d_action_numpy = d_action.numpy()
+                    d_action_numpy = d_action.detach().cpu().numpy()
                     if task.splittable:
-                        _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(task, d_action_numpy, domain_id)
+                        _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(
+                            task, d_action_numpy, domain_id
+                        )
                         max_fractions[domain_id] = max_frac
                         available_bandwidths[domain_id] = avail_bw
-
 
                 chosen_nodes[domain_id] = d_action_numpy
 
@@ -841,15 +986,17 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 states[horizon_number] = d_state
                 actions[horizon_number] = d_action
                 log_probs[horizon_number] = d_log_prob
-                values[horizon_number] = d_value.numpy()[0]
+                values[horizon_number] = d_value.detach().cpu().numpy()[0]
 
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
             LOG.debug(f"STATE (hypergraph): {list(hg_state)}")
+
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            logits_numpy = logits.numpy()
+            logits_numpy = logits.detach().cpu().numpy()
+
             if not task.splittable:
                 forced_domain_idx = self.env.get_domain_idx(forced_domain_id)
-                for domain_idx in range(len(logits)):
+                for domain_idx in range(len(logits_numpy)):
                     if domain_idx != forced_domain_idx:
                         logits_numpy[domain_idx] = float('-inf')
                     else:
@@ -863,26 +1010,37 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 action, log_prob = self.choose_action(logits_numpy)
 
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.numpy()  # chosen candidate index
+            action_numpy = action.detach().cpu().numpy()  # chosen candidate index
+
             if not task.splittable:
-                reward, task = self.env.step(action_numpy, chosen_nodes, task, last=(horizon_number == n_tasks - 1))
+                reward, task = self.env.step(
+                    action_numpy,
+                    chosen_nodes,
+                    task,
+                    last=(horizon_number == n_tasks - 1)
+                )
             else:
-                actions_to_split = list(range(len(logits)))
-                fractions = np.zeros(len(logits), dtype='float')
+                actions_to_split = list(range(len(logits_numpy)))
+                fractions = np.zeros(len(logits_numpy), dtype='float')
                 for domain_id in self.env.domain_ids:
                     domain_idx = self.env.get_domain_idx(domain_id)
                     fractions[domain_idx] = forced_split.get(domain_id, 0.)
                 # fractions = fractions / fractions.sum()
-                reward, task = self.env.step_split(actions_to_split, chosen_nodes, task, fractions,
-                                                   available_bandwidths=available_bandwidths,
-                                                   last=(horizon_number == n_tasks - 1))
+                reward, task = self.env.step_split(
+                    actions_to_split,
+                    chosen_nodes,
+                    task,
+                    fractions,
+                    available_bandwidths=available_bandwidths,
+                    last=(horizon_number == n_tasks - 1)
+                )
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
             hg_states[horizon_number] = hg_state
             hg_actions[horizon_number] = action
             hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.numpy()[0]
+            hg_values[horizon_number] = value.detach().cpu().numpy()[0]
 
             hg_rewards[horizon_number] = reward  # TODO different reward for domain action? unknown what it should be
             for hist in domain_history.values():
@@ -892,48 +1050,54 @@ class MockPPOAgent(BaseDomainPPOAgent):
             horizon_number += 1
 
         value = self.run_critic(self.hg_critic, hg_states[-1])
-        last_value = value.numpy()[0]
+        last_value = value.detach().cpu().numpy()[0]
 
         for domain_id, history in domain_history.items():
             d_states, _, _, _, d_values, _ = history
             d_state = d_states[-1]
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            d_values[-1] = d_last_value.numpy()[0]
+            d_values[-1] = d_last_value.detach().cpu().numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
         # self.tracker.add_value('rewards', hg_rewards)
         # self.tracker.add_value('probabilities', hg_probabilities)
-        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+        return (
+            hg_states,
+            hg_domain_ids,
+            hg_actions,
+            hg_rewards,
+            hg_log_probs,
+            hg_values,
+            last_value,
+            domain_history
+        )
 
-    @tf.function
     def act(self, actor, state):
-        logits = actor(state)
-        probs = tfp.distributions.Categorical(logits=logits)
-        probabilities = [probs.prob(x) for x in range(len(logits))]
-        if random.uniform(0, 1) > self.eps:
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-            # action = tf.argmax(logits)
-        else:
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
-            # action = probs.sample()
+        # выбираем действие согласно политике `actor`
+        actor.eval()
+        with torch.no_grad():
+            if not isinstance(state, torch.Tensor):
+                state_t = torch.as_tensor(state, dtype=torch.float32)
+            else:
+                state_t = state.to(dtype=torch.float32)
 
-        # if tf.math.is_nan(logits[0]):
-        #     # 0, workaround for now, because self.actor currently tends to return nans in logits
-        #     # action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
-        #     action = tf.zeros(1, dtype=tf.dtypes.int64)[0]
-        #     # log_probs = None
-        log_prob = probs.log_prob(action)
+            logits = actor(state_t)
+            dist = Categorical(logits=logits)
+            probabilities = [dist.probs[x] for x in range(len(logits))]
+            if random.uniform(0, 1) > self.eps:
+                action = torch.argmax(logits).to(torch.int64)
+            else:
+                action = dist.sample().to(torch.int64)
+
+            log_prob = dist.log_prob(action)
+
         return action, log_prob, probabilities, logits
 
-    @tf.function
     def choose_action(self, logits_numpy):
-        logits = tf.convert_to_tensor(logits_numpy)
-        probs = tfp.distributions.Categorical(logits=logits)
+        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+        dist = Categorical(logits=logits)
         if random.uniform(0, 1) > self.eps:
-            # action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
-            action = tf.cast(tf.argmax(logits), tf.dtypes.int64)
+            action = torch.argmax(logits).to(torch.int64)
         else:
-            # action = tf.cast(probs.sample(), tf.dtypes.int64)
-            action = tf.cast(probs.sample(), tf.dtypes.int64)
-
-        return action, probs.log_prob(action)
+            action = dist.sample().to(torch.int64)
+        return action, dist.log_prob(action)

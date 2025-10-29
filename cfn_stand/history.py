@@ -2,19 +2,27 @@ import os
 import json
 import copy
 from numpy import ndarray, float32
-from tensorflow import Tensor
+import torch
 from collections import defaultdict
 from cfn_stand.config import Config
 
 
 class TensorEncoder(json.JSONEncoder):
     def default(self, obj):
+        # numpy.ndarray -> list
         if isinstance(obj, ndarray):
             return obj.tolist()
-        if isinstance(obj, Tensor):
-            return obj.numpy()
+
+        # torch.Tensor -> numpy -> list-compatible
+        if isinstance(obj, torch.Tensor):
+            # эквивалент TensorFlow .numpy():
+            # снимаем градиенты, переносим на CPU, превращаем в numpy
+            return obj.detach().cpu().numpy().tolist()
+
+        # numpy.float32 -> python float
         if isinstance(obj, float32):
             return obj.item()
+
         return json.JSONEncoder.default(self, obj)
 
 

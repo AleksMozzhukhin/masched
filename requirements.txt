@@ -1,16 +1,23 @@
+# Конфиги через gin
 gin-config<1
-keras<3
-Keras-Applications<2
-Keras-Preprocessing<2
+
+# Основной фреймворк обучения (заменяет TensorFlow/Keras/TFP)
+ --index-url https://download.pytorch.org/whl/cu124
+torch>=2.6,<2.8
+
+# Логирование (оставляем поддержку tensorboardX и tensorboard,
+# чтобы не менять формат логов / анализ метрик)
 tensorboard<3
-tensorboard-data-server<1
-tensorboard-plugin-wit<2
 tensorboardX<3
-tensorflow==2.13
-tensorflow-estimator<3
-tensorflow-probability==0.20.1
+
+# Научный стек
+numpy
 matplotlib<4
 networkx<4
+
+# Конфигурация и сериализация
 PyYAML<6
 pydantic<2
+
+# Утилиты проекта
 libscrc<2

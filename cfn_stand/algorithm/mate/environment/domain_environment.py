@@ -1,6 +1,6 @@
 import logging
 
-import gin.tf
+import gin
 import copy
 import numpy as np
 import itertools

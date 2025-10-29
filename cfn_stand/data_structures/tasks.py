@@ -2,6 +2,7 @@ import uuid
 from pydantic import BaseModel, validator, PositiveInt, Field
 
 import logging
+
 LOG = logging.getLogger(__name__)
 
 
@@ -48,14 +49,15 @@ class Tasks:
 
     def get(self, start_time: int, end_time: int) -> list[Task]:
         try:
-            return sorted([task for task in self._tasks if start_time <= task.start_time < end_time],
-                                  key=lambda task: task.start_time)
+            return sorted(
+                [task for task in self._tasks if start_time <= task.start_time < end_time],
+                key=lambda task: task.start_time
+            )
         except KeyError:
             return []
 
     def get_all(self) -> list[Task]:
         try:
-            LOG.info(len(self._tasks.__root__))
             return sorted(self._tasks, key=lambda task: task.start_time)
         except KeyError:
             return []

@@ -1,9 +1,8 @@
 import logging
 import os
 
-import gin.tf
+import gin
 import networkx
-import tensorflow as tf
 import random
 import numpy as np
 from networkx import diameter as graph_diameter
@@ -44,44 +43,42 @@ class Runner(object):
         mate_config = config.mate
         try:
             message_iterations = (
-                    mate_config.message_iterations if mate_config.message_iterations > 0
-                    else graph_diameter(topology_object)
+                mate_config.message_iterations if mate_config.message_iterations > 0
+                else graph_diameter(topology_object)
             )
         except networkx.NetworkXError:
             LOG.exception('Message iterations is not given in config '
                           'and topology does not have all links in both directions')
             raise Exception(
-                    'Message iterations is not given in config '
-                    'and topology does not have all links in both directions.\n'
-                    'Either set message_iterations to a positive value in mate section in config '
-                    'or the topology must be strongly connected in both directions.')
+                'Message iterations is not given in config '
+                'and topology does not have all links in both directions.\n'
+                'Either set message_iterations to a positive value in mate section in config '
+                'or the topology must be strongly connected in both directions.')
         self.save_checkpoints = save_checkpoints
         self.env = Environment(
-                resource_manager=resource_manager,
-                current_topology=topology_object,
-                phi_func=phi_func,
-                base_reward=mate_config.reward,
-                reward_computation=mate_config.reward_computation,
-                constraints=mate_config.constraints,
-                use_penalty=mate_config.penalty,
-                penalty_type=mate_config.penalty_type,
-                penalty_scaling=mate_config.penalty_scaling,
-                max_time_diff=mate_config.max_time_diff,
-                state_time_diff=mate_config.state_time_diff,
-                reward_time_diff=mate_config.reward_time_diff,
-                penalty_to_reward=bool(config.phi_calculator.penalty_calculation == 'reward'),
-                penalty_to_phi=bool(config.phi_calculator.penalty_calculation == 'phi'),
-                phi_calculation_moment=mate_config.phi_calculation_moment,
-                phi_final_interval=mate_config.phi_final_interval,
-                memory_to_states=mate_config.memory_to_state,
-                cpu_to_states=mate_config.cpu_to_state,
-                cpu_deviation_to_states=mate_config.cpu_deviation_to_state,
-                memory_deviation_to_states=mate_config.memory_deviation_to_state,
-                normalize_state=mate_config.normalize_state,
-                # THE REST ARE EXPERIMENTAL
-                task_cpu_scaling_coef=1,
-                hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
-                use_less_memory=False
+            resource_manager=resource_manager,
+            current_topology=topology_object,
+            phi_func=phi_func,
+            base_reward=mate_config.reward,
+            reward_computation=mate_config.reward_computation,
+            constraints=mate_config.constraints,
+            use_penalty=mate_config.penalty,
+            penalty_type=mate_config.penalty_type,
+            penalty_scaling=mate_config.penalty_scaling,
+            max_time_diff=mate_config.max_time_diff,
+            penalty_to_reward=bool(config.phi_calculator.penalty_calculation == 'reward'),
+            penalty_to_phi=bool(config.phi_calculator.penalty_calculation == 'phi'),
+            phi_calculation_moment=mate_config.phi_calculation_moment,
+            phi_final_interval=mate_config.phi_final_interval,
+            memory_to_states=mate_config.memory_to_state,
+            cpu_to_states=mate_config.cpu_to_state,
+            cpu_deviation_to_states=mate_config.cpu_deviation_to_state,
+            memory_deviation_to_states=mate_config.memory_deviation_to_state,
+            normalize_state=mate_config.normalize_state,
+            # THE REST ARE EXPERIMENTAL
+            task_cpu_scaling_coef=1,
+            hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
+            use_less_memory=False
         )
         self.mock_actor = mate_config.mock_actor
         if not self.mock_actor:
@@ -90,22 +87,22 @@ class Runner(object):
             agent = MockPPOAgent
         if algorithm == 'PPO':
             self.agent = agent(
-                    self.env,
-                    checkpoint_dir=checkpoint_dir,
-                    message_iterations=message_iterations,
-                    plot_period=config.plot_period,
-                    eval_period=mate_config.episodes,
-                    gamma=mate_config.gamma,
-                    gae_lambda=mate_config.gae_lambda,
-                    greedy_eplison=mate_config.greedy_epsilon,
-                    save_checkpoints=save_checkpoints,
-                    # THE REST ARE EXPERIMENTAL
-                    clip_param=0.12,
-                    epsilon_decrease_period=5,
-                    epsilon_decrease_value=0,
-                    hg_use_greedy=False,
-                    batch_size=25,
-                    partial_history_size=0
+                self.env,
+                checkpoint_dir=checkpoint_dir,
+                message_iterations=message_iterations,
+                plot_period=config.plot_period,
+                eval_period=mate_config.episodes,
+                gamma=mate_config.gamma,
+                gae_lambda=mate_config.gae_lambda,
+                greedy_eplison=mate_config.greedy_epsilon,
+                save_checkpoints=save_checkpoints,
+                # THE REST ARE EXPERIMENTAL
+                clip_param=0.12,
+                epsilon_decrease_period=5,
+                epsilon_decrease_value=0,
+                hg_use_greedy=False,
+                batch_size=25,
+                partial_history_size=0
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
@@ -128,6 +125,3 @@ class Runner(object):
 
     def run_experiment(self) -> None:
         self.agent.train_and_evaluate()
-
-    def set_greedy_phi(self, greedy_phi):
-        self.env.set_greedy_phi(greedy_phi)
