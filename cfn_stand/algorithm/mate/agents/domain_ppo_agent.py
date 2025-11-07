@@ -8,6 +8,7 @@ import torch
 from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
+from torch import amp
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
@@ -53,8 +54,9 @@ class BaseDomainPPOAgent(object):
                  epsilon_decrease_period=5,
                  epsilon_decrease_value=0,
                  hg_use_greedy=False,
-                 batch_size=25,
-                 partial_history_size=0
+                 batch_size=256,  # было 25
+                 partial_history_size=2048,  # было 0
+                 use_amp=None
                  ):
         self.env = env
 
@@ -71,6 +73,12 @@ class BaseDomainPPOAgent(object):
             domain_actor.to(self.device)
         for _domain_id, domain_critic in self.domain_critics.items():
             domain_critic.to(self.device)
+
+        # AMP: включаем по умолчанию на CUDA
+        self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
+                    self.device.type == "cuda")
+        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
+
 
         # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
         # В PyTorch используем torch.optim.Adam.
@@ -343,36 +351,46 @@ class BaseDomainPPOAgent(object):
         critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        # Один батч-forward
-        logits = actor(states)  # [B, K]
-        dist = Categorical(logits=logits)
-        new_lp = dist.log_prob(actions)  # [B]
-        entropy = dist.entropy()  # [B]
-        values = critic(states)  # [B]
+        with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
+            logits = actor(states)  # [B, K]
+            dist = Categorical(logits=logits)
+            new_lp = dist.log_prob(actions)  # [B]
+            entropy = dist.entropy()  # [B]
+            values = critic(states)  # [B]
 
-        critic_loss = torch.mean((returns - values) ** 2)
-        entropy_loss = torch.mean(entropy)
-        actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+            critic_loss = torch.mean((returns - values) ** 2)
+            entropy_loss = torch.mean(entropy)
+            actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
-        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
-        loss.backward()
-        if self.max_grad_norm is not None:
-            clip_grad_norm_(list(actor.parameters()) + list(critic.parameters()), self.max_grad_norm)
+        if self.use_amp:
+            self.scaler.scale(loss).backward()
+        else:
+            loss.backward()
 
         grads = [p.grad for p in actor.parameters()] + [p.grad for p in critic.parameters()]
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, actor, critic, grads):
-        # В PyTorch шаг оптимизатора использует накопленные .grad
-        self.optimizer.step()
+        params = list(actor.parameters()) + list(critic.parameters())
+        if self.use_amp:
+            self.scaler.unscale_(self.optimizer)
+            if self.max_grad_norm is not None:
+                clip_grad_norm_(params, self.max_grad_norm)
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            if self.max_grad_norm is not None:
+                clip_grad_norm_(params, self.max_grad_norm)
+            self.optimizer.step()
 
     def act(self, actor, state):
         # inference mode: Dropout выключен
         actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
 
             logits = actor(state_t)
             logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
@@ -393,10 +411,8 @@ class BaseDomainPPOAgent(object):
     def run_critic(self, critic, state):
         critic.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)
             return critic(state_t)
 
     def save_model(self, checkpoint_dir):
@@ -821,7 +837,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
 
             logits = actor(state_t)
             logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
@@ -1067,7 +1083,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
         actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
 
             logits = actor(state_t)
             logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)

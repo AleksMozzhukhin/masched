@@ -7,6 +7,7 @@ import torch
 from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
+from torch import amp
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.environment import Environment
@@ -34,14 +35,15 @@ class PPOAgent(object):
                  max_grad_norm=1.0,
                  gamma=0.99,
                  gae_lambda=0.95,
-                 batch_size=25,
+                 batch_size=256,  # было 25
                  epochs=3,
                  eval_period=150,
                  optimizer=None,
                  base_dir='logs',
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
-                 greedy_eplison=1):
+                 greedy_eplison=1,
+                 use_amp=None):
 
         self.env = env
         self.clip_param = clip_param
@@ -54,6 +56,11 @@ class PPOAgent(object):
         # self.device='cpu'
         self.actor.to(self.device)
         self.critic.to(self.device)
+
+        # AMP: включаем по умолчанию на CUDA, можно переопределить
+        self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
+                    self.device.type == "cuda")
+        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
 
         # Оптимизатор: замена keras.optimizers.Adam -> torch.optim.Adam
         if optimizer is None:
@@ -288,41 +295,52 @@ class PPOAgent(object):
         self.critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        # Один батч-forward
-        logits = self.actor(states)  # [B, K]
-        dist = Categorical(logits=logits)
-        new_lp = dist.log_prob(actions)  # [B]
-        entropy = dist.entropy()  # [B]
-        values = self.critic(states)  # [B]
+        with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
+            logits = self.actor(states)  # [B, K]
+            dist = Categorical(logits=logits)
+            new_lp = dist.log_prob(actions)  # [B]
+            entropy = dist.entropy()  # [B]
+            values = self.critic(states)  # [B]
 
-        # Лоссы
-        critic_loss = torch.mean((returns - values) ** 2)
-        entropy_loss = torch.mean(entropy)
-        actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+            critic_loss = torch.mean((returns - values) ** 2)
+            entropy_loss = torch.mean(entropy)
+            actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
-        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
-        loss.backward()
-        if self.max_grad_norm is not None:
-            clip_grad_norm_(list(self.actor.parameters()) + list(self.critic.parameters()), self.max_grad_norm)
+        if self.use_amp:
+            self.scaler.scale(loss).backward()
+        else:
+            loss.backward()
 
+        # Примечание: клиппинг и step выполняются в apply_grads (ниже), где при AMP делаем unscale_ перед clip.
         grads = [p.grad for p in self.actor.parameters()] + [p.grad for p in self.critic.parameters()]
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, grads):
-        # В PyTorch шаг оптимизатора использует накопленные .grad
-        self.optimizer.step()
+        params = list(self.actor.parameters()) + list(self.critic.parameters())
+        if self.use_amp:
+            # сначала снимаем масштаб, затем клиппинг и шаг
+            self.scaler.unscale_(self.optimizer)
+            if self.max_grad_norm is not None:
+                clip_grad_norm_(params, self.max_grad_norm)
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            if self.max_grad_norm is not None:
+                clip_grad_norm_(params, self.max_grad_norm)
+            self.optimizer.step()
 
     def act(self, state):
         # inference mode: Dropout выключен
         self.actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
             logits = self.actor(state_t)
 
             # безопасная санация чисел: NaN->-1e9, +/-inf->прижимаем к большим по модулю
-            ёlogits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+            logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
 
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
@@ -355,10 +373,8 @@ class PPOAgent(object):
     def run_critic(self, state):
         self.critic.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(device=self.device, dtype=torch.float32)
             return self.critic(state_t)
 
     def save_model(self, checkpoint_dir):
