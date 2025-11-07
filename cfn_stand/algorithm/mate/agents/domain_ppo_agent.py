@@ -236,11 +236,11 @@ class BaseDomainPPOAgent(object):
                 minibatch_ind = inds[start:end]
 
                 # Переносим минибатч на GPU один раз
-                states_batch = torch.as_tensor(states[minibatch_ind], dtype=torch.float32, device=self.device)
-                actions_batch = torch.as_tensor(actions[minibatch_ind], dtype=torch.int64, device=self.device)
-                returns_batch = torch.as_tensor(returns[minibatch_ind], dtype=torch.float32, device=self.device)
-                advantages_batch = torch.as_tensor(advantages[minibatch_ind], dtype=torch.float32, device=self.device)
-                old_logp_batch = torch.as_tensor(log_probs[minibatch_ind], dtype=torch.float32, device=self.device)
+                states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
+                actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
+                returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
+                advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
+                old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
 
                 actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
                     actor, critic, states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
@@ -491,6 +491,26 @@ class BaseDomainPPOAgent(object):
             self.experiment_identifier = os.path.join(mode, eval_env_folder, env_folder, agent_folder, function_folder,
                                                       episode)
         return self.experiment_identifier
+
+    def _batch_to_device(self, x, dtype):
+        """
+        Безопасно и быстро переносит батч в self.device.
+        Поддерживает torch.Tensor / np.ndarray / list. Для CUDA: pin_memory()+non_blocking.
+        """
+        if isinstance(x, torch.Tensor):
+            if self.device.type == 'cuda':
+                if x.device.type == 'cpu':
+                    return x.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
+                else:
+                    return x.to(self.device, dtype=dtype, non_blocking=True)
+            else:
+                return x.to(self.device, dtype=dtype)
+        else:
+            t = torch.as_tensor(x)
+            if self.device.type == 'cuda':
+                return t.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
+            else:
+                return t.to(self.device, dtype=dtype)
 
 
 class GNNPPOAgent(BaseDomainPPOAgent):
