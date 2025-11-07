@@ -144,21 +144,21 @@ class PPOAgent(object):
             value = self.run_critic(state)
 
             if self.env.constraints == 'zero_prob':
-                # set logits to -inf for actions not satisfying constraints,
-                # then choose the action according to new logits
-                logits_numpy = logits.detach().cpu().numpy()
-                changed = False
                 max_fractions = []
-                for action2 in range(len(logits)):
-                    constraints_met, _, max_fraction = self.env.check_constraints(
-                        action2, task, last=(horizon_number == n_tasks - 1))
-                    if task.splittable:
+                if not task.splittable:
+                    # формируем булеву маску допустимых действий на CPU, переносим на GPU ОДИН раз
+                    allow = []
+                    for a2 in range(len(logits)):
+                        ok, _, _max_frac = self.env.check_constraints(a2, task, last=(horizon_number == n_tasks - 1))
+                        allow.append(bool(ok))
+                    mask = torch.as_tensor(allow, dtype=torch.bool, device=self.device)
+                    masked_logits = logits.masked_fill(~mask, float('-inf'))
+                    action, log_prob, raw_probs, logits = self.choose_action(masked_logits)
+                else:
+                    # для разбиения — только собираем max_fractions, маску не применяем
+                    for a2 in range(len(logits)):
+                        _, _, max_fraction = self.env.check_constraints(a2, task, last=(horizon_number == n_tasks - 1))
                         max_fractions.append(max_fraction)
-                    if not constraints_met and not task.splittable:
-                        changed = True
-                        logits_numpy[action2] = float('-inf')
-                if changed:
-                    action, log_prob, raw_probs, logits = self.choose_action(logits_numpy)
             else:
                 max_fractions = np.ones(len(logits))
 
@@ -355,12 +355,18 @@ class PPOAgent(object):
         return action, log_prob, probabilities, logits
 
     # TODO what to do if any action violates the constraints? e.g. all logits are zeros
-    def choose_action(self, logits_numpy):
-        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+    def choose_action(self, logits_in):
+        # допускаем и torch.Tensor, и np.ndarray
+        if isinstance(logits_in, torch.Tensor):
+            logits = logits_in.to(device=self.device, dtype=torch.float32)
+        else:
+            logits = torch.as_tensor(logits_in, dtype=torch.float32, device=self.device)
+
         logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
 
         dist = Categorical(logits=logits)
-        probabilities = [dist.probs[x] for x in range(len(logits))]
+        # для логов/step_split удобнее список float
+        probabilities = dist.probs.detach().cpu().tolist()
 
         if random.uniform(0, 1) > self.eps:
             action = torch.argmax(logits).to(torch.int64)

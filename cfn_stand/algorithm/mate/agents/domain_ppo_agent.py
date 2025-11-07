@@ -18,7 +18,6 @@ from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
 from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
 from cfn_stand.utils import get_task_fraction
 from cfn_stand.history import HistoryTracker
-from typing import Optional
 
 from logging import getLogger
 
@@ -621,72 +620,82 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
-    def _check_domain_candidates(self, task, action, log_prob, logits_numpy, chosen_nodes):
-        new_log_prob = log_prob
+    def _check_domain_candidates(self, task, action, log_prob, logits_t, chosen_nodes):
+        """
+        logits_t: torch.Tensor на self.device, форма [n_domains]
+        """
+        # рабочая копия для маскирования (без градиентов)
+        logits_work = logits_t.detach().clone()
+
         new_action = action
-        for try_num in range(len(logits_numpy)):
-            new_action_numpy = new_action.detach().cpu().numpy()  # выбранный домен (индекс)
-            if self.env.check_domain_candidate_constraints(task, new_action_numpy, chosen_nodes):
+        new_log_prob = log_prob
+
+        n = int(logits_work.shape[0])
+        for try_num in range(n):
+            idx = int(new_action.item()) if isinstance(new_action, torch.Tensor) else int(new_action)
+            if self.env.check_domain_candidate_constraints(task, idx, chosen_nodes):
                 break
-            elif try_num < len(logits_numpy) - 1:
-                logits_numpy[new_action_numpy] = float('-inf')
-                new_action, new_log_prob = self.choose_action(logits_numpy)
+            elif try_num < n - 1:
+                logits_work[idx] = float('-inf')
+                new_action, new_log_prob = self.choose_action(logits_work)
             else:
-                # TODO: если все кандидаты недопустимы — остаёмся на последнем
                 break
         return new_action, new_log_prob
 
-    def _check_node_candidates(self, task, domain_id, d_action, d_log_prob, logits_numpy):
+    def _check_node_candidates(self, task, action, log_prob, logits_t, domain_id):
+        """
+        logits_t: torch.Tensor на self.device, форма [n_nodes_in_domain]
+        Возвращает: (new_action, new_log_prob, max_frac, avail_bw)
+        """
+        logits_work = logits_t.detach().clone()
+
+        new_action = action
+        new_log_prob = log_prob
         max_frac = None
         avail_bw = None
-        new_log_prob = d_log_prob
-        new_action = d_action
+
+        n = int(logits_work.shape[0])
+
         if not task.splittable:
-            for try_num in range(len(logits_numpy)):
-                new_action_numpy = new_action.detach().cpu().numpy()  # индекс узла
-                if self.env.check_node_candidate_constraints(task, new_action_numpy, domain_id)[0]:
+            for try_num in range(n):
+                idx = int(new_action.item()) if isinstance(new_action, torch.Tensor) else int(new_action)
+                ok, _, = self.env.check_node_candidate_constraints(task, idx, domain_id)[0:2]
+                if ok:
                     max_frac = 1.
                     break
-                elif try_num < len(logits_numpy) - 1:
+                elif try_num < n - 1:
                     max_frac = 0.
-                    logits_numpy[new_action_numpy] = float('-inf')
-                    new_action, new_log_prob = self.choose_action(logits_numpy)
+                    logits_work[idx] = float('-inf')
+                    new_action, new_log_prob = self.choose_action(logits_work)
                 else:
-                    # TODO: если все кандидаты недопустимы — остаёмся на последнем
                     if max_frac is None:
                         max_frac = 0.
                     break
         else:
-            required_frac = min(1.5 / self.env.number_of_domains(), 1.)  # 2. / ... в оригинале
+            required_frac = min(1.5 / self.env.number_of_domains(), 1.)
             task_alt = get_task_fraction(task, required_frac)
             task_alt.splittable = False
-            for try_num in range(len(logits_numpy)):
-                new_action_numpy = new_action.detach().cpu().numpy()  # индекс узла
-                LOG.debug(
-                    f"checking if required fraction {required_frac} of task {task.task_id} meets constraints:"
-                )
+
+            for try_num in range(n):
+                idx = int(new_action.item()) if isinstance(new_action, torch.Tensor) else int(new_action)
+
                 ok = self.env.check_node_candidate_constraints(
-                    task_alt,
-                    new_action_numpy,
-                    domain_id,
-                    bandwidth_fraction=required_frac
+                    task_alt, idx, domain_id, bandwidth_fraction=required_frac
                 )[0]
                 if ok:
                     _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(
-                        task,
-                        new_action_numpy,
-                        domain_id
+                        task, idx, domain_id
                     )
                     break
-                elif try_num < len(logits_numpy) - 1:
+                elif try_num < n - 1:
                     max_frac = 0.
-                    logits_numpy[new_action_numpy] = float('-inf')
-                    new_action, new_log_prob = self.choose_action(logits_numpy)
+                    logits_work[idx] = float('-inf')
+                    new_action, new_log_prob = self.choose_action(logits_work)
                 else:
-                    # TODO: если не нашли узел даже с частичным размещением
                     if max_frac is None:
                         max_frac = 0.
                     break
+
         return new_action, new_log_prob, max_frac, avail_bw
 
     def run_episode(self):
@@ -728,10 +737,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 # Проверка ограничений узлов внутри домена
                 d_action, d_log_prob, max_frac, avail_bw = self._check_node_candidates(
                     task,
-                    domain_id,
                     d_action,
                     d_log_prob,
-                    d_logits.detach().cpu().numpy()
+                    d_logits,  # ← передаём тензор на self.device
+                    domain_id
                 )
                 max_fractions[domain_id] = max_frac
                 available_bandwidths[domain_id] = avail_bw
@@ -766,7 +775,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         task,
                         action,
                         log_prob,
-                        logits.detach().cpu().numpy(),
+                        logits,  # ← тензор на self.device
                         chosen_nodes
                     )
                 reward, task = self.env.step(
@@ -854,13 +863,20 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         return action, log_prob, probabilities, logits
 
-    def choose_action(self, logits_numpy):
-        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+    def choose_action(self, logits_in):
+        if isinstance(logits_in, torch.Tensor):
+            logits = logits_in.to(device=self.device, dtype=torch.float32)
+        else:
+            logits = torch.as_tensor(logits_in, dtype=torch.float32, device=self.device)
+
+        logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
         dist = Categorical(logits=logits)
+
         if random.uniform(0, 1) > self.eps:
             action = torch.argmax(logits).to(torch.int64)
         else:
             action = dist.sample().to(torch.int64)
+
         return action, dist.log_prob(action)
 
 
@@ -935,21 +951,21 @@ class MockPPOAgent(BaseDomainPPOAgent):
             max_fractions = {}
             available_bandwidths = {}
 
-            if not task.splittable:
-                assert (task.forced_dst_node != '')
-            else:
-                assert (task.forced_dst_node_split != {})
+            forced_domain_id = None
+            forced_node = None
+            forced_chosen_nodes: dict[int, int] = {}
+            forced_split: dict[int, float] = {}
 
             if not task.splittable:
+                assert (task.forced_dst_node != '')
                 forced_node = task.forced_dst_node
                 forced_domain_id = self.env.get_node_domain_id(forced_node)
             else:
-                forced_split = {}
-                forced_chosen_nodes = {}
+                assert (task.forced_dst_node_split != {})
                 for node, fraction in task.forced_dst_node_split.items():
                     _forced_domain_id = self.env.get_node_domain_id(node)
-                    forced_split[_forced_domain_id] = fraction
-                    forced_chosen_nodes[_forced_domain_id] = node
+                    forced_split[_forced_domain_id] = float(fraction)
+                    forced_chosen_nodes[_forced_domain_id] = int(node)
 
             drop_splittable_task = False  # оставляем как есть; используется для отладки/аналитики
 
@@ -960,7 +976,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
                 d_action_numpy = d_action.detach().cpu().numpy()
 
-                logits_numpy = d_logits.detach().cpu().numpy()
+                # logits_numpy = d_logits.detach().cpu().numpy()
                 forced_node_idx = None
                 max_fractions[domain_id] = 1.
                 if (not task.splittable) and (domain_id == forced_domain_id):
@@ -970,12 +986,11 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
                 if forced_node_idx is not None:
                     # Маскирование logits: оставляем только разрешённый узел
-                    for i in range(len(logits_numpy)):
-                        if i != forced_node_idx:
-                            logits_numpy[i] = float('-inf')
-                        else:
-                            logits_numpy[i] = 1.
-                    d_action, d_log_prob = self.choose_action(logits_numpy)
+                    mask = torch.zeros_like(d_logits, dtype=torch.bool, device=self.device)
+                    mask[forced_node_idx] = True
+                    masked_logits = d_logits.masked_fill(~mask, float('-inf'))
+                    d_action, d_log_prob = self.choose_action(masked_logits)
+
                     d_action_numpy = d_action.detach().cpu().numpy()
                     if task.splittable:
                         _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(
@@ -998,22 +1013,22 @@ class MockPPOAgent(BaseDomainPPOAgent):
             LOG.debug(f"STATE (hypergraph): {list(hg_state)}")
 
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            logits_numpy = logits.detach().cpu().numpy()
-
-            if not task.splittable:
+            # logits: torch.Tensor на self.device
+            if not task.splittable and (forced_domain_id is not None):
                 forced_domain_idx = self.env.get_domain_idx(forced_domain_id)
-                for domain_idx in range(len(logits_numpy)):
-                    if domain_idx != forced_domain_idx:
-                        logits_numpy[domain_idx] = float('-inf')
-                    else:
-                        logits_numpy[domain_idx] = 1.
-                action, log_prob = self.choose_action(logits_numpy)
+                mask = torch.zeros_like(logits, dtype=torch.bool, device=self.device)
+                mask[forced_domain_idx] = True
+                masked_logits = logits.masked_fill(~mask, float('-inf'))
+                action, log_prob = self.choose_action(masked_logits)
+            elif task.splittable and forced_chosen_nodes:
+                mask = torch.zeros_like(logits, dtype=torch.bool, device=self.device)
+                for dom_id in forced_chosen_nodes.keys():
+                    mask[self.env.get_domain_idx(dom_id)] = True
+                masked_logits = logits.masked_fill(~mask, float('-inf'))
+                action, log_prob = self.choose_action(masked_logits)
             else:
-                for domain_id in self.env.domain_ids:
-                    if domain_id not in forced_chosen_nodes:
-                        domain_idx = self.env.get_domain_idx(domain_id)
-                        logits_numpy[domain_idx] = float('-inf')
-                action, log_prob = self.choose_action(logits_numpy)
+                # нет принудительных ограничений — используем исходные logits
+                action, log_prob, _, _ = self.act(self.hg_actor, hg_state)
 
             value = self.run_critic(self.hg_critic, hg_state)
             action_numpy = action.detach().cpu().numpy()  # chosen candidate index
@@ -1026,8 +1041,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     last=(horizon_number == n_tasks - 1)
                 )
             else:
-                actions_to_split = list(range(len(logits_numpy)))
-                fractions = np.zeros(len(logits_numpy), dtype='float')
+                actions_to_split = list(range(len(logits)))
+                fractions = np.zeros(len(logits), dtype='float')
                 for domain_id in self.env.domain_ids:
                     domain_idx = self.env.get_domain_idx(domain_id)
                     fractions[domain_idx] = forced_split.get(domain_id, 0.)
@@ -1100,11 +1115,19 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
         return action, log_prob, probabilities, logits
 
-    def choose_action(self, logits_numpy):
-        logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+    def choose_action(self, logits_in):
+        if isinstance(logits_in, torch.Tensor):
+            logits = logits_in.to(device=self.device, dtype=torch.float32)
+        else:
+            logits = torch.as_tensor(logits_in, dtype=torch.float32, device=self.device)
+
+        logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
         dist = Categorical(logits=logits)
+
         if random.uniform(0, 1) > self.eps:
             action = torch.argmax(logits).to(torch.int64)
         else:
             action = dist.sample().to(torch.int64)
+
         return action, dist.log_prob(action)
+
