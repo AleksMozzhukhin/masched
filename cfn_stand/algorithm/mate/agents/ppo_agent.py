@@ -208,12 +208,20 @@ class PPOAgent(object):
             for start in range(0, n_horizons, self.batch_size):
                 end = start + self.batch_size
                 minibatch_ind = inds[start:end]
-                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(states[minibatch_ind],
-                                                                                     actions[minibatch_ind],
-                                                                                     returns[minibatch_ind],
-                                                                                     advantages[minibatch_ind],
-                                                                                     log_probs[minibatch_ind])
+
+                # Переносим данные минибатча на GPU один раз, батчем
+                states_batch = torch.as_tensor(states[minibatch_ind], dtype=torch.float32, device=self.device)
+                actions_batch = torch.as_tensor(actions[minibatch_ind], dtype=torch.int64, device=self.device)
+                returns_batch = torch.as_tensor(returns[minibatch_ind], dtype=torch.float32, device=self.device)
+                advantages_batch = torch.as_tensor(advantages[minibatch_ind], dtype=torch.float32, device=self.device)
+                old_logp_batch = torch.as_tensor(log_probs[minibatch_ind], dtype=torch.float32, device=self.device)
+
+                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
+                    states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
+                )
+
                 self.apply_grads(grads)
+
                 actor_losses.append(actor_loss.detach().cpu().numpy())
                 critic_losses.append(critic_loss.detach().cpu().numpy())
                 losses.append(loss.detach().cpu().numpy())
@@ -264,53 +272,41 @@ class PPOAgent(object):
         return log_prob, entropy
 
     def compute_losses_and_grads(self, states, actions, returns, advantages, old_log_probs):
-        # Переключаем модели в train() для корректной работы Dropout
+        # Ожидаем ТЕНЗОРЫ на self.device; при необходимости — мягко приводим
+        if not isinstance(states, torch.Tensor):
+            states = torch.as_tensor(states, dtype=torch.float32, device=self.device)
+        if not isinstance(actions, torch.Tensor):
+            actions = torch.as_tensor(actions, dtype=torch.int64, device=self.device)
+        if not isinstance(returns, torch.Tensor):
+            returns = torch.as_tensor(returns, dtype=torch.float32, device=self.device)
+        if not isinstance(advantages, torch.Tensor):
+            advantages = torch.as_tensor(advantages, dtype=torch.float32, device=self.device)
+        if not isinstance(old_log_probs, torch.Tensor):
+            old_log_probs = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
+
         self.actor.train()
         self.critic.train()
+        self.optimizer.zero_grad(set_to_none=True)
 
-        self.optimizer.zero_grad()
+        # Один батч-forward
+        logits = self.actor(states)  # [B, K]
+        dist = Categorical(logits=logits)
+        new_lp = dist.log_prob(actions)  # [B]
+        entropy = dist.entropy()  # [B]
+        values = self.critic(states)  # [B]
 
-        new_log_probs_list = []
-        entropy_list = []
-        values_list = []
-
-        for i in range(len(states)):
-            state_t = torch.as_tensor(states[i], dtype=torch.float32, device=self.device)
-            action_t = torch.as_tensor(actions[i], dtype=torch.int64, device=self.device)
-
-            # get_new_log_prob_and_entropy уже кладёт входы на self.device,
-            # но мы передаём action_t/state_t для единообразия:
-            log_p_i, ent_i = self.get_new_log_prob_and_entropy(state_t, action_t)
-
-            new_log_probs_list.append(log_p_i)
-            entropy_list.append(ent_i)
-
-            # critic уже на self.device, state_t тоже -> values_list на self.device
-            values_list.append(self.critic(state_t))
-
-        new_log_probs = torch.stack(new_log_probs_list).reshape(-1)
-        entropy = torch.stack(entropy_list).reshape(-1)
-        values = torch.stack(values_list).reshape(-1)
-
-        # ВАЖНО: перенос вспомогательных тензоров на self.device
-        returns_t = torch.as_tensor(returns, dtype=torch.float32, device=self.device)
-        advantages_t = torch.as_tensor(advantages, dtype=torch.float32, device=self.device)
-        old_log_probs_t = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
-
-        critic_loss = torch.mean((returns_t - values) ** 2)
+        # Лоссы
+        critic_loss = torch.mean((returns - values) ** 2)
         entropy_loss = torch.mean(entropy)
-        actor_loss = self.compute_actor_loss(new_log_probs, old_log_probs_t, advantages_t)
+        actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
         loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
         loss.backward()
-
         if self.max_grad_norm is not None:
-            clip_grad_norm_(list(self.actor.parameters()) + list(self.critic.parameters()),
-                            self.max_grad_norm)
+            clip_grad_norm_(list(self.actor.parameters()) + list(self.critic.parameters()), self.max_grad_norm)
 
         grads = [p.grad for p in self.actor.parameters()] + [p.grad for p in self.critic.parameters()]
-
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, grads):
