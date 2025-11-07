@@ -161,7 +161,8 @@ class PPOAgent(object):
                 action_numpy = random.randint(0, len(logits) - 1)
                 action = torch.as_tensor(action_numpy)
 
-            log_prob = raw_probs[action_numpy]
+            # НЕ перезатираем log_prob вероятностью!
+            # log_prob = raw_probs[action_numpy]
             LOG.debug(f"logits {logits.detach().cpu().numpy()}, action {action_numpy}")
             LOG.debug(f"raw_probs {[float(x.detach().cpu().numpy()) for x in raw_probs]}")
             action_node = self.env.node_labels[action_numpy]
@@ -184,7 +185,9 @@ class PPOAgent(object):
             states[horizon_number] = state
             actions[horizon_number] = action
             rewards[horizon_number] = reward
-            log_probs[horizon_number] = log_prob
+            # log_probs[horizon_number] = log_prob
+            # log_prob уже является torch.Tensor (log-вероятность выбранного действия)
+            log_probs[horizon_number] = float(log_prob.detach().cpu().numpy())
             values[horizon_number] = value.detach().cpu().numpy()[0]
             state = next_state
             horizon_number += 1
@@ -318,36 +321,40 @@ class PPOAgent(object):
         # inference mode: Dropout выключен
         self.actor.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(dtype=torch.float32)
             logits = self.actor(state_t)
-            if torch.isnan(logits).any():
-                logits = torch.ones(logits.shape, dtype=torch.float32)
+
+            # безопасная санация чисел: NaN->-1e9, +/-inf->прижимаем к большим по модулю
+            ёlogits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
+
             if random.uniform(0, 1) > self.eps:
                 action = torch.argmax(logits).to(torch.int64)
             else:
                 action = dist.sample().to(torch.int64)
-            log_probs = None
-            # log_probs = dist.log_prob(action) # activate this when fixed nans issue
-        return action, log_probs, probabilities, logits
+
+            log_prob = dist.log_prob(action)
+
+        return action, log_prob, probabilities, logits
 
     # TODO what to do if any action violates the constraints? e.g. all logits are zeros
     def choose_action(self, logits_numpy):
         logits = torch.as_tensor(logits_numpy, dtype=torch.float32)
+        logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
         dist = Categorical(logits=logits)
         probabilities = [dist.probs[x] for x in range(len(logits))]
+
         if random.uniform(0, 1) > self.eps:
             action = torch.argmax(logits).to(torch.int64)
         else:
             action = dist.sample().to(torch.int64)
 
-        log_probs = None
-        # log_probs = dist.log_prob(action) # activate this when fixed nans issue
-        return action, log_probs, probabilities, logits
+        log_prob = dist.log_prob(action)
+        return action, log_prob, probabilities, logits
 
     def run_critic(self, state):
         self.critic.eval()

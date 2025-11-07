@@ -377,15 +377,11 @@ class BaseDomainPPOAgent(object):
         # inference mode: Dropout выключен
         actor.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(dtype=torch.float32)
 
             logits = actor(state_t)
-            # Поведение при NaN в logits: аналогично подходу в ppo_agent.py
-            if torch.isnan(logits).any():
-                logits = torch.ones_like(logits)
+            logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
 
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
@@ -395,10 +391,10 @@ class BaseDomainPPOAgent(object):
             else:
                 action = dist.sample().to(torch.int64)
 
-            log_probs = None
-            # log_probs = dist.log_prob(action) # activate this when fixed nans issue
+            log_prob = dist.log_prob(action)
 
-        return action, log_probs, probabilities, logits
+        return action, log_prob, probabilities, logits
+
 
     def run_critic(self, critic, state):
         critic.eval()
@@ -830,12 +826,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         # выбор действия актором (доменным или гиперграфовым)
         actor.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(dtype=torch.float32)
 
             logits = actor(state_t)
+            logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
 
@@ -1076,14 +1072,15 @@ class MockPPOAgent(BaseDomainPPOAgent):
         # выбираем действие согласно политике `actor`
         actor.eval()
         with torch.no_grad():
-            if not isinstance(state, torch.Tensor):
-                state_t = torch.as_tensor(state, dtype=torch.float32)
-            else:
-                state_t = state.to(dtype=torch.float32)
+            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
+            state_t = state_t.to(dtype=torch.float32)
 
             logits = actor(state_t)
+            logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
+
             if random.uniform(0, 1) > self.eps:
                 action = torch.argmax(logits).to(torch.int64)
             else:
