@@ -40,17 +40,17 @@ class Critic(nn.Module):
     """
 
     def __init__(
-        self,
-        graph: nx.MultiDiGraph,
-        num_features: int = 2,
-        node_state_size: int = 16,
-        aggregation: str = "min_max",
-        first_hidden_layer_size: int = 128,
-        dropout_rate: float = 0.15,
-        final_hidden_layer_size: int = 64,
-        message_iterations: int = 8,
-        activation_fn: str = "tanh",
-        final_activation_fn: str = "linear",
+            self,
+            graph: nx.MultiDiGraph,
+            num_features: int = 2,
+            node_state_size: int = 16,
+            aggregation: str = "min_max",
+            first_hidden_layer_size: int = 128,
+            dropout_rate: float = 0.15,
+            final_hidden_layer_size: int = 64,
+            message_iterations: int = 8,
+            activation_fn: str = "tanh",
+            final_activation_fn: str = "linear",
     ):
         super().__init__()
 
@@ -171,7 +171,7 @@ class Critic(nn.Module):
     # ------------------------------------------------------------------
 
     def _unsorted_segment_sum(
-        self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
+            self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
     ) -> torch.Tensor:
         """
         Сумма сообщений по сегментам (узлам-приёмникам).
@@ -188,7 +188,7 @@ class Critic(nn.Module):
         return out
 
     def _unsorted_segment_max(
-        self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
+            self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
     ) -> torch.Tensor:
         """
         Максимум сообщений по сегментам.
@@ -209,7 +209,7 @@ class Critic(nn.Module):
         return out
 
     def _unsorted_segment_min(
-        self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
+            self, data: torch.Tensor, segment_ids: torch.Tensor, num_segments: int
     ) -> torch.Tensor:
         """
         Минимум сообщений по сегментам.
@@ -234,99 +234,93 @@ class Critic(nn.Module):
     # ------------------------------------------------------------------
 
     def message_aggregation(self, messages: torch.Tensor) -> torch.Tensor:
-        """
-        Агрегирует сообщения рёбер по узлам-назначениям (outcoming_nodes).
-        """
+        if messages.dim() == 2:  # [E, F] — прежний путь
+            if self.aggregation == "sum":
+                return self._unsorted_segment_sum(messages, self.outcoming_nodes_tensor, self.n_nodes)
+            elif self.aggregation == "min_max":
+                mx = self._unsorted_segment_max(messages, self.outcoming_nodes_tensor, self.n_nodes)
+                mn = self._unsorted_segment_min(messages, self.outcoming_nodes_tensor, self.n_nodes)
+                return torch.cat([mx, mn], dim=1)
+            else:
+                raise ValueError(f"Unsupported aggregation '{self.aggregation}'")
+
+        # Батчевый путь: [B, E, F]
+        B, E, F = messages.shape
+        idx = self.outcoming_nodes_tensor.view(1, E, 1).expand(B, E, F)
+
         if self.aggregation == "sum":
-            aggregated_messages = self._unsorted_segment_sum(
-                messages,
-                self.outcoming_nodes_tensor,
-                self.n_nodes,
-            )
+            out = messages.new_zeros((B, self.n_nodes, F))
+            out.scatter_add_(1, idx, messages)
+            return out
+
         elif self.aggregation == "min_max":
-            agg_max = self._unsorted_segment_max(
-                messages,
-                self.outcoming_nodes_tensor,
-                self.n_nodes,
-            )
-            agg_min = self._unsorted_segment_min(
-                messages,
-                self.outcoming_nodes_tensor,
-                self.n_nodes,
-            )
-            aggregated_messages = torch.cat([agg_max, agg_min], dim=1)
+            out_max = messages.new_full((B, self.n_nodes, F), -float("inf"))
+            out_max.scatter_reduce_(1, idx, messages, reduce='amax', include_self=True)
+
+            out_min = messages.new_full((B, self.n_nodes, F), float("inf"))
+            out_min.scatter_reduce_(1, idx, messages, reduce='amin', include_self=True)
+
+            return torch.cat([out_max, out_min], dim=-1)
+
         else:
             raise ValueError(f"Unsupported aggregation '{self.aggregation}'")
-        return aggregated_messages
 
     def message_passing(self, state_input) -> torch.Tensor:
         """
         Итеративно распространяет сообщения по графу и возвращает
         состояния узлов размером [n_nodes, node_state_size].
         """
+
         device = self.msg_fc1.weight.device
+        x = state_input if isinstance(state_input, torch.Tensor) \
+            else torch.as_tensor(state_input, dtype=torch.float32, device=device)
+        x = x.to(device=device, dtype=torch.float32)
 
-        if isinstance(state_input, torch.Tensor):
-            node_states = state_input.to(device=device, dtype=torch.float32)
-        else:
-            node_states = torch.as_tensor(
-                state_input, dtype=torch.float32, device=device
-            )
+        squeezed = False
+        if x.dim() == 1:
+            x = x.unsqueeze(0)
+            squeezed = True
 
-        # вход: [num_features * n_nodes] -> [n_nodes, num_features]
-        node_states = node_states.reshape(self.num_features, self.n_nodes).transpose(0, 1)
+        B = x.size(0)
+        node_states = x.view(B, self.n_nodes, self.num_features)
 
-        # дополнение нулями до node_state_size
         padding_size = self.node_state_size - self.num_features
         if padding_size > 0:
-            node_states = F.pad(node_states, (0, padding_size, 0, 0), "constant", 0.0)
+            node_states = F.pad(node_states, (0, padding_size), "constant", 0.0)
 
-        # основной цикл message passing
         for _ in range(self.message_iterations):
-            incoming_node_states = node_states[self.incoming_nodes_tensor]
-            outcoming_node_states = node_states[self.outcoming_nodes_tensor]
+            incoming_node_states = node_states.index_select(1, self.incoming_nodes_tensor)  # [B, E, F]
+            outcoming_node_states = node_states.index_select(1, self.outcoming_nodes_tensor)  # [B, E, F]
 
-            # сообщения вдоль рёбер
-            message_inputs = torch.cat(
-                [incoming_node_states, outcoming_node_states], dim=1
-            ).to(torch.float32)
+            message_inputs = torch.cat([incoming_node_states, outcoming_node_states], dim=-1).to(torch.float32)
+            m = _apply_activation(self.msg_fc1(message_inputs), self.activation_fn)
+            m = _apply_activation(self.msg_fc2(m), self.activation_fn)  # [B, E, F]
 
-            x = self.msg_fc1(message_inputs)
-            x = _apply_activation(x, self.activation_fn)
-            x = self.msg_fc2(x)
-            messages = _apply_activation(x, self.activation_fn)
+            aggregated_messages = self.message_aggregation(m)  # [B, n_nodes, F] or [B, n_nodes, 2F]
 
-            # агрегация сообщений
-            aggregated_messages = self.message_aggregation(messages)
+            node_update_input = torch.cat([node_states, aggregated_messages], dim=-1).to(torch.float32)
+            u = _apply_activation(self.update_fc1(node_update_input), self.activation_fn)
+            u = _apply_activation(self.update_fc2(u), self.activation_fn)
+            u = _apply_activation(self.update_fc3(u), self.activation_fn)
+            node_states = u
 
-            # обновление состояния узлов
-            node_update_input = torch.cat(
-                [node_states, aggregated_messages], dim=1
-            ).to(torch.float32)
-
-            u = self.update_fc1(node_update_input)
-            u = _apply_activation(u, self.activation_fn)
-            u = self.update_fc2(u)
-            u = _apply_activation(u, self.activation_fn)
-            u = self.update_fc3(u)
-            node_states = _apply_activation(u, self.activation_fn)
-
-        return node_states
+        return node_states[0] if squeezed else node_states
 
     def generate_readout_input(self, node_states: torch.Tensor) -> torch.Tensor:
-        """
-        Формирует глобальный вектор признаков для readout:
-        concat(mean, max, min, std) по всем узлам.
-        Возвращает тензор формы [1, node_state_size * 4].
-        """
-        ls_mean = torch.mean(node_states, dim=0)
-        ls_max = torch.max(node_states, dim=0).values
-        ls_min = torch.min(node_states, dim=0).values
-        ls_std = _population_std(node_states, dim=0)
-
-        readout_input = torch.cat([ls_mean, ls_max, ls_min, ls_std], dim=0)
-        readout_input = readout_input.unsqueeze(0)
-        return readout_input
+        # node_states: [n_nodes, F] или [B, n_nodes, F]
+        if node_states.dim() == 2:
+            ls_mean = torch.mean(node_states, dim=0)
+            ls_max = torch.max(node_states, dim=0).values
+            ls_min = torch.min(node_states, dim=0).values
+            ls_std = _population_std(node_states, dim=0)
+            return torch.cat([ls_mean, ls_max, ls_min, ls_std], dim=0).unsqueeze(0)  # [1, 4F]
+        else:
+            # Батч: агрегируем по размерности узлов (dim=1)
+            ls_mean = torch.mean(node_states, dim=1)
+            ls_max = torch.max(node_states, dim=1).values
+            ls_min = torch.min(node_states, dim=1).values
+            ls_std = _population_std(node_states, dim=1)
+            return torch.cat([ls_mean, ls_max, ls_min, ls_std], dim=-1)  # [B, 4F]
 
     # ------------------------------------------------------------------
     # Прямой проход (оценка состояния)
@@ -337,8 +331,8 @@ class Critic(nn.Module):
         Эквивалент исходного Keras .call().
         Возвращает вектор V(s) формы [-1] (скалярная ценность состояния).
         """
-        node_states = self.message_passing(state_input)
-        r_in = self.generate_readout_input(node_states)
+        node_states = self.message_passing(state_input)  # [n_nodes, F] или [B, n_nodes, F]
+        r_in = self.generate_readout_input(node_states)  # [1, 4F] или [B, 4F]
 
         r = self.read_fc1(r_in)
         r = _apply_activation(r, self.activation_fn)
@@ -346,12 +340,10 @@ class Critic(nn.Module):
         r = self.read_fc2(r)
         r = _apply_activation(r, self.activation_fn)
         r = self.dropout2(r)
-        r = self.read_fc3(r)
+        r = self.read_fc3(r)  # [1, 1] или [B, 1]
         V = _apply_activation(r, self.final_activation_fn)
 
-        # как tf.reshape(V, [-1])
-        V = V.reshape(-1)
-        return V
+        return V.reshape(-1) if V.dim() == 2 else V.squeeze(-1)  # [1] или [B]
 
     # Совместимость с исходным кодом Keras
     def call(self, state_input):
@@ -374,14 +366,14 @@ class DomainCritic(nn.Module):
     """
 
     def __init__(
-        self,
-        graph: nx.MultiDiGraph,
-        num_features: int,
-        first_hidden_layer_size: int = 128,
-        dropout_rate: float = 0.15,
-        final_hidden_layer_size: int = 64,
-        activation_fn: str = "tanh",
-        final_activation_fn: str = "linear",
+            self,
+            graph: nx.MultiDiGraph,
+            num_features: int,
+            first_hidden_layer_size: int = 128,
+            dropout_rate: float = 0.15,
+            final_hidden_layer_size: int = 64,
+            activation_fn: str = "tanh",
+            final_activation_fn: str = "linear",
     ):
         super().__init__()
 
@@ -428,30 +420,26 @@ class DomainCritic(nn.Module):
         nn.init.zeros_(self.read_fc3.bias)
 
     def forward(self, state_input) -> torch.Tensor:
-        """
-        Оценка ценности состояния домена.
-        state_input: плоский вектор признаков.
-        Возвращает тензор формы [-1].
-        """
         device = self.read_fc1.weight.device
-        if isinstance(state_input, torch.Tensor):
-            x = state_input.to(device=device, dtype=torch.float32)
-        else:
-            x = torch.as_tensor(state_input, dtype=torch.float32, device=device)
+        x = state_input if isinstance(state_input, torch.Tensor) \
+            else torch.as_tensor(state_input, dtype=torch.float32, device=device)
+        x = x.to(device=device, dtype=torch.float32)
 
-        x = x.reshape(1, -1)
+        squeezed = False
+        if x.dim() == 1:
+            x = x.unsqueeze(0)
+            squeezed = True
 
-        x = self.read_fc1(x)
-        x = _apply_activation(x, self.activation_fn)
-        x = self.dropout1(x)
-        x = self.read_fc2(x)
-        x = _apply_activation(x, self.activation_fn)
-        x = self.dropout2(x)
-        x = self.read_fc3(x)
-        V = _apply_activation(x, self.final_activation_fn)
+        r = self.read_fc1(x)
+        r = _apply_activation(r, self.activation_fn)
+        r = self.dropout1(r)
+        r = self.read_fc2(r)
+        r = _apply_activation(r, self.activation_fn)
+        r = self.dropout2(r)
+        r = self.read_fc3(r)  # [B?, 1]
+        V = _apply_activation(r, self.final_activation_fn)
 
-        V = V.reshape(-1)
-        return V
+        return V.reshape(-1) if squeezed else V.squeeze(-1)  # [1] или [B]
 
     # Совместимость с Keras
     def call(self, state_input):
