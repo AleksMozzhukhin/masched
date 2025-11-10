@@ -1,0 +1,25 @@
+# Конфиги через gin
+gin-config<1
+
+# Основной фреймворк обучения (macOS/MPS). Подтягиваем CPU/MPS-сборки PyTorch.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.6,<2.8
+
+# Логирование
+tensorboard<3
+tensorboardX<3
+
+# Научный стек
+numpy
+matplotlib<4
+networkx<4
+
+# Конфигурация и сериализация
+PyYAML>=6,<7
+pydantic<2
+
+# Утилиты проекта
+libscrc<2
+
+# Профайлеры
+py-spy>=0.3

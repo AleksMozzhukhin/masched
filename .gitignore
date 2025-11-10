@@ -7,3 +7,4 @@ cfn_stand/algorithm/mate/logs/
 data_examples/*/*-*-*,*-*-*_*
 data_examples/*/*_*-*-*,*-*-*
 !.gitignore
+.venv/
