@@ -9,6 +9,7 @@ from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
 from torch import amp
+from contextlib import nullcontext
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
@@ -22,6 +23,12 @@ from cfn_stand.history import HistoryTracker
 from logging import getLogger
 
 LOG = getLogger(__name__)
+
+try:
+    profile  # type: ignore
+except NameError:
+    def profile(func):  # type: ignore
+        return func
 
 # TODO calculate it based on topology
 decision_time = 0
@@ -55,6 +62,7 @@ class BaseDomainPPOAgent(object):
                  hg_use_greedy=False,
                  batch_size=256,  # было 25
                  partial_history_size=2048,  # было 0
+                 device_preference='auto',
                  use_amp=None
                  ):
         self.env = env
@@ -63,8 +71,7 @@ class BaseDomainPPOAgent(object):
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        # self.device='cpu'
+        self.device = self._select_device(device_preference)
 
         self.hg_actor.to(self.device)
         self.hg_critic.to(self.device)
@@ -73,10 +80,12 @@ class BaseDomainPPOAgent(object):
         for _domain_id, domain_critic in self.domain_critics.items():
             domain_critic.to(self.device)
 
-        # AMP: включаем по умолчанию на CUDA
-        self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
-                    self.device.type == "cuda")
-        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
+        # AMP: включаем по умолчанию только на CUDA
+        self.use_amp = bool(use_amp) if use_amp is not None else self.device.type == "cuda"
+        if self.device.type != "cuda" and self.use_amp:
+            LOG.warning("AMP is only supported on CUDA devices; disabling it for %s.", self.device.type)
+            self.use_amp = False
+        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp) if self.device.type == "cuda" else None
 
 
         # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
@@ -151,6 +160,33 @@ class BaseDomainPPOAgent(object):
         self.clip_param = clip_param
 
         self.set_experiment_identifier(False)
+
+    def _mps_is_available(self):
+        return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+
+    def _select_device(self, preference):
+        pref = (preference or 'auto').lower()
+        if pref == 'cuda':
+            if torch.cuda.is_available():
+                return torch.device("cuda")
+            LOG.warning("CUDA requested but not available; falling back to auto selection.")
+        elif pref == 'mps':
+            if self._mps_is_available():
+                return torch.device("mps")
+            LOG.warning("MPS requested but not available; falling back to auto selection.")
+        elif pref == 'cpu':
+            return torch.device("cpu")
+
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        # if self._mps_is_available():
+        #     return torch.device("mps")
+        return torch.device("cpu")
+
+    def _autocast_context(self):
+        if self.device.type == 'cuda':
+            return amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp)
+        return nullcontext()
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
@@ -350,7 +386,7 @@ class BaseDomainPPOAgent(object):
         critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
+        with self._autocast_context():
             logits = actor(states)  # [B, K]
             dist = Categorical(logits=logits)
             new_lp = dist.log_prob(actions)  # [B]
@@ -503,12 +539,16 @@ class BaseDomainPPOAgent(object):
                     return x.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
                 else:
                     return x.to(self.device, dtype=dtype, non_blocking=True)
+            elif self.device.type == 'mps':
+                return x.to(self.device, dtype=dtype)
             else:
                 return x.to(self.device, dtype=dtype)
         else:
             t = torch.as_tensor(x)
             if self.device.type == 'cuda':
                 return t.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
+            elif self.device.type == 'mps':
+                return t.to(self.device, dtype=dtype)
             else:
                 return t.to(self.device, dtype=dtype)
 
@@ -1150,4 +1190,3 @@ class MockPPOAgent(BaseDomainPPOAgent):
             action = dist.sample().to(torch.int64)
 
         return action, dist.log_prob(action)
-
