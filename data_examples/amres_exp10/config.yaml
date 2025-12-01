@@ -1,0 +1,52 @@
+algorithm: cfn_stand.algorithm.MateAlgorithm
+path_calculator: cfn_stand.paths.mcp_dijkstra.MCPCalculator
+phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
+
+iterations: 1
+plot_period: 50
+
+log_path: ./experiment.log
+log_level: INFO
+
+debug_check_cycles: 0
+
+store_hashweights: 0
+store_nexthops: 0
+
+mate:
+  episode_duration: 20000
+  episodes: 500
+  gamma: 0.9
+  gae_lambda: 0.95
+  reward: phi_decrement
+  reward_computation: value
+  constraints: zero_prob
+  penalty: true
+  penalty_type: constraints_verbose_v2
+  penalty_scaling: 0.5
+  mock_actor: false
+  max_part_estimation_steps: 4
+  min_weight: 1.0
+  max_weight: 1.0
+  greedy_epsilon: 1
+  message_iterations: 2
+  max_time_diff: 0
+  memory_to_state: true
+  cpu_to_state: true
+  memory_deviation_to_state: true
+  cpu_deviation_to_state: true
+  normalize_state: true
+  phi_calculation_moment: cur_tasks_finish
+  phi_final_interval: last_deadline
+
+greedy:
+  alpha: 0.5
+  beta: 0.5
+
+phi_calculator:
+  cpu_coef: 0
+  memory_coef: 0
+  deviation_coef: 1
+  use_cpu_in_deviation: true
+  use_memory_in_deviation: true
+  penalty_calculation: phi

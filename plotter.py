@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Строит график целевой функции φ (нормированной) по эпизодам и сравнивает её с жадным алгоритмом."""
+
+import argparse
+import json
+import os
+from datetime import datetime
+from glob import glob
+from typing import List, Optional
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from cfn_stand.config import Config
+from cfn_stand.history import HistoryTracker
+from cfn_stand.logger import init_logger
+from cfn_stand.phi_calculator import PhiCalculator
+from cfn_stand.resource_manager import ResourceManager
+from cfn_stand.data_structures.inputs import InputData
+from main import dynamic_import, dynamic_import_function
+
+GREEDY_CLASS = "cfn_stand.algorithm.greedy_run.GreedyAlgorithm"
+METRIC = "phi"
+METRIC_PATTERNS = {METRIC: "phi_values"}
+
+
+def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
+    cached_path = os.path.join(iteration_dir, "episode_phi.json")
+    if not os.path.exists(cached_path):
+        return None
+
+    with open(cached_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    if isinstance(data, dict):
+        values = data.get("rl_phi")
+        if isinstance(values, list):
+            return [float(v) for v in values]
+    return None
+
+
+def _extract_phi(value) -> float:
+    if isinstance(value, list) and value:
+        return float(value[-1])
+    if isinstance(value, (int, float)):
+        return float(value)
+    return 0.0
+
+
+EXTRACTORS = {METRIC: _extract_phi}
+
+
+def _extract_episode_start(path: str) -> int:
+    name = os.path.splitext(os.path.basename(path))[0]
+    try:
+        start_token = name.split("_")[-1].split("-")[0]
+        return int(start_token)
+    except (ValueError, IndexError):
+        return 0
+
+
+def collect_rl_metric(iteration_dir: str) -> List[float]:
+    cached_values = _collect_from_cached(iteration_dir)
+    if cached_values is not None:
+        return cached_values
+
+    pattern = METRIC_PATTERNS.get(METRIC)
+    extractor = EXTRACTORS.get(METRIC)
+    if not pattern or not extractor:
+        raise RuntimeError("Не найден шаблон метрики φ")
+
+    metric_files = sorted(
+        glob(os.path.join(iteration_dir, f"{pattern}_*-*.json")),
+        key=_extract_episode_start,
+    )
+
+    values: List[float] = []
+    for file_path in metric_files:
+        with open(file_path, "r", encoding="utf-8") as f:
+            block = json.load(f)
+        for episode_value in block:
+            values.append(extractor(episode_value))
+
+    if values:
+        return values
+
+    raise RuntimeError(f"Не удалось собрать значения φ в папке {iteration_dir}.")
+
+
+def block_average(values: List[float], window: int) -> tuple[List[float], List[int]]:
+    if window <= 1:
+        episodes = list(range(1, len(values) + 1))
+        return values, episodes
+
+    averaged: List[float] = []
+    episodes: List[int] = []
+    for start in range(0, len(values), window):
+        end = min(start + window, len(values))
+        block = values[start:end]
+        averaged.append(sum(block) / len(block))
+        episodes.append(end)
+    return averaged, episodes
+
+
+def compute_ylim(values: List[float], baseline: Optional[float], upper_override: Optional[float]) -> tuple[float, float]:
+    combined = list(values)
+    if baseline is not None:
+        combined.append(baseline)
+
+    if not combined:
+        upper = upper_override if upper_override is not None else 1.0
+        return 0.0, upper
+
+    y_min = min(combined)
+    y_max = max(combined)
+    if y_min == y_max:
+        span = abs(y_max) if y_max != 0 else 1.0
+        pad = 0.1 * span
+        upper = y_max + pad
+        if upper_override is not None:
+            upper = upper_override
+        return max(0.0, y_min - pad), upper
+
+    pad = 0.05 * (y_max - y_min)
+    lower = max(0.0, y_min - pad)
+    upper = y_max + pad
+    if upper_override is not None:
+        upper = upper_override
+    return lower, upper
+
+
+def prepare_result_folder(base_dir: str, suffix: str) -> str:
+    folder = os.path.join(base_dir, suffix)
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
+    """Запускаем жадный алгоритм и сохраняем метрики для сравнения по φ."""
+    Config.load_config(experiment_folder)
+    config = Config.config()
+
+    log_path = os.path.join(baseline_dir, os.path.basename(config.log_path))
+
+    phi_func = dynamic_import_function(config.phi)
+    path_calculator = dynamic_import(config.path_calculator)
+    resource_manager = ResourceManager(
+        path_calculator,
+        max_part_estimation_steps=config.mate.max_part_estimation_steps,
+    )
+
+    input_data = InputData(experiment_folder)
+    topology = input_data.topology.get()
+    tasks = input_data.tasks.get_all()
+
+    resource_manager.initialize_topology(topology)
+    PhiCalculator.init_from_config()
+    PhiCalculator.init_input_data_values([t.start_time for t in tasks], len(topology.nodes()))
+
+    HistoryTracker.set_result_folder(baseline_dir)
+    PhiCalculator.set_plot_folder(baseline_dir)
+    init_logger(log_path, config.log_level, ["matplotlib"])
+
+    greedy_algo = dynamic_import(
+        GREEDY_CLASS,
+        resource_manager=resource_manager,
+        phi_func=phi_func,
+        experiment_dir=baseline_dir,
+        model_dir=None,
+    )
+    greedy_algo.step(topology, tasks, iteration_num=0)
+
+    greedy_penalty = getattr(greedy_algo, "episode_penalty", 0.0)
+    greedy_phi = getattr(greedy_algo, "final_phi", None)
+    if greedy_phi is None and getattr(greedy_algo, "phi_history", None):
+        greedy_phi = greedy_algo.phi_history[-1]
+
+    if config.mate.phi_final_interval == "last_finish":
+        last_time = resource_manager.get_last_event_time()
+    elif config.mate.phi_final_interval == "last_finish_or_spawn":
+        last_time = max(resource_manager.get_last_event_time(), resource_manager.latest_task_spawn)
+    else:
+        last_time = resource_manager.latest_task_deadline
+
+    resource_manager.perform_events(last_time + 1)
+    penalty = resource_manager.penalty_history.penalty_sum(0, last_time)
+    phi_value = phi_func(resource_manager.resource_history, resource_manager.penalty_history, 0, last_time)
+
+    metrics_path = os.path.join(baseline_dir, "baseline_metrics.json")
+    metrics_payload = {
+        "phi": float(phi_value),
+        "greedy_phi": float(greedy_phi) if greedy_phi is not None else float(phi_value),
+        "penalty": float(penalty),
+        "greedy_penalty": float(greedy_penalty),
+        "computed_at": datetime.now().isoformat(),
+    }
+    with open(metrics_path, "w", encoding="utf-8") as f:
+        json.dump(metrics_payload, f, ensure_ascii=False, indent=2)
+    return metrics_payload
+
+
+def load_or_run_greedy(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
+    """Читаем сохранённые метрики Greedy или пересчитываем их."""
+    metrics_path = os.path.join(baseline_dir, "baseline_metrics.json")
+    if os.path.exists(metrics_path):
+        with open(metrics_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "greedy_phi" in data:
+            data["phi"] = float(data.get("phi", data["greedy_phi"]))
+            data["greedy_phi"] = float(data["greedy_phi"])
+            data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
+            data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
+            return data
+    return run_greedy_baseline(experiment_folder, baseline_dir)
+
+
+def find_latest_run(experiment_folder: str) -> str:
+    """Находим наиболее свежую папку с результатами обучения."""
+    candidates = []
+    for entry in os.listdir(experiment_folder):
+        full_path = os.path.join(experiment_folder, entry)
+        if not os.path.isdir(full_path):
+            continue
+        if not os.path.exists(os.path.join(full_path, "iteration0")):
+            continue
+        candidates.append(full_path)
+    if not candidates:
+        raise RuntimeError(
+            "Не удалось найти папку с результатами. Запустите обучение или укажите путь явно флагом --results-dir."
+        )
+    candidates.sort(key=os.path.getmtime, reverse=True)
+    return candidates[0]
+
+
+def build_plot(
+    experiment_folder: str,
+    results_dir: str,
+    iteration: str,
+    output_path: str,
+    average_window: int,
+    upper_override: Optional[float],
+) -> str:
+    metric_values = collect_rl_metric(iteration)
+    raw_episodes = list(range(1, len(metric_values) + 1))
+    averaged_values, averaged_episodes = block_average(metric_values, average_window)
+
+    baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
+    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir)
+    baseline_value = baseline_metrics.get("phi", baseline_metrics.get("greedy_phi"))
+    if baseline_value is None:
+        raise RuntimeError("Не удалось получить φ жадного алгоритма")
+    baseline_value = float(baseline_value)
+
+    plt.figure(figsize=(10, 6))
+    ax = plt.gca()
+
+    if average_window > 1:
+        rl_label = f"φ RL (усреднение по {average_window} эп.)"
+    else:
+        rl_label = "φ RL"
+    ax.plot(averaged_episodes, averaged_values, label=rl_label, color="tab:blue", linewidth=2)
+
+    ax.plot([1, raw_episodes[-1]], [baseline_value, baseline_value],
+            label="φ Greedy", color="tab:orange", linestyle="--")
+
+    ax.set_xlabel("Эпизод обучения", fontsize=18)
+    ax.set_ylabel("Целевая функция φ", fontsize=18)
+    ax.grid(True, alpha=0.3)
+
+    if raw_episodes:
+        if len(raw_episodes) == 1:
+            ax.set_xlim(0.5, 1.5)
+        else:
+            ax.set_xlim(1, raw_episodes[-1])
+
+    y_lower, y_upper = compute_ylim(metric_values, baseline_value, upper_override)
+    ax.set_ylim(y_lower, y_upper)
+    ax.legend(fontsize=18)
+    ax.tick_params(axis="both", labelsize=14)
+    plt.tight_layout()
+
+    plt.savefig(output_path)
+    legacy_output = os.path.join(results_dir, "phi_vs_greedy.png")
+    if os.path.abspath(output_path) != os.path.abspath(legacy_output):
+        plt.savefig(legacy_output)
+    return output_path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Строит график целевой функции φ по эпизодам и линии жадного алгоритма",
+    )
+    parser.add_argument(
+        "experiment_folder",
+        help="Путь до папки с входными данными эксперимента (config.yaml, tasks.json, topology.gml)",
+    )
+    parser.add_argument(
+        "--results-dir",
+        dest="results_dir",
+        help="Каталог с результатами обучения (если не задан, берём последнюю найденную папку)",
+    )
+    parser.add_argument(
+        "--iteration",
+        dest="iteration_path",
+        help="Путь до iterationX с эпизодными JSON-файлами (по умолчанию iteration0)",
+    )
+    parser.add_argument(
+        "--window",
+        dest="average_window",
+        type=int,
+        default=10,
+        help="Размер блока для усреднения. 1 — без усреднения",
+    )
+    parser.add_argument(
+        "--output",
+        dest="output_path",
+        help="Путь к файлу, куда сохранить график (по умолчанию внутри папки результатов)",
+    )
+    parser.add_argument(
+        "--ymax",
+        dest="ymax",
+        type=float,
+        default=None,
+        help="Принудительное верхнее значение оси Oy",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    experiment_folder = os.path.abspath(args.experiment_folder)
+
+    results_dir = args.results_dir
+    if results_dir is None:
+        if os.path.isdir(os.path.join(experiment_folder, "iteration0")):
+            results_dir = experiment_folder
+        else:
+            results_dir = find_latest_run(experiment_folder)
+    results_dir = os.path.abspath(results_dir)
+
+    iteration_path = args.iteration_path
+    if iteration_path is None:
+        iteration_path = os.path.join(results_dir, "iteration0")
+    iteration_path = os.path.abspath(iteration_path)
+
+    if not os.path.exists(iteration_path):
+        raise RuntimeError(f"Папка с эпизодами не найдена: {iteration_path}")
+
+    average_window = max(1, args.average_window)
+
+    output_path = args.output_path
+    if output_path is None:
+        output_path = os.path.join(results_dir, "phi_vs_greedy.png")
+    output_path = os.path.abspath(output_path)
+
+    plot_path = build_plot(
+        experiment_folder,
+        results_dir,
+        iteration_path,
+        output_path,
+        average_window,
+        args.ymax,
+    )
+    print(f"График сохранён в {plot_path}")
+
+
+if __name__ == "__main__":
+    main()

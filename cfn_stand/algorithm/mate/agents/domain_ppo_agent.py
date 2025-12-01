@@ -9,9 +9,7 @@ from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
 from torch import amp
-
-from torch import profiler as tprof
-from torch.profiler import ProfilerActivity
+from contextlib import nullcontext
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
@@ -58,9 +56,8 @@ class BaseDomainPPOAgent(object):
                  hg_use_greedy=False,
                  batch_size=256,  # было 25
                  partial_history_size=2048,  # было 0
-                 use_amp=None,
-                 use_profiler: bool = False,  # ← добавлено
-                 profiler_logdir: str = "./tb_logs/domain_agent"  # ← добавлено
+                 device_preference='auto',
+                 use_amp=None
                  ):
         self.env = env
 
@@ -68,8 +65,7 @@ class BaseDomainPPOAgent(object):
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        # self.device='cpu'
+        self.device = self._select_device(device_preference)
 
         self.hg_actor.to(self.device)
         self.hg_critic.to(self.device)
@@ -78,10 +74,12 @@ class BaseDomainPPOAgent(object):
         for _domain_id, domain_critic in self.domain_critics.items():
             domain_critic.to(self.device)
 
-        # AMP: включаем по умолчанию на CUDA
-        self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
-                    self.device == "cuda")
-        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
+        # AMP: включаем по умолчанию только на CUDA
+        self.use_amp = bool(use_amp) if use_amp is not None else self.device.type == "cuda"
+        if self.device.type != "cuda" and self.use_amp:
+            LOG.warning("AMP is only supported on CUDA devices; disabling it for %s.", self.device.type)
+            self.use_amp = False
+        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp) if self.device.type == "cuda" else None
 
 
         # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
@@ -157,8 +155,32 @@ class BaseDomainPPOAgent(object):
 
         self.set_experiment_identifier(False)
 
-        self.use_profiler = bool(use_profiler)
-        self.profiler_logdir = profiler_logdir
+    def _mps_is_available(self):
+        return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+
+    def _select_device(self, preference):
+        pref = (preference or 'auto').lower()
+        if pref == 'cuda':
+            if torch.cuda.is_available():
+                return torch.device("cuda")
+            LOG.warning("CUDA requested but not available; falling back to auto selection.")
+        elif pref == 'mps':
+            if self._mps_is_available():
+                return torch.device("mps")
+            LOG.warning("MPS requested but not available; falling back to auto selection.")
+        elif pref == 'cpu':
+            return torch.device("cpu")
+
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        # if self._mps_is_available():
+        #     return torch.device("mps")
+        return torch.device("cpu")
+
+    def _autocast_context(self):
+        if self.device.type == 'cuda':
+            return amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp)
+        return nullcontext()
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
@@ -237,49 +259,28 @@ class BaseDomainPPOAgent(object):
         actor_losses, critic_losses, losses = [], [], []
         n_horizons = len(states)
         inds = np.arange(n_horizons)
-        prof = None
-        if self.use_profiler:
-            prof = tprof.profile(
-                schedule=tprof.schedule(wait=1, warmup=1, active=3, repeat=1),
-                activities=([ProfilerActivity.CPU, ProfilerActivity.CUDA]
-                            if self.device == 'cuda' else [ProfilerActivity.CPU]),
-                on_trace_ready=tprof.tensorboard_trace_handler(self.profiler_logdir),
-                record_shapes=True,
-                profile_memory=True,
-                with_stack=True
-            )
-            prof.__enter__()
-        try:
-            for _ in range(self.epochs):
-                np.random.shuffle(inds)
-                for start in range(0, n_horizons, self.batch_size):
-                    end = start + self.batch_size
-                    minibatch_ind = inds[start:end]
+        for _ in range(self.epochs):
+            np.random.shuffle(inds)
+            for start in range(0, n_horizons, self.batch_size):
+                end = start + self.batch_size
+                minibatch_ind = inds[start:end]
 
-                    # Переносим минибатч на GPU один раз
-                    states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
-                    actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
-                    returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
-                    advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
-                    old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
+                # Переносим минибатч на GPU один раз
+                states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
+                actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
+                returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
+                advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
+                old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
 
-                    with tprof.record_function("PPO/compute_losses_and_grads"):
-                        actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
-                            actor, critic,
-                            states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
-                        )
-                    with tprof.record_function("PPO/apply_grads"):
-                        self.apply_grads(actor, critic, grads)
+                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
+                    actor, critic, states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
+                )
 
-                    actor_losses.append(actor_loss.detach().cpu().numpy())
-                    critic_losses.append(critic_loss.detach().cpu().numpy())
-                    losses.append(loss.detach().cpu().numpy())
+                self.apply_grads(actor, critic, grads)
 
-                    if prof is not None:
-                        prof.step()
-        finally:
-            if prof is not None:
-                prof.__exit__(None, None, None)
+                actor_losses.append(actor_loss.detach().cpu().numpy())
+                critic_losses.append(critic_loss.detach().cpu().numpy())
+                losses.append(loss.detach().cpu().numpy())
         return actor_losses, critic_losses, losses
 
     def run_update_partial(self, rewards, values, last_value, states, actions, log_probs, domain_history):
@@ -379,22 +380,18 @@ class BaseDomainPPOAgent(object):
         critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
-            with tprof.record_function("POLICY/forward_actor"):
-                logits = actor(states)
-            with tprof.record_function("CRITIC/forward_critic"):
-                values = critic(states)
+        with self._autocast_context():
+            logits = actor(states)  # [B, K]
+            dist = Categorical(logits=logits)
+            new_lp = dist.log_prob(actions)  # [B]
+            entropy = dist.entropy()  # [B]
+            values = critic(states)  # [B]
 
-            with tprof.record_function("PPO/loss_build"):
-                dist = Categorical(logits=logits)
-                new_lp = dist.log_prob(actions)
-                entropy = dist.entropy()
+            critic_loss = torch.mean((returns - values) ** 2)
+            entropy_loss = torch.mean(entropy)
+            actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
-                critic_loss = torch.mean((returns - values) ** 2)
-                entropy_loss = torch.mean(entropy)
-                actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
-
-                loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
         if self.use_amp:
             self.scaler.scale(loss).backward()
@@ -528,23 +525,32 @@ class BaseDomainPPOAgent(object):
     def _batch_to_device(self, x, dtype):
         """
         Безопасно и быстро переносит батч в self.device.
-        Поддерживает torch.Tensor / np.ndarray / list. Для CUDA: pin_memory()+non_blocking.
+        Поддерживает CUDA pinned memory и MPS.
         """
-        if isinstance(x, torch.Tensor):
-            if self.device == 'cuda':
-                if x.device.type == 'cpu':
-                    return x.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
-                else:
-                    return x.to(self.device, dtype=dtype, non_blocking=True)
-            else:
-                return x.to(self.device, dtype=dtype)
-        else:
-            t = torch.as_tensor(x)
-            if self.device == 'cuda':
-                return t.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
-            else:
-                return t.to(self.device, dtype=dtype)
+        target_dev = torch.device(self.device)
 
+        if isinstance(x, torch.Tensor):
+            # Если тензор уже на нужном устройстве - просто кастим тип
+            if x.device == target_dev:
+                return x.to(dtype=dtype)
+
+            # Логика переноса
+            if target_dev.type == 'cuda':
+                if x.device.type == 'cpu':
+                    return x.pin_memory().to(target_dev, dtype=dtype, non_blocking=True)
+                else:
+                    return x.to(target_dev, dtype=dtype, non_blocking=True)
+            elif target_dev.type == 'mps':
+                return x.to(target_dev, dtype=dtype)
+            else:
+                return x.to(target_dev, dtype=dtype)
+        else:
+            # Если это список или numpy array
+            t = torch.as_tensor(x)
+            if target_dev.type == 'cuda':
+                return t.pin_memory().to(target_dev, dtype=dtype, non_blocking=True)
+            else:
+                return t.to(target_dev, dtype=dtype)
 
 class GNNPPOAgent(BaseDomainPPOAgent):
     # little hack to make type hinting work
@@ -574,8 +580,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         horizon_number = 0
         while task:
             # choosing domain
-            with tprof.record_function("POLICY/act"):
-                action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
+            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
             # В оригинале log_prob приходит из TF. В версии на torch гарантируем эквивалент:
             # пересчёт log_prob по (logits, action) — это не функциональное изменение,
             # а точная замена backend-а.
@@ -583,11 +588,9 @@ class GNNPPOAgent(BaseDomainPPOAgent):
                 dist = Categorical(logits=logits)
                 log_prob = dist.log_prob(action)
 
-            with tprof.record_function("CRITIC/value"):
-                value = self.run_critic(self.hg_critic, hg_state)
+            value = self.run_critic(self.hg_critic, hg_state)
             action_numpy = action.detach().cpu().numpy()  # chosen domain index
-            with tprof.record_function("ENV/rollout_hg_step"):
-                d_state, domain_id = self.env.step_hg(action_numpy, task, last=(horizon_number == n_tasks - 1))
+            d_state, domain_id = self.env.step_hg(action_numpy, task, last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
