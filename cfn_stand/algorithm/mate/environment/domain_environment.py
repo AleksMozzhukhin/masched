@@ -6,6 +6,7 @@ import numpy as np
 import itertools
 import sys
 from math import floor, isinf, sqrt
+
 sys.path.append('./cfn_stand')
 
 from cfn_stand.resource_manager import ResourceManager
@@ -15,6 +16,7 @@ from cfn_stand.utils import divide_int, fit_task_fractions
 from typing import Generator, Optional
 
 from logging import getLogger
+
 LOG = getLogger(__name__)
 
 Path = list[GraphPathElement]
@@ -127,7 +129,7 @@ class BaseDomainEnvironment(object):
         self._resource_manager = resource_manager
         self.tracker = HistoryTracker()
         self.phi_history = []
-        self.phi_components_history = [[] for i in range(4)] # cpu load, memory load, cpu deviation, memory deviation
+        self.phi_components_history = [[] for i in range(4)]  # cpu load, memory load, cpu deviation, memory deviation
         self.reward_history = []
         self.state_previous_time = 0
         self.reward_previous_time = 0
@@ -184,8 +186,8 @@ class BaseDomainEnvironment(object):
         for i in graph.nodes:
             graph.nodes[i]['cpu'] = 0
             graph.nodes[i]['memory'] = 0
-            assert(graph.nodes[i].get('max_cpu') is not None) # DEBUG
-            assert(graph.nodes[i].get('max_memory') is not None) # DEBUG
+            assert (graph.nodes[i].get('max_cpu') is not None)  # DEBUG
+            assert (graph.nodes[i].get('max_memory') is not None)  # DEBUG
             graph_name_to_index[i] = cur_node_idx
             cur_node_idx += 1
         for i, j, m in graph.edges:
@@ -251,7 +253,7 @@ class BaseDomainEnvironment(object):
 
     def get_domain_graph(self, domain_id):
         graph = self._resource_manager.get_domain_graph(domain_id)
-        return self.generate_graph(copy.deepcopy(graph))
+        return self.generate_graph(graph.copy())
 
     def get_hyper_graph(self):
         graph = self._resource_manager.get_hyper_graph()
@@ -271,7 +273,7 @@ class BaseDomainEnvironment(object):
             state_features.append([self.p_in[i] for i in node_sequence])
             state_features.append([self.p_out[i] for i in node_sequence])
         state = np.fromiter(itertools.chain(*state_features), dtype=np.float32)
-        assert(len(state) != 0)
+        assert (len(state) != 0)
         return state
 
     def compute_reward_measure(self, cur_time, task_placed=False, last=False,
@@ -288,7 +290,8 @@ class BaseDomainEnvironment(object):
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
                                            self.reward_previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
-                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][
+                                           1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
                     self.reward_previous_time, end_phi_calc_time, return_vector=True)
@@ -299,7 +302,8 @@ class BaseDomainEnvironment(object):
                 phi_pre_placing = self.phi(self.res_hist_extrapol_pre_placing, self._resource_manager.penalty_history,
                                            self.reward_previous_time, end_phi_calc_time)
                 if self.use_penalty and self.penalty_to_phi and self._resource_manager.penalty_history._penalty_hist:
-                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][1] * self.penalty_scaling
+                    phi_pre_placing -= self._resource_manager.penalty_history._penalty_hist[-1][
+                                           1] * self.penalty_scaling
                 phi_post_placing, phi_vector_post_placing = self.phi(
                     res_hist_extrapol_post_placing, self._resource_manager.penalty_history,
                     self.reward_previous_time, end_phi_calc_time, return_vector=True)
@@ -314,8 +318,9 @@ class BaseDomainEnvironment(object):
         elif self.base_reward == 'phi':
             if self.phi_calculation_moment == 'task_spawn':
                 phi_timestamp = cur_time
-                phi_value, phi_vector = self.phi(self._resource_manager.resource_history, self._resource_manager.penalty_history,
-                                     self.reward_previous_time, phi_timestamp, return_vector=True)
+                phi_value, phi_vector = self.phi(self._resource_manager.resource_history,
+                                                 self._resource_manager.penalty_history,
+                                                 self.reward_previous_time, phi_timestamp, return_vector=True)
             elif self.phi_calculation_moment == 'task_finish':
                 virtual_resource_history, last_timestamp = self._resource_manager.perform_events_virtually(cur_time)
                 phi_timestamp = task_finish_time
@@ -347,12 +352,12 @@ class BaseDomainEnvironment(object):
                 return 50.0 / len(self.current_tasks)
             # else:
             #     return -self.num_tasks_placed
-                # last_time = self._resource_manager.get_last_event_time()
-                # self._resource_manager.perform_events(last_time + 1)
-                #
-                # last_phi = self.phi(
-                #     self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
-                # return 10.0 / (last_phi + 1e-3)
+            # last_time = self._resource_manager.get_last_event_time()
+            # self._resource_manager.perform_events(last_time + 1)
+            #
+            # last_phi = self.phi(
+            #     self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time)
+            # return 10.0 / (last_phi + 1e-3)
         elif self.base_reward == 'greedy_phi':
             res_hist_extrapol_post_placing, all_cur_tasks_end_new = \
                 self._resource_manager.perform_events_virtually(cur_time)
@@ -464,7 +469,7 @@ class GNNDomainEnvironment(BaseDomainEnvironment):
         """
         task_dst = self._resource_manager.domain_node_sequence(domain_id)[action_value]
         cur_time = task.start_time
-        penalty = 0. # not implemented because GNNDomainEnvironment is abandoned for now
+        penalty = 0.  # not implemented because GNNDomainEnvironment is abandoned for now
         _, _, _, _, _ = self._resource_manager.deploy_task(cur_time, task, task_dst,
                                                            calculate_penalty=self.use_penalty)
         if not self.use_penalty:
@@ -530,7 +535,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             if self.state_mode == 'sequence':
                 destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
             else:
-                destination_node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[
+                    self.domain_state_to_sequence[domain_id][node_index]]
             end_time = self.all_end_times[destination_node]
             if chosen_domain_index is None or end_time < min_time:
                 min_time = end_time
@@ -544,13 +550,15 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             if self.state_mode == 'sequence':
                 destination_node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
             else:
-                destination_node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
+                destination_node = self._resource_manager.domain_node_sequence(domain_id)[
+                    self.domain_state_to_sequence[domain_id][node_index]]
             domain_graph = self._resource_manager.get_domain_graph(domain_id)
             node_data = domain_graph.nodes[destination_node]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    destination_node, self.state_previous_time, self.phi_max_time)
+                destination_node, self.state_previous_time, self.phi_max_time)
 
-            load = (node_utilization['cpu'] / node_data ['max_cpu']) + (node_utilization['memory'] / node_data['max_memory'])
+            load = (node_utilization['cpu'] / node_data['max_cpu']) + (
+                        node_utilization['memory'] / node_data['max_memory'])
             if chosen_domain_index is None or load < min_load:
                 min_load = load
                 chosen_domain_index = self._resource_manager.domain_sequence.index(domain_id)
@@ -571,7 +579,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
         schedulable, _, _, _, _ = self._resource_manager.deploy_task(
-                cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
+            cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
         return schedulable
 
     def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
@@ -589,7 +597,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         if self.state_mode == 'sequence':
             node = self._resource_manager.domain_node_sequence(domain_id)[node_index]
         else:
-            node = self._resource_manager.domain_node_sequence(domain_id)[self.domain_state_to_sequence[domain_id][node_index]]
+            node = self._resource_manager.domain_node_sequence(domain_id)[
+                self.domain_state_to_sequence[domain_id][node_index]]
         transfer_time, path = self.all_paths[node]
         return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
                                                   bandwidth_fraction=bandwidth_fraction,
@@ -615,11 +624,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             else:
                 if not task.splittable:
                     penalty = (constr['memory_overload'] > 0) \
-                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              * penalty_memory_overload(constr['memory_overload_ratio']) + \
                               constr['path_not_found'] \
-                                  * penalty_path_unavailable() + \
+                              * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
+                              * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
                 else:
                     penalty = penalty_cant_split()
         elif self.penalty_type == 'legacy':
@@ -634,11 +643,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 # LOG.debug(f"constraints details: {constr}")
                 if not task.splittable:
                     penalty = (constr['memory_overload'] > 0) \
-                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              * penalty_memory_overload(constr['memory_overload_ratio']) + \
                               constr['path_not_found'] \
-                                  * penalty_path_unavailable() + \
+                              * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_not_schedulable()
+                              * penalty_not_schedulable()
                 else:
                     penalty = penalty_cant_split()
         elif self.penalty_type == 'constraints':
@@ -653,11 +662,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 # LOG.debug(f"constraints details: {constr}")
                 if not task.splittable:
                     penalty = (constr['memory_overload'] > 0) \
-                                  * penalty_memory_overload() + \
+                              * penalty_memory_overload() + \
                               constr['path_not_found'] \
-                                  * penalty_path_unavailable() + \
+                              * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_not_schedulable()
+                              * penalty_not_schedulable()
                 else:
                     penalty = penalty_cant_split()
         elif self.penalty_type == 'constraints_verbose_v2':
@@ -673,11 +682,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 if not task.splittable:
                     penalty = penalty_not_placed() + \
                               (constr['memory_overload'] > 0) \
-                                  * penalty_memory_overload(constr['memory_overload_ratio']) + \
+                              * penalty_memory_overload(constr['memory_overload_ratio']) + \
                               constr['path_not_found'] \
-                                  * penalty_path_unavailable() + \
+                              * penalty_path_unavailable() + \
                               constr['not_schedulable'] \
-                                  * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
+                              * penalty_deadline_miss(constr['deadline_miss'] / task.max_response)
                 else:
                     penalty = penalty_not_placed() + \
                               penalty_cant_split()
@@ -731,7 +740,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         action_values = destination domains for task
         """
         if self.state_mode == 'sequence':
-            new_chosen_nodes = {domain : self.domain_state_to_sequence[domain][node] for domain, node in chosen_nodes.items()}
+            new_chosen_nodes = {domain: self.domain_state_to_sequence[domain][node] for domain, node in
+                                chosen_nodes.items()}
         else:
             new_chosen_nodes = chosen_nodes
         cur_time = task.start_time
@@ -783,7 +793,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     # but in MockPPOAgent it can happen if forced chosen nodes and fractions for task splitting
                     # can't be satisfied.
                     LOG.info(f"ERROR! didnt deploy task {task.task_id} "
-                              f"fraction {cpu_part/task.cpu} on node {destination_node}")
+                             f"fraction {cpu_part / task.cpu} on node {destination_node}")
             if not all_slices_placed:
                 constraints_met = False
                 LOG.info(f"ERROR! didnt deploy all slices of task {task.task_id}")
@@ -791,7 +801,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 chosen_nodes_list = [self._resource_manager.domain_node_sequence(
                     self._resource_manager.domain_sequence[action_value]
                 )[new_chosen_nodes[self._resource_manager.domain_sequence[action_value]]]
-                     for action_value in action_values]
+                                     for action_value in action_values]
                 chosen_nodes_fractions_ = {x: y for x, y in zip(chosen_nodes_list, fractions)}
                 available_bandwidths_ = [available_bandwidths[self._resource_manager.domain_sequence[action_value]]
                                          for action_value in action_values]
@@ -824,7 +834,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.nodes_usage_sum = {'cpu': 0.0, 'memory': 0.0}
         self.nodes_timeavg_usages = {}
         for node in global_graph.nodes():
-            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
+            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node]  # max_cpu and max_memory
             timeavg_rem = resource_history._time_average(node, start_time, end_time)
             timeavg_usage = dict(
                 (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
@@ -878,10 +888,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             domain_load = int((c_used / C) * 1000)
 
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    chosen_node, self.state_previous_time, self.phi_max_time)
+                chosen_node, self.state_previous_time, self.phi_max_time)
             if self.memory_deviation_to_state or self.cpu_deviation_to_state:
                 deviation_cpu, deviation_memory = self._calculate_usage_deviation(chosen_node)
-                node_util_and_index.append((seq_index, domain_load, node_utilization, node_data, deviation_cpu, deviation_memory))
+                node_util_and_index.append(
+                    (seq_index, domain_load, node_utilization, node_data, deviation_cpu, deviation_memory))
             elif task.splittable:
                 node_util_and_index.append((seq_index, int(max_frac * 1000), node_utilization, node_data, None, None))
             else:
@@ -933,7 +944,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             else:
                 node_state = [domain_load]
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    chosen_node, self.state_previous_time, self.phi_max_time)
+                chosen_node, self.state_previous_time, self.phi_max_time)
             if self.memory_to_states:
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))
             if self.cpu_to_states:
@@ -979,7 +990,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             #  (calculate it only for domain nodes (for domain) or node candidates (for hg))
 
             if self.cpu_deviation_to_state or self.memory_deviation_to_state:
-                self._calculate_resource_usage(self.res_hist_extrapol_pre_placing, self.state_previous_time, self.phi_max_time)
+                self._calculate_resource_usage(self.res_hist_extrapol_pre_placing, self.state_previous_time,
+                                               self.phi_max_time)
         return task
 
     def get_domain_state(self, task: Task, domain_id: str):
@@ -1006,7 +1018,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 transfer_time = task.max_response + 1  # TODO something better?
 
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    node, self.state_previous_time, self.phi_max_time)
+                node, self.state_previous_time, self.phi_max_time)
             if self.memory_deviation_to_state or self.cpu_deviation_to_state:
                 deviation_cpu, deviation_memory = self._calculate_usage_deviation(node)
                 node_util_and_index.append((seq_index, node_utilization, node_data, deviation_cpu, deviation_memory))
@@ -1048,7 +1060,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
             node_state = []
             node_utilization = self.res_hist_extrapol_pre_placing._time_average(
-                    node, self.state_previous_time, self.phi_max_time)
+                node, self.state_previous_time, self.phi_max_time)
             if self.memory_to_states:
                 # node_state.append(int(memory_fraction * 1000))
                 node_state.append(int(node_utilization['memory'] / node_data['max_memory'] * 1000))

@@ -9,6 +9,9 @@ import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
 from torch import amp
 
+from torch import profiler as tprof
+from torch.profiler import ProfilerActivity
+
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.environment import Environment
 from cfn_stand.algorithm.mate.lib.actor import Actor
@@ -43,7 +46,10 @@ class PPOAgent(object):
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1,
-                 use_amp=None):
+                 use_amp=None,
+                 use_profiler: bool = False,  # ← добавлено
+                 profiler_logdir: str = "./tb_logs/ppo_agent"  # ← добавлено
+                 ):
 
         self.env = env
         self.clip_param = clip_param
@@ -54,12 +60,13 @@ class PPOAgent(object):
 
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         # self.device='cpu'
+
         self.actor.to(self.device)
         self.critic.to(self.device)
 
         # AMP: включаем по умолчанию на CUDA, можно переопределить
         self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
-                    self.device.type == "cuda")
+                    self.device == "cuda")
         self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
 
         # Оптимизатор: замена keras.optimizers.Adam -> torch.optim.Adam
@@ -91,6 +98,10 @@ class PPOAgent(object):
         self.plot_period = plot_period
         self.tracker = HistoryTracker()
         self.set_experiment_identifier(False)
+
+        # Профайлер
+        self.use_profiler = bool(use_profiler)
+        self.profiler_logdir = profiler_logdir
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
@@ -140,8 +151,11 @@ class PPOAgent(object):
         while task:
             print()
             LOG.debug(f"state: {self.env.num_features}, {self.env.n_nodes}, {state.shape}, {state}")
-            action, log_prob, raw_probs, logits = self.act(state)
-            value = self.run_critic(state)
+            with tprof.record_function("POLICY/act"):
+                action, log_prob, raw_probs, logits = self.act(state)
+
+            with tprof.record_function("CRITIC/value"):
+                value = self.run_critic(state)
 
             if self.env.constraints == 'zero_prob':
                 max_fractions = []
@@ -174,19 +188,21 @@ class PPOAgent(object):
             LOG.debug(f"raw_probs {[float(x.detach().cpu().numpy()) for x in raw_probs]}")
             action_node = self.env.node_labels[action_numpy]
             if not task.splittable:
-                next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
+                with tprof.record_function("ENV/rollout_step"):
+                    next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
             else:
                 actions_to_split = list(range(len(logits)))
                 # assert(abs(sum(raw_probs) - 1.) <= 1e-5)
                 raw_probs_numpy = np.array([float(x.detach().cpu().numpy()) for x in raw_probs])
                 fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
                 LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
-                next_state, task, reward = self.env.step_split(
-                    actions_to_split,
-                    task,
-                    fractions,
-                    last=(horizon_number == n_tasks - 1)
-                )
+                with tprof.record_function("ENV/rollout_step"):
+                    next_state, task, reward = self.env.step_split(
+                        actions_to_split,
+                        task,
+                        fractions,
+                        last=(horizon_number == n_tasks - 1)
+                    )
             probabilities.append(raw_probs)
             action_labels.append(action_node)
             states[horizon_number] = state
@@ -210,28 +226,50 @@ class PPOAgent(object):
         actor_losses, critic_losses, losses = [], [], []
         n_horizons = len(states)
         inds = np.arange(n_horizons)
-        for _ in range(self.epochs):
-            np.random.shuffle(inds)
-            for start in range(0, n_horizons, self.batch_size):
-                end = start + self.batch_size
-                minibatch_ind = inds[start:end]
+        # подготовка профайлера (включаем только при self.use_profiler)
+        prof = None
+        if self.use_profiler:
+            prof = tprof.profile(
+                schedule=tprof.schedule(wait=1, warmup=1, active=3, repeat=1),
+                activities=([ProfilerActivity.CPU, ProfilerActivity.CUDA]
+                            if self.device == 'cuda' else [ProfilerActivity.CPU]),
+                on_trace_ready=tprof.tensorboard_trace_handler(self.profiler_logdir),
+                record_shapes=True,
+                profile_memory=True,
+                with_stack=True
+            )
+            prof.__enter__()
 
-                # Переносим данные минибатча на GPU один раз, батчем
-                states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
-                actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
-                returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
-                advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
-                old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
+        try:
+            for _ in range(self.epochs):
+                np.random.shuffle(inds)
+                for start in range(0, n_horizons, self.batch_size):
+                    end = start + self.batch_size
+                    minibatch_ind = inds[start:end]
 
-                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
-                    states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
-                )
+                    states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
+                    actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
+                    returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
+                    advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
+                    old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
 
-                self.apply_grads(grads)
+                    with tprof.record_function("PPO/compute_losses_and_grads"):
+                        actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
+                            states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
+                        )
+                    with tprof.record_function("PPO/apply_grads"):
+                        self.apply_grads(grads)
 
-                actor_losses.append(actor_loss.detach().cpu().numpy())
-                critic_losses.append(critic_loss.detach().cpu().numpy())
-                losses.append(loss.detach().cpu().numpy())
+                    actor_losses.append(actor_loss.detach().cpu().numpy())
+                    critic_losses.append(critic_loss.detach().cpu().numpy())
+                    losses.append(loss.detach().cpu().numpy())
+
+                    if prof is not None:
+                        prof.step()
+        finally:
+            if prof is not None:
+                prof.__exit__(None, None, None)
+
         return actor_losses, critic_losses, losses
 
     def train_and_evaluate(self):
@@ -296,17 +334,21 @@ class PPOAgent(object):
         self.optimizer.zero_grad(set_to_none=True)
 
         with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
-            logits = self.actor(states)  # [B, K]
-            dist = Categorical(logits=logits)
-            new_lp = dist.log_prob(actions)  # [B]
-            entropy = dist.entropy()  # [B]
-            values = self.critic(states)  # [B]
+            with tprof.record_function("POLICY/forward_actor"):
+                logits = self.actor(states)
+            with tprof.record_function("CRITIC/forward_critic"):
+                values = self.critic(states)
 
-            critic_loss = torch.mean((returns - values) ** 2)
-            entropy_loss = torch.mean(entropy)
-            actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+            with tprof.record_function("PPO/loss_build"):
+                dist = Categorical(logits=logits)
+                new_lp = dist.log_prob(actions)
+                entropy = dist.entropy()
 
-            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+                critic_loss = torch.mean((returns - values) ** 2)
+                entropy_loss = torch.mean(entropy)
+                actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+
+                loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
         if self.use_amp:
             self.scaler.scale(loss).backward()
@@ -463,7 +505,7 @@ class PPOAgent(object):
         """
         if isinstance(x, torch.Tensor):
             # уже тензор
-            if self.device.type == 'cuda':
+            if self.device == 'cuda':
                 if x.device.type == 'cpu':
                     # CPU->CUDA с закреплением памяти и асинхронным копированием
                     return x.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
@@ -476,7 +518,7 @@ class PPOAgent(object):
         else:
             # ndarray / list -> CPU tensor
             t = torch.as_tensor(x)
-            if self.device.type == 'cuda':
+            if self.device == 'cuda':
                 return t.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
             else:
                 return t.to(self.device, dtype=dtype)

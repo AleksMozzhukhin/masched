@@ -24,6 +24,24 @@ class ResourceHistory:
                                          'memory': topology.nodes[node]['max_memory']}
             self.update_history(node, start_time, resources)
 
+    def copy(self):
+        """
+        Fast copy optimized for simulation.
+        Creates new deques to isolate structure, but shares immutable data inside.
+        """
+        new_hist = ResourceHistory.__new__(ResourceHistory)
+
+        # 1. Копируем словарь capacities (это быстро)
+        new_hist.nodes_capacity = self.nodes_capacity.copy()
+
+        # 2. Cоздаем НОВЫЙ словарь и НОВЫЕ очереди
+        new_hist._nodes_resources_hist = {
+            node: history.copy()
+            for node, history in self._nodes_resources_hist.items()
+        }
+
+        return new_hist
+
     def get_latest_value(self, node: str) -> ResourceData:
         return self._nodes_resources_hist[node][-1][1]
 

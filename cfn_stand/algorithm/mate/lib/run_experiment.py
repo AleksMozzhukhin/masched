@@ -101,8 +101,10 @@ class Runner(object):
                 epsilon_decrease_period=5,
                 epsilon_decrease_value=0,
                 hg_use_greedy=False,
-                batch_size=25,
-                partial_history_size=0
+                batch_size=256,
+                partial_history_size=0,
+                use_profiler = False,
+                profiler_logdir="./tb_logs/ppo_agent"
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm

@@ -21,6 +21,7 @@ LOG = getLogger(__name__)
 TasksSchedule = dict[str, list[tuple[int, int]]]
 Path = list[GraphPathElement]
 
+
 class TaskExecution(object):
     """
     Calculates how many cpu cycles of a task on a node were executed at any moment inside particular time interval.
@@ -33,6 +34,7 @@ class TaskExecution(object):
     continue_time timestamp and the number of cpu cycles remaining to execute at continue_time
     (and arrival_time timestamp, not used for calculation of remained cpu cycles).
     """
+
     def __init__(self, task: Task, node_cpu: float, arrival_time: int,
                  continue_time: Optional[int] = None, cpu_remained: Optional[int] = None):
         self.task = task
@@ -84,6 +86,7 @@ class Events:
     """
     Event manager.
     """
+
     def __init__(self):
         self.events: list[Event] = []
         self._timestamps: list[int] = []  # needed due to bisect.insort not having "key" argument before Python 3.10
@@ -272,7 +275,7 @@ class ResourceManager:
                     edge_data = self._transit_graph.edges[start, end, 0]
                 except KeyError:
                     self._transit_graph.add_edge(
-                            start, end, key=0, bandwidth=min_bw, current_bandwidth=0, reference=edge_path)
+                        start, end, key=0, bandwidth=min_bw, current_bandwidth=0, reference=edge_path)
                 else:
                     edge_data['bandwidth'] = min_bw
                     edge_data['reference'] = edge_path
@@ -337,7 +340,8 @@ class ResourceManager:
         self._initialized = True
 
     def reset_graph_attributes(self, edge_attributes=None, node_attributes=None):
-        self.fail_tracker.add_value("failures_deadline_mem_transfer", [self.deadline_fail, self.memory_fail, self.transfer_fail])
+        self.fail_tracker.add_value("failures_deadline_mem_transfer",
+                                    [self.deadline_fail, self.memory_fail, self.transfer_fail])
         if edge_attributes is None:
             edge_attributes = list(DEFAULT_EDGE_ATTRIBUTES.keys())
         if type(edge_attributes) != list:
@@ -348,32 +352,33 @@ class ResourceManager:
             node_attributes = [node_attributes]
         for _, node_data in self._global_graph.nodes(data=True):
             for attribute in node_attributes:
-                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+                node_data[attribute] = DEFAULT_NODE_ATTRIBUTES[attribute]
+        for _, node_data in self._global_graph.nodes(data=True):
+            for attribute in node_attributes:
+                node_data[attribute] = DEFAULT_NODE_ATTRIBUTES[attribute]
         for _, node_data in self._hyper_graph.nodes(data=True):
             for attribute in node_attributes:
-                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+                node_data[attribute] = DEFAULT_NODE_ATTRIBUTES[attribute]
         for _, node_data in self._transit_graph.nodes(data=True):
             for attribute in node_attributes:
-                node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
+                node_data[attribute] = DEFAULT_NODE_ATTRIBUTES[attribute]
         for domain_graph in self._domain_graphs.values():
             for _, node_data in domain_graph.nodes(data=True):
                 for attribute in node_attributes:
-                    node_data[attribute] = copy.deepcopy(DEFAULT_NODE_ATTRIBUTES[attribute])
-
+                    node_data[attribute] = DEFAULT_NODE_ATTRIBUTES[attribute]
         for _, _, edge_data in self._global_graph.edges(data=True):
             for attribute in edge_attributes:
-                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+                edge_data[attribute] = DEFAULT_EDGE_ATTRIBUTES[attribute]
         for _, _, edge_data in self._hyper_graph.edges(data=True):
             for attribute in edge_attributes:
-                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+                edge_data[attribute] = DEFAULT_EDGE_ATTRIBUTES[attribute]
         for _, _, edge_data in self._transit_graph.edges(data=True):
             for attribute in edge_attributes:
-                edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
+                edge_data[attribute] = DEFAULT_EDGE_ATTRIBUTES[attribute]
         for domain_graph in self._domain_graphs.values():
             for _, _, edge_data in domain_graph.edges(data=True):
                 for attribute in edge_attributes:
-                    edge_data[attribute] = copy.deepcopy(DEFAULT_EDGE_ATTRIBUTES[attribute])
-
+                    edge_data[attribute] = DEFAULT_EDGE_ATTRIBUTES[attribute]
         self._events = Events()
         self.tasks_exec = defaultdict(dict)
         self._res_hist = ResourceHistory(self.get_global_graph())
@@ -503,7 +508,6 @@ class ResourceManager:
             memory_remained[i] = graph.nodes[i]['max_memory'] - graph.nodes[i]['memory']
         return cpu_remained, memory_remained
 
-
     def get_node_earliest_deadline(self, node, cur_time):
         """
         get timestamp (relative to cur_time) of earliest deadline among tasks on node that are not finished yet
@@ -540,9 +544,9 @@ class ResourceManager:
     def schedule_transfer_and_execution(self, task: Task, task_dst: str, path: Optional[Path], cur_time: int,
                                         bandwidth_fraction: float = 1.0,
                                         bandwidth_to_take: Optional[int] = None,
-                                        calculate_penalty: bool = True)\
+                                        calculate_penalty: bool = True) \
             -> tuple[Optional[int], Optional[int], int,
-                     Optional[dict[str, TaskExecution]], Optional[TasksSchedule], dict]:
+            Optional[dict[str, TaskExecution]], Optional[TasksSchedule], dict]:
         """
         This just constructs a schedule of task transfer and execution as data, doesn't schedule
         any events in event manager.
@@ -625,8 +629,8 @@ class ResourceManager:
         if arrival_time_return is None:
             finish_time_return = None
 
-        return arrival_time_return, finish_time_return, taken_bandwidth, node_tasks_extended,\
-               tasks_schedule, constraints_details
+        return arrival_time_return, finish_time_return, taken_bandwidth, node_tasks_extended, \
+            tasks_schedule, constraints_details
 
     def estimate_max_task_part(self, task: Task, task_dst: str, path: Optional[Path],
                                cur_time: int) -> float:
@@ -719,7 +723,8 @@ class ResourceManager:
             # if deploy:
             #     LOG.info(f"CONSTRAINTS task {task.task_id}: overload by memory {-memory_left}")
         constraints_details['memory_overload'] = max(0, -memory_left)
-        constraints_details['memory_overload_ratio'] = max(0, -memory_left) / self._global_graph.nodes[task_dst]['max_memory']
+        constraints_details['memory_overload_ratio'] = max(0, -memory_left) / self._global_graph.nodes[task_dst][
+            'max_memory']
 
         if not constraints_met and not calculate_penalty:
             if deploy:
@@ -803,8 +808,8 @@ class ResourceManager:
 
     def find_path(self, source, destination) -> Path:
         return self._path_calculator.calculate(
-                self.get_global_graph(), self.get_transit_graph(), self._domain_graphs,
-                source, destination
+            self.get_global_graph(), self.get_transit_graph(), self._domain_graphs,
+            source, destination
         )
 
     def calculate_available_bandwidth(self, path):
@@ -828,8 +833,8 @@ class ResourceManager:
 
     def calculate_all_transfer_times(self, task: Task) -> dict[str, tuple[int, Path]]:
         all_paths = self._path_calculator.calculate_all(
-                self.get_global_graph(), self.get_transit_graph(), self._domain_graphs,
-                task.start_node
+            self.get_global_graph(), self.get_transit_graph(), self._domain_graphs,
+            task.start_node
         )
         for destination, path in all_paths.items():
             transfer_time = self.calculate_transfer_time(task, self.calculate_available_bandwidth(path), path)
@@ -840,12 +845,12 @@ class ResourceManager:
         return all_paths
 
     def calculate_all_end_times(
-                self, task: Task, all_paths: dict[str, tuple[int, list[GraphPathElement]]]) -> dict[str, int]:
+            self, task: Task, all_paths: dict[str, tuple[int, list[GraphPathElement]]]) -> dict[str, int]:
         end_times = {}
         for node in self._global_node_sequence:
             _, path = all_paths[node]
             _, end_time, _, _, _, _ = self.schedule_transfer_and_execution(
-                    task, node, path, task.start_time, calculate_penalty=False)
+                task, node, path, task.start_time, calculate_penalty=False)
             if end_time is None:
                 end_times[node] = task.start_time + task.max_response + 1  # TODO something better?
             else:
@@ -875,7 +880,7 @@ class ResourceManager:
             elif event.event_type == 'clear_node_cpu':
                 node = event.data['node']
                 self.free_node_resources(
-                        event.t, node, self._global_graph.nodes[node]['cpu'], 0)
+                    event.t, node, self._global_graph.nodes[node]['cpu'], 0)
             elif event.event_type == 'free_link':
                 LOG.debug(f"EVENT t={event.t}: free link ({event.data['link'].from_} -> {event.data['link'].to_})"
                           f"[{event.data['link'].index}] bandwidth {event.data['bandwidth']}")
@@ -907,8 +912,8 @@ class ResourceManager:
         currently planned for future (which is schedules for all tasks deployed but not finished at the moment).
         returns: resource history version, last timestamp in it
         """
-        virtual_res_hist = copy.deepcopy(self._res_hist)
-        t = cur_time # last timestamp
+        virtual_res_hist = self._res_hist.copy()
+        t = cur_time
         for event in self._events.events:
             if event.event_type == 'free_node_resource' or event.event_type == 'finish_task':
                 # LOG.debug(f"VIRTUAL EVENT t={event.t}: free_node_resources({event.data['node']}, {event.data['cpu']}, "
@@ -1001,8 +1006,8 @@ class ResourceManager:
         self._res_hist.update_history(node, cur_time, {'cpu': self._global_graph.nodes[node]['cpu'],
                                                        'memory': self._global_graph.nodes[node]['memory']})
 
-        assert(self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
-        assert(self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
+        assert (self._global_graph.nodes[node]['cpu'] <= self._global_graph.nodes[node]['max_cpu'])
+        assert (self._global_graph.nodes[node]['memory'] <= self._global_graph.nodes[node]['max_memory'])
 
     def _free_node_reference(self, node: str, cpu: int, memory: int) -> None:
         references = self._global_graph.nodes[node].get('references', [])
@@ -1038,7 +1043,6 @@ class ResourceManager:
             # LOG.debug(f"removed event {self.events.events[i]}")
             self._events.pop(i)
 
-
     def schedule_node_resources(self, node: str,
                                 tasks_states: dict[str, TaskExecution],
                                 tasks_schedule: TasksSchedule):
@@ -1061,14 +1065,14 @@ class ResourceManager:
         for t1, t2, task_id, last in schedule_flat:
             task_state = tasks_states[task_id]
             task = task_state.task
-            assert(t1 >= task_state.arrival_time)
+            assert (t1 >= task_state.arrival_time)
             memory = task.memory
             self._events.add(Event(t1, 'resume_task', {'node': node, 'task_id': task.task_id}))
             self._events.add(Event(t1, 'reserve_node_resource', {'node': node, 'cpu': cpu, 'memory': 0}))
             self._events.add(Event(t2, 'free_node_resource', {'node': node, 'cpu': cpu, 'memory': 0}))
             if not last:
                 self._events.add(Event(t2, 'pause_task', {'node': node, 'task_id': task.task_id}))
-                                                          # 'until': task_schedule[i+1][0]}))
+                # 'until': task_schedule[i+1][0]}))
             else:
                 self._events.add(Event(t2, 'finish_task', {'node': node, 'task_id': task.task_id,
                                                            'cpu': 0, 'memory': memory}))
