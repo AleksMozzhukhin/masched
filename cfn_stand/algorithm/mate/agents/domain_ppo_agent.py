@@ -56,7 +56,7 @@ class BaseDomainPPOAgent(object):
                  hg_use_greedy=False,
                  batch_size=256,  # было 25
                  partial_history_size=2048,  # было 0
-                 device_preference='auto',
+                 device_preference='cpu',
                  use_amp=None
                  ):
         self.env = env
@@ -173,8 +173,8 @@ class BaseDomainPPOAgent(object):
 
         if torch.cuda.is_available():
             return torch.device("cuda")
-        # if self._mps_is_available():
-        #     return torch.device("mps")
+        if self._mps_is_available():
+            return torch.device("mps")
         return torch.device("cpu")
 
     def _autocast_context(self):

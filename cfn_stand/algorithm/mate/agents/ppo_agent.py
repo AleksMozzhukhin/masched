@@ -46,6 +46,7 @@ class PPOAgent(object):
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1,
+                 device_preference='cpu',
                  use_amp=None,
                  use_profiler: bool = False,  # ← добавлено
                  profiler_logdir: str = "./tb_logs/ppo_agent"  # ← добавлено
@@ -58,16 +59,17 @@ class PPOAgent(object):
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        # self.device='cpu'
+        self.device = self._select_device(device_preference)
 
         self.actor.to(self.device)
         self.critic.to(self.device)
 
         # AMP: включаем по умолчанию на CUDA, можно переопределить
-        self.use_amp = (torch.cuda.is_available() if use_amp is None else bool(use_amp)) and (
-                    self.device == "cuda")
-        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp)
+        if use_amp is None:
+            self.use_amp = self.device.type == "cuda"
+        else:
+            self.use_amp = bool(use_amp) and (self.device.type == "cuda")
+        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp) if self.device.type == "cuda" else None
 
         # Оптимизатор: замена keras.optimizers.Adam -> torch.optim.Adam
         if optimizer is None:
@@ -105,6 +107,28 @@ class PPOAgent(object):
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
+
+    def _mps_is_available(self) -> bool:
+        return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+
+    def _select_device(self, preference: str) -> torch.device:
+        pref = (preference or "auto").lower()
+        if pref == "cuda":
+            if torch.cuda.is_available():
+                return torch.device("cuda")
+            LOG.warning("CUDA requested but not available; falling back to automatic selection.")
+        elif pref == "mps":
+            if self._mps_is_available():
+                return torch.device("mps")
+            LOG.warning("MPS requested but not available; falling back to automatic selection.")
+        elif pref == "cpu":
+            return torch.device("cpu")
+
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if self._mps_is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
 
     def _get_actor_critic_functions(self):
         # LOG.debug(f"======links dicts: {self.env.node_labels}, {self.env.node_indices}, "
@@ -522,4 +546,3 @@ class PPOAgent(object):
                 return t.pin_memory().to(self.device, dtype=dtype, non_blocking=True)
             else:
                 return t.to(self.device, dtype=dtype)
-

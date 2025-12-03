@@ -103,8 +103,9 @@ class Runner(object):
                 hg_use_greedy=False,
                 batch_size=256,
                 partial_history_size=0,
-                use_profiler = False,
-                profiler_logdir="./tb_logs/ppo_agent"
+                # profiler flags are not defined in the PyTorch port yet
+                # use_profiler = False,
+                # profiler_logdir="./tb_logs/ppo_agent"
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
