@@ -8,9 +8,8 @@ import torch
 from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
-from torch import amp
-from contextlib import nullcontext
 
+import time
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
     BaseDomainEnvironment, GNNDomainEnvironment, IndependentDomainEnvironment
@@ -56,8 +55,7 @@ class BaseDomainPPOAgent(object):
                  hg_use_greedy=False,
                  batch_size=256,  # было 25
                  partial_history_size=2048,  # было 0
-                 device_preference='auto',
-                 use_amp=None
+                 device_preference='cpu',
                  ):
         self.env = env
 
@@ -65,22 +63,15 @@ class BaseDomainPPOAgent(object):
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        self.device = self._select_device(device_preference)
+        # 1. Определяем лучшее устройство для ОБУЧЕНИЯ (GPU/MPS/CPU) один раз
+        self.train_device = self._select_device(device_preference)
+        LOG.info(f"Training device selected: {self.train_device}")
 
-        self.hg_actor.to(self.device)
-        self.hg_critic.to(self.device)
-        for _domain_id, domain_actor in self.domain_actors.items():
-            domain_actor.to(self.device)
-        for _domain_id, domain_critic in self.domain_critics.items():
-            domain_critic.to(self.device)
+        # 2. Инициализируем текущее устройство как CPU (модели создаются там)
+        self.device = torch.device('cpu')
 
-        # AMP: включаем по умолчанию только на CUDA
-        self.use_amp = bool(use_amp) if use_amp is not None else self.device.type == "cuda"
-        if self.device.type != "cuda" and self.use_amp:
-            LOG.warning("AMP is only supported on CUDA devices; disabling it for %s.", self.device.type)
-            self.use_amp = False
-        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp) if self.device.type == "cuda" else None
-
+        # 3. Переносим модели на устройство обучения для начала (инициализация весов и т.д.)
+        self._move_models_to(self.train_device)
 
         # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
         # В PyTorch используем torch.optim.Adam.
@@ -158,29 +149,59 @@ class BaseDomainPPOAgent(object):
     def _mps_is_available(self):
         return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
 
+    def _move_models_to(self, target_device_input):
+        """
+        Перемещает все модели агента на указанное устройство.
+        """
+        target_device = torch.device(target_device_input)
+        self.device = target_device
+
+        # 1. Переносим гиперграфовые модели (если они есть)
+        if hasattr(self, 'hg_actor') and self.hg_actor:
+            self.hg_actor.to(target_device)
+        if hasattr(self, 'hg_critic') and self.hg_critic:
+            self.hg_critic.to(target_device)
+
+        # 2. Переносим доменные модели
+        if hasattr(self, 'domain_actors') and self.domain_actors:
+            for actor in self.domain_actors.values():
+                actor.to(target_device)
+        if hasattr(self, 'domain_critics') and self.domain_critics:
+            for critic in self.domain_critics.values():
+                critic.to(target_device)
+
+            # --- ПЕРЕНОС СОСТОЯНИЯ ОПТИМИЗАТОРА ---
+            # Если оптимизатор уже создан, переносим его внутренние буферы (momentum, variance)
+            # на целевое устройство, иначе обучение сломается.
+        if hasattr(self, 'optimizer') and self.optimizer:
+            for state in self.optimizer.state.values():
+                for k, v in state.items():
+                    if isinstance(v, torch.Tensor):
+                        state[k] = v.to(target_device)
     def _select_device(self, preference):
+        """Выбирает и возвращает torch.device для обучения."""
         pref = (preference or 'auto').lower()
+
+        # 1. Явный запрос
         if pref == 'cuda':
             if torch.cuda.is_available():
                 return torch.device("cuda")
-            LOG.warning("CUDA requested but not available; falling back to auto selection.")
+            LOG.warning("CUDA requested but not available. Falling back to auto.")
         elif pref == 'mps':
             if self._mps_is_available():
                 return torch.device("mps")
-            LOG.warning("MPS requested but not available; falling back to auto selection.")
+            LOG.warning("MPS requested but not available. Falling back to auto.")
         elif pref == 'cpu':
             return torch.device("cpu")
 
+        # 2. Автоматический выбор
         if torch.cuda.is_available():
             return torch.device("cuda")
-        # if self._mps_is_available():
-        #     return torch.device("mps")
+        if self._mps_is_available():
+            return torch.device("mps")
+
         return torch.device("cpu")
 
-    def _autocast_context(self):
-        if self.device.type == 'cuda':
-            return amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp)
-        return nullcontext()
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
@@ -315,15 +336,31 @@ class BaseDomainPPOAgent(object):
             )
 
     def train_and_evaluate(self):
+        # Проверяем, отличается ли устройство обучения от CPU (есть ли смысл переключать)
+        is_accelerator = self.train_device.type != 'cpu'
+
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
-            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
+            simulation_start_time = time.time()
+            # 1. ROLLOUT -> CPU
+            self._move_models_to('cpu')
 
+            # Запускаем симуляцию
+            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
+            simulation_end_time = time.time()
+
+            # 2. UPDATE -> Accelerator (GPU/MPS), если он выбран
+            if is_accelerator:
+                self._move_models_to(self.train_device)
+
+            # Запускаем обновление весов
             if self.partial_history_size > 0:
                 self.run_update_partial(rewards, values, last_value, states, actions, log_probs, domain_history)
             else:
                 self.run_update_full(rewards, values, last_value, states, actions, log_probs, domain_history)
+            update_time=time.time()
 
+            LOG.info(f"TIME for ep.: collect_data={simulation_end_time - simulation_start_time}, update_weights={update_time- simulation_end_time}")
             if training_episode == self.eval_period - 1:
                 if self.save_checkpoints:
                     # TODO save domain models too
@@ -380,39 +417,28 @@ class BaseDomainPPOAgent(object):
         critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        with self._autocast_context():
-            logits = actor(states)  # [B, K]
-            dist = Categorical(logits=logits)
-            new_lp = dist.log_prob(actions)  # [B]
-            entropy = dist.entropy()  # [B]
-            values = critic(states)  # [B]
+        logits = actor(states)
+        dist = Categorical(logits=logits)
+        new_lp = dist.log_prob(actions)
+        entropy = dist.entropy()
+        values = critic(states)
 
-            critic_loss = torch.mean((returns - values) ** 2)
-            entropy_loss = torch.mean(entropy)
-            actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+        critic_loss = torch.mean((returns - values) ** 2)
+        entropy_loss = torch.mean(entropy)
+        actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
-            loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
-        if self.use_amp:
-            self.scaler.scale(loss).backward()
-        else:
-            loss.backward()
+        loss.backward()
 
         grads = [p.grad for p in actor.parameters()] + [p.grad for p in critic.parameters()]
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, actor, critic, grads):
         params = list(actor.parameters()) + list(critic.parameters())
-        if self.use_amp:
-            self.scaler.unscale_(self.optimizer)
-            if self.max_grad_norm is not None:
-                clip_grad_norm_(params, self.max_grad_norm)
-            self.scaler.step(self.optimizer)
-            self.scaler.update()
-        else:
-            if self.max_grad_norm is not None:
-                clip_grad_norm_(params, self.max_grad_norm)
-            self.optimizer.step()
+        if self.max_grad_norm is not None:
+            clip_grad_norm_(params, self.max_grad_norm)
+        self.optimizer.step()
 
     def act(self, actor, state):
         # inference mode: Dropout выключен
@@ -435,7 +461,6 @@ class BaseDomainPPOAgent(object):
             log_prob = dist.log_prob(action)
 
         return action, log_prob, probabilities, logits
-
 
     def run_critic(self, critic, state):
         critic.eval()
@@ -551,6 +576,7 @@ class BaseDomainPPOAgent(object):
                 return t.pin_memory().to(target_dev, dtype=dtype, non_blocking=True)
             else:
                 return t.to(target_dev, dtype=dtype)
+
 
 class GNNPPOAgent(BaseDomainPPOAgent):
     # little hack to make type hinting work
@@ -1189,4 +1215,3 @@ class MockPPOAgent(BaseDomainPPOAgent):
             action = dist.sample().to(torch.int64)
 
         return action, dist.log_prob(action)
-
