@@ -14,6 +14,7 @@ class PhiConfig(BaseModel):
 
 
 class MateConfig(BaseModel):
+    num_envs: Optional[int] = None
     episode_duration: int
     episodes: int
     gamma: float

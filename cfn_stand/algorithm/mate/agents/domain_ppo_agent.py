@@ -2,6 +2,8 @@ import csv
 import os
 import random
 import copy
+import multiprocessing
+from collections import defaultdict
 import gin
 import numpy as np
 import torch
@@ -10,6 +12,7 @@ import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
 
 import time
+from cfn_stand.vector_env import CustomSubprocVecEnv
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.domain_environment import (
     BaseDomainEnvironment, GNNDomainEnvironment, IndependentDomainEnvironment
@@ -56,8 +59,18 @@ class BaseDomainPPOAgent(object):
                  batch_size=256,  # было 25
                  partial_history_size=2048,  # было 0
                  device_preference='cpu',
+                 num_envs=None,
                  ):
         self.env = env
+        self.num_envs = num_envs if num_envs is not None else max(2, multiprocessing.cpu_count())
+
+        if self.num_envs < 1:
+            raise ValueError(f"num_envs must be >= 1, got {self.num_envs}")
+
+        # Если num_envs=1, можно было бы не создавать SubprocVecEnv, но для унификации кода оставим.
+        # Оверхед на 1 процесс минимален по сравнению с вычислениями внутри среды.
+
+        self.vec_env = CustomSubprocVecEnv([lambda: copy.deepcopy(env) for _ in range(self.num_envs)])
 
         self.number_of_domains = self.env.number_of_domains()
         self.message_iterations = message_iterations
@@ -577,6 +590,10 @@ class BaseDomainPPOAgent(object):
             else:
                 return t.to(target_dev, dtype=dtype)
 
+    def __del__(self):
+        if hasattr(self, 'vec_env'):
+            self.vec_env.close()
+
 
 class GNNPPOAgent(BaseDomainPPOAgent):
     # little hack to make type hinting work
@@ -784,147 +801,257 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return new_action, new_log_prob, max_frac, avail_bw
 
     def run_episode(self):
-        self.env.reset()
-        n_tasks = len(self.env.current_tasks)  # количество горизонтов в эпизоде
-        task = self.env.get_next_task()
+        # 1. Сброс сред и распределение задач
+        self.vec_env.call_all('reset')
 
-        hg_states = np.zeros((n_tasks, self.hg_actor.input_size), dtype=np.float32)
-        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
-        hg_actions = np.zeros(n_tasks, dtype=np.float32)
-        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
-        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
-        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
-        hg_probabilities = []
+        all_tasks = self.env.current_tasks
+        n_total_tasks = len(all_tasks)
+        if n_total_tasks == 0:
+            return []
 
-        domain_history = {
-            domain_id: self.prepare_domain_history(n_tasks, domain_id)
-            for domain_id in self.env.domain_ids
-        }
+        chunk_size = int(np.ceil(n_total_tasks / self.num_envs))
+        tasks_chunks = [all_tasks[i * chunk_size: min((i + 1) * chunk_size, n_total_tasks)]
+                        for i in range(self.num_envs)]
 
-        horizon_number = 0
-        while task:
-            # Клонируем задачу и сдвигаем start_time/ max_response на время принятия решения
-            task = copy.deepcopy(task)
-            task.start_time += decision_time
-            task.max_response -= decision_time
+        self.vec_env.call('set_current_tasks', [[t] for t in tasks_chunks])
+        current_tasks = self.vec_env.call_all('get_next_task')
 
-            # Каждый домен предлагает узел-кандидат
-            chosen_nodes = {}
-            max_fractions = {}
-            available_bandwidths = {}
+        # 2. Инициализация буферов истории
+        env_buffers = []
+        for i in range(self.num_envs):
+            n_env_tasks = len(tasks_chunks[i])
+            if n_env_tasks == 0:
+                env_buffers.append(None)
+                continue
 
+            hg_buf = {
+                'states': np.zeros((n_env_tasks, self.hg_actor.input_size), dtype=np.float32),
+                'actions': np.zeros(n_env_tasks, dtype=np.float32),
+                'rewards': np.zeros(n_env_tasks, dtype=np.float32),
+                'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
+                'values': np.zeros(n_env_tasks + 1, dtype=np.float32),
+                'probs': []
+            }
+            dom_buf = {}
+            for d_id in self.env.domain_ids:
+                d_actor = self.domain_actors[d_id]
+                dom_buf[d_id] = {
+                    'states': np.zeros((n_env_tasks, d_actor.input_size), dtype=np.float32),
+                    'actions': np.zeros(n_env_tasks, dtype=np.float32),
+                    'rewards': np.zeros(n_env_tasks, dtype=np.float32),
+                    'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
+                    'values': np.zeros(n_env_tasks + 1, dtype=np.float32),
+                    'probs': []
+                }
+            env_buffers.append({'hg': hg_buf, 'domains': dom_buf, 'ptr': 0})
+
+        active_envs = [t is not None for t in current_tasks]
+
+        # 3. Основной цикл симуляции
+        while any(active_envs):
+            active_idx = [i for i, active in enumerate(active_envs) if active]
+            # Безопасная заглушка для неактивных сред
+            safe_task_idx = active_idx[0]
+
+            chosen_nodes_per_env = [{} for _ in range(self.num_envs)]
+            max_fractions_per_env = [{} for _ in range(self.num_envs)]
+            available_bw_per_env = [{} for _ in range(self.num_envs)]
+
+            # --- Фаза Доменов ---
             for domain_id in self.env.domain_ids:
-                d_state = self.env.get_domain_state(task, domain_id)
-                LOG.debug(f"STATE (domain)    : {list(d_state)}")
-                d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-                d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
+                # Получение состояний
+                args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx], domain_id)
+                             for i in range(self.num_envs)]
+                d_states_all = self.vec_env.call('get_domain_state', args_list)
+                active_d_states = np.array([d_states_all[i] for i in active_idx])
 
-                # Проверка ограничений узлов внутри домена
-                d_action, d_log_prob, max_frac, avail_bw = self._check_node_candidates(
-                    task,
-                    d_action,
-                    d_log_prob,
-                    d_logits,  # ← передаём тензор на self.device
-                    domain_id
-                )
-                max_fractions[domain_id] = max_frac
-                available_bandwidths[domain_id] = avail_bw
-                chosen_nodes[domain_id] = d_action.detach().cpu().numpy()  # индекс выбранного узла
+                # Инференс (GPU)
+                d_actions, d_log_probs, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
+                d_values = self.run_critic(self.domain_critics[domain_id], active_d_states)
 
-                # Сохраняем историю по домену
-                states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
-                probabilities.append(d_raw_probs)
-                states[horizon_number] = d_state
-                actions[horizon_number] = d_action
-                log_probs[horizon_number] = d_log_prob
-                values[horizon_number] = d_value.detach().cpu().numpy()[0]
+                # Выбор валидного узла (параллельно в воркерах)
+                sel_args = []
+                for idx_in_batch, env_i in enumerate(active_idx):
+                    sel_args.append((
+                        current_tasks[env_i],
+                        d_logits[idx_in_batch].detach().cpu().numpy(),
+                        domain_id,
+                        self.eps
+                    ))
 
-            # Формируем состояние гиперграфа (агрегированное по доменам)
-            hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
-            LOG.debug(f"STATE (hypergraph): {list(d_state)}")  # оставлено без изменений
+                safe_sel_args = [sel_args[active_idx.index(i)] if active_envs[i] else sel_args[0]
+                                 for i in range(self.num_envs)]
+                selection_results = self.vec_env.call('select_valid_node', safe_sel_args)
 
-            # Выбор домена-кандидата гиперграфовым актором
-            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            value = self.run_critic(self.hg_critic, hg_state)
+                # Запись результатов
+                for idx_in_batch, env_i in enumerate(active_idx):
+                    res = selection_results[env_i]
+                    chosen_node, chosen_lp, max_frac, avail_bw = res
 
-            if not task.splittable:
-                if self.hg_use_greedy:
-                    # жёстко выбираем домен по жадной эвристике окружения
-                    action = torch.as_tensor(
-                        self.env.choose_domain_candidate_greedy(chosen_nodes),
-                        dtype=torch.int64
-                    )
+                    chosen_nodes_per_env[env_i][domain_id] = chosen_node
+                    max_fractions_per_env[env_i][domain_id] = max_frac if max_frac is not None else 0.0
+                    available_bw_per_env[env_i][domain_id] = avail_bw if avail_bw is not None else 0.0
+
+                    ptr = env_buffers[env_i]['ptr']
+                    db = env_buffers[env_i]['domains'][domain_id]
+                    db['states'][ptr] = active_d_states[idx_in_batch]
+                    db['actions'][ptr] = chosen_node
+                    db['log_probs'][ptr] = chosen_lp
+                    db['values'][ptr] = d_values[idx_in_batch].detach().cpu().item()
+                    db['probs'].append(d_raw_probs[idx_in_batch])
+
+            # --- Фаза Гиперграфа ---
+            hg_args_list = []
+            for i in range(self.num_envs):
+                if active_envs[i]:
+                    hg_args_list.append((current_tasks[i], chosen_nodes_per_env[i], max_fractions_per_env[i]))
                 else:
-                    # штрафуем запрещённые домены (меняем logits), если нарушают ограничения
-                    action, log_prob = self._check_domain_candidates(
-                        task,
-                        action,
-                        log_prob,
-                        logits,  # ← тензор на self.device
-                        chosen_nodes
+                    hg_args_list.append((current_tasks[safe_task_idx], chosen_nodes_per_env[safe_task_idx],
+                                         max_fractions_per_env[safe_task_idx]))
+
+            hg_states_all = self.vec_env.call('get_hg_state', hg_args_list)
+            active_hg_states = np.array([hg_states_all[i] for i in active_idx])
+
+            # Инференс HG (GPU)
+            hg_actions, hg_log_probs, hg_raw_probs, hg_logits = self.act(self.hg_actor, active_hg_states)
+            hg_values = self.run_critic(self.hg_critic, active_hg_states)
+
+            # --- Фаза Шага (Step) ---
+            for i in range(self.num_envs):
+                if active_envs[i]:
+                    idx_in_batch = active_idx.index(i)
+                    task = current_tasks[i]
+                    action = hg_actions[idx_in_batch]
+
+                    if not task.splittable:
+                        fname = 'step'
+                        fargs = (action.item(), chosen_nodes_per_env[i], task)
+                    else:
+                        fname = 'step_split'
+                        raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_raw_probs[idx_in_batch]])
+                        # Конвертация весов локально, т.к. знаем домены
+                        dom_seq = self.env.domain_ids
+                        max_fracs = [max_fractions_per_env[i][d] for d in dom_seq]
+                        fracs = self.env.weights_to_fractions(raw_p, max_fractions_per_env[i])
+                        act_vals = list(range(len(hg_logits[idx_in_batch])))
+                        fargs = (act_vals, chosen_nodes_per_env[i], task, fracs, available_bw_per_env[i])
+
+                    self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
+
+            # Получение результатов шага
+            for i in range(self.num_envs):
+                if active_envs[i]:
+                    reward, next_task = self.vec_env.remotes[i].recv()
+                    idx_in_batch = active_idx.index(i)
+
+                    ptr = env_buffers[i]['ptr']
+                    hb = env_buffers[i]['hg']
+                    hb['states'][ptr] = active_hg_states[idx_in_batch]
+                    hb['actions'][ptr] = hg_actions[idx_in_batch].item()
+                    hb['rewards'][ptr] = reward
+                    hb['log_probs'][ptr] = hg_log_probs[idx_in_batch].item()
+                    hb['values'][ptr] = hg_values[idx_in_batch].item()
+                    hb['probs'].append(hg_raw_probs[idx_in_batch])
+
+                    for d_id in self.env.domain_ids:
+                        env_buffers[i]['domains'][d_id]['rewards'][ptr] = reward
+
+                    env_buffers[i]['ptr'] += 1
+                    current_tasks[i] = next_task
+                    if next_task is None:
+                        active_envs[i] = False
+
+        # 4. Bootstrapping последнего значения
+        for i in range(self.num_envs):
+            if env_buffers[i] is None: continue
+            ptr = env_buffers[i]['ptr']
+            if ptr > 0:
+                last_hg_state = env_buffers[i]['hg']['states'][ptr - 1]
+                last_hg_val = self.run_critic(self.hg_critic, last_hg_state).item()
+                env_buffers[i]['hg']['values'][ptr] = last_hg_val
+
+                for d_id in self.env.domain_ids:
+                    last_d_state = env_buffers[i]['domains'][d_id]['states'][ptr - 1]
+                    last_d_val = self.run_critic(self.domain_critics[d_id], last_d_state).item()
+                    env_buffers[i]['domains'][d_id]['values'][ptr] = last_d_val
+
+        return env_buffers
+
+    def train_and_evaluate(self):
+        is_accelerator = self.train_device.type != 'cpu'
+
+        for training_episode in range(self.eval_period):
+            LOG.info(f"Episode {training_episode}...")
+
+            # Для векторизации лучше держать модели на GPU (батчевый инференс)
+            # Если ресурсы позволяют, не переносим на CPU
+            if is_accelerator:
+                self._move_models_to(self.train_device)
+
+            # Симуляция
+            env_buffers = self.run_episode()
+            env_buffers = [b for b in env_buffers if b is not None]
+            if not env_buffers: continue
+
+            # Агрегация данных
+            all_hg = defaultdict(list)
+            domain_collections = {d_id: defaultdict(list) for d_id in self.env.domain_ids}
+
+            for buf in env_buffers:
+                ptr = buf['ptr']
+                # HG GAE
+                hg = buf['hg']
+                returns, advantages = self.gae_estimation_full(
+                    hg['rewards'][:ptr], hg['values'][:ptr], hg['values'][ptr]
+                )
+                all_hg['states'].append(hg['states'][:ptr])
+                all_hg['actions'].append(hg['actions'][:ptr])
+                all_hg['log_probs'].append(hg['log_probs'][:ptr])
+                all_hg['returns'].append(returns)
+                all_hg['advantages'].append(advantages)
+
+                # Domains GAE
+                for d_id in self.env.domain_ids:
+                    db = buf['domains'][d_id]
+                    d_ret, d_adv = self.gae_estimation_full(
+                        db['rewards'][:ptr], db['values'][:ptr], db['values'][ptr]
                     )
-                reward, task = self.env.step(
-                    action.detach().cpu().numpy(),
-                    chosen_nodes,
-                    task,
-                    last=(horizon_number == n_tasks - 1)
+                    domain_collections[d_id]['states'].append(db['states'][:ptr])
+                    domain_collections[d_id]['actions'].append(db['actions'][:ptr])
+                    domain_collections[d_id]['log_probs'].append(db['log_probs'][:ptr])
+                    domain_collections[d_id]['returns'].append(d_ret)
+                    domain_collections[d_id]['advantages'].append(d_adv)
+
+            # Обновление HG
+            self.run_update(
+                self.hg_actor, self.hg_critic,
+                np.concatenate(all_hg['states']), np.concatenate(all_hg['actions']),
+                np.concatenate(all_hg['returns']), np.concatenate(all_hg['advantages']),
+                np.concatenate(all_hg['log_probs'])
+            )
+
+            # Обновление Domains
+            for d_id in self.env.domain_ids:
+                col = domain_collections[d_id]
+                self.run_update(
+                    self.domain_actors[d_id], self.domain_critics[d_id],
+                    np.concatenate(col['states']), np.concatenate(col['actions']),
+                    np.concatenate(col['returns']), np.concatenate(col['advantages']),
+                    np.concatenate(col['log_probs'])
                 )
-            else:
-                # Задача разбиваемая: берём распределение весов по доменам
-                raw_probs_numpy = np.array(
-                    [float(x.detach().cpu().numpy()) for x in raw_probs]
-                )
-                actions_to_split = list(range(len(logits)))
-                fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
-                LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
-                reward, task = self.env.step_split(
-                    actions_to_split,
-                    chosen_nodes,
-                    task,
-                    fractions,
-                    available_bandwidths=available_bandwidths,
-                    last=(horizon_number == n_tasks - 1)
-                )
 
-            # Логируем шаг гиперграфа
-            hg_probabilities.append(raw_probs)
-            hg_states[horizon_number] = hg_state
-            hg_actions[horizon_number] = action
-            hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.detach().cpu().numpy()[0]
+            # Сохранение и логирование
+            if training_episode == self.eval_period - 1 and self.save_checkpoints:
+                sample_state = all_hg['states'][0][0]
+                self.hg_actor._set_inputs(sample_state)
+                self.hg_critic._set_inputs(sample_state)
+                self.save_model(self.checkpoint_dir)
 
-            hg_rewards[horizon_number] = reward
-            # тот же reward идёт во все домены
-            for hist in domain_history.values():
-                _, _, rewards, _, _, _ = hist
-                rewards[horizon_number] = reward
-
-            horizon_number += 1
-
-        # Финальное value для гиперграфа (bootstrap)
-        value = self.run_critic(self.hg_critic, hg_states[-1])
-        last_value = value.detach().cpu().numpy()[0]
-
-        # Финальные values по доменам
-        for domain_id, history in domain_history.items():
-            d_states, _, _, _, d_values, d_raw_probs = history
-            # self.tracker.add_value('probabilities', d_raw_probs)
-            # self.tracker.add_value('states', d_states)
-            d_state = d_states[-1]
-            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            d_values[-1] = d_last_value.detach().cpu().numpy()[0]
-
-        # self.tracker.add_value('actions', hg_actions)
-        return (
-            hg_states,
-            hg_domain_ids,
-            hg_actions,
-            hg_rewards,
-            hg_log_probs,
-            hg_values,
-            last_value,
-            domain_history
-        )
+            self.tracker.end_iteration()
+            if (training_episode + 1) % self.plot_period == 0:
+                PhiCalculator.plot_result()
+            if (training_episode + 1) % self.epsilon_decrease_period == 0:
+                self.eps -= self.epsilon_decrease_value
 
     def act(self, actor, state):
         # выбор действия актором (доменным или гиперграфовым)

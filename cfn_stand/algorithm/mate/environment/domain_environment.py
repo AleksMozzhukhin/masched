@@ -12,7 +12,7 @@ sys.path.append('./cfn_stand')
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task, GraphPathElement
 from cfn_stand.history import HistoryTracker
-from cfn_stand.utils import divide_int, fit_task_fractions
+from cfn_stand.utils import divide_int, fit_task_fractions, get_task_fraction
 from typing import Generator, Optional
 
 from logging import getLogger
@@ -160,6 +160,18 @@ class BaseDomainEnvironment(object):
     def set_greedy_phi(self, greedy_phi):
         self._greedy_phi = greedy_phi
         print(f'greedy_phi = {self._greedy_phi}')
+
+    def __getstate__(self):
+        # Исключаем генератор task_iter при сериализации (pickle)
+        state = self.__dict__.copy()
+        if 'task_iter' in state:
+            del state['task_iter']
+        return state
+
+    def __setstate__(self, state):
+        # Восстанавливаем состояние и заново создаем генератор
+        self.__dict__.update(state)
+        self.task_iter = self.task_sequence()
 
     def task_sequence(self) -> Generator[Task, None, None]:
         for task in self.current_tasks:
@@ -558,7 +570,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 destination_node, self.state_previous_time, self.phi_max_time)
 
             load = (node_utilization['cpu'] / node_data['max_cpu']) + (
-                        node_utilization['memory'] / node_data['max_memory'])
+                    node_utilization['memory'] / node_data['max_memory'])
             if chosen_domain_index is None or load < min_load:
                 min_load = load
                 chosen_domain_index = self._resource_manager.domain_sequence.index(domain_id)
@@ -1112,3 +1124,89 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self.hg_state_normalizer.reset()
             for d_norm in self.domain_state_normalizers.values():
                 d_norm.reset()
+
+    # === НОВЫЕ МЕТОДЫ ДЛЯ ПОДДЕРЖКИ ВЕКТОРИЗАЦИИ ===
+
+    def _softmax(self, x):
+        """Вычисляет softmax для входного массива x."""
+        e_x = np.exp(x - np.max(x))
+        return e_x / e_x.sum()
+
+    def _choose_action_numpy(self, logits, eps):
+        """NumPy версия epsilon-greedy выбора действия из логитов."""
+        # Очистка логитов (NaN -> -inf и т.д.), аналогично версии на PyTorch
+        logits = np.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
+        probs = self._softmax(logits)
+
+        if np.random.uniform(0, 1) > eps:
+            action = np.argmax(probs)
+        else:
+            action = np.random.choice(len(probs), p=probs)
+
+        # Вычисляем log_prob для выбранного действия (добавляем epsilon для стабильности)
+        log_prob = np.log(probs[action] + 1e-10)
+        return action, log_prob, probs
+
+    def select_valid_node(self, task: Task, logits: np.ndarray, domain_id: str, eps: float):
+        """
+        Запускает цикл выбора кандидата локально в процессе среды.
+        Повторяет логику IndependentPPOAgent._check_node_candidates используя NumPy.
+        """
+        logits_work = logits.copy()
+
+        # Первоначальный выбор
+        action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+
+        max_frac = None
+        avail_bw = None
+        n = len(logits)
+
+        # Повторное использование существующей логики проверки ограничений
+        if not task.splittable:
+            for try_num in range(n):
+                idx = int(action)
+                # check_node_candidate_constraints возвращает кортеж, берем нужные поля
+                ok, _, _, _, _ = self.check_node_candidate_constraints(task, idx, domain_id)
+
+                if ok:
+                    max_frac = 1.0
+                    break
+                elif try_num < n - 1:
+                    max_frac = 0.0
+                    # Маскируем неудачное действие (-inf) и пробуем снова
+                    logits_work[idx] = -1e9
+                    action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+                else:
+                    if max_frac is None: max_frac = 0.
+                    break
+        else:
+            # Логика для разбиваемой задачи
+            required_frac = min(1.5 / self.number_of_domains(), 1.)
+            task_alt = get_task_fraction(task, required_frac)
+            task_alt.splittable = False
+
+            for try_num in range(n):
+                idx = int(action)
+
+                # Проверка ограничений для части задачи
+                ok, _, _, _, _ = self.check_node_candidate_constraints(
+                    task_alt, idx, domain_id, bandwidth_fraction=required_frac
+                )
+
+                if ok:
+                    # Если ок, проверяем для полной задачи, чтобы получить актуальные метрики
+                    _, _, max_frac, avail_bw, _ = self.check_node_candidate_constraints(
+                        task, idx, domain_id
+                    )
+                    break
+                elif try_num < n - 1:
+                    max_frac = 0.0
+                    # Маскируем и пробуем снова
+                    logits_work[idx] = -1e9
+                    action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+                else:
+                    if max_frac is None: max_frac = 0.
+                    break
+
+        return int(action), float(log_prob), max_frac, avail_bw
