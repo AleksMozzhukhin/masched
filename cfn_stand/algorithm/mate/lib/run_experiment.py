@@ -106,6 +106,7 @@ class Runner(object):
                 # profiler flags are not defined in the PyTorch port yet
                 # use_profiler = False,
                 # profiler_logdir="./tb_logs/ppo_agent"
+                device_preference='auto',
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm

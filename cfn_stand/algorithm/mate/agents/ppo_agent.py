@@ -7,10 +7,7 @@ import torch
 from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
-from torch import amp
 
-from torch import profiler as tprof
-from torch.profiler import ProfilerActivity
 
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.algorithm.mate.environment.environment import Environment
@@ -46,30 +43,24 @@ class PPOAgent(object):
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1,
-                 device_preference='cpu',
-                 use_amp=None,
-                 use_profiler: bool = False,  # ← добавлено
-                 profiler_logdir: str = "./tb_logs/ppo_agent"  # ← добавлено
+                 device_preference='auto'
                  ):
 
         self.env = env
         self.clip_param = clip_param
-
         self.actor = None
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        self.device = self._select_device(device_preference)
+        # 1. Выбираем устройство для обучения
+        self.train_device = self._select_device(device_preference)
+        LOG.info(f"PPOAgent training device: {self.train_device}")
 
-        self.actor.to(self.device)
-        self.critic.to(self.device)
+        # 2. Инициализируем текущее как CPU
+        self.device = torch.device('cpu')
 
-        # AMP: включаем по умолчанию на CUDA, можно переопределить
-        if use_amp is None:
-            self.use_amp = self.device.type == "cuda"
-        else:
-            self.use_amp = bool(use_amp) and (self.device.type == "cuda")
-        self.scaler = amp.GradScaler('cuda', enabled=self.use_amp) if self.device.type == "cuda" else None
+        # 3. Переносим модели
+        self._move_models_to(self.train_device)
 
         # Оптимизатор: замена keras.optimizers.Adam -> torch.optim.Adam
         if optimizer is None:
@@ -101,27 +92,22 @@ class PPOAgent(object):
         self.tracker = HistoryTracker()
         self.set_experiment_identifier(False)
 
-        # Профайлер
-        self.use_profiler = bool(use_profiler)
-        self.profiler_logdir = profiler_logdir
-
-    def set_checkpoint_dir(self, checkpoint_dir):
-        self.checkpoint_dir = checkpoint_dir
-
-    def _mps_is_available(self) -> bool:
+    def _mps_is_available(self):
         return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
 
-    def _select_device(self, preference: str) -> torch.device:
-        pref = (preference or "auto").lower()
-        if pref == "cuda":
+    def _select_device(self, preference):
+        """Выбирает и возвращает torch.device для обучения."""
+        pref = (preference or 'auto').lower()
+
+        if pref == 'cuda':
             if torch.cuda.is_available():
                 return torch.device("cuda")
-            LOG.warning("CUDA requested but not available; falling back to automatic selection.")
-        elif pref == "mps":
+            LOG.warning("CUDA requested but not available. Falling back to auto.")
+        elif pref == 'mps':
             if self._mps_is_available():
                 return torch.device("mps")
-            LOG.warning("MPS requested but not available; falling back to automatic selection.")
-        elif pref == "cpu":
+            LOG.warning("MPS requested but not available. Falling back to auto.")
+        elif pref == 'cpu':
             return torch.device("cpu")
 
         if torch.cuda.is_available():
@@ -129,6 +115,26 @@ class PPOAgent(object):
         if self._mps_is_available():
             return torch.device("mps")
         return torch.device("cpu")
+
+    def _move_models_to(self, target_device_input):
+        target_device = torch.device(target_device_input)
+        self.device = target_device
+
+        if self.actor:
+            self.actor.to(target_device)
+        if self.critic:
+            self.critic.to(target_device)
+
+        # Перенос состояния оптимизатора, если он уже создан
+        if hasattr(self, 'optimizer') and self.optimizer:
+            for state in self.optimizer.state.values():
+                for k, v in state.items():
+                    if isinstance(v, torch.Tensor):
+                        state[k] = v.to(target_device)
+
+
+    def set_checkpoint_dir(self, checkpoint_dir):
+        self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
         # LOG.debug(f"======links dicts: {self.env.node_labels}, {self.env.node_indices}, "
@@ -175,11 +181,8 @@ class PPOAgent(object):
         while task:
             print()
             LOG.debug(f"state: {self.env.num_features}, {self.env.n_nodes}, {state.shape}, {state}")
-            with tprof.record_function("POLICY/act"):
-                action, log_prob, raw_probs, logits = self.act(state)
-
-            with tprof.record_function("CRITIC/value"):
-                value = self.run_critic(state)
+            action, log_prob, raw_probs, logits = self.act(state)
+            value = self.run_critic(state)
 
             if self.env.constraints == 'zero_prob':
                 max_fractions = []
@@ -212,21 +215,19 @@ class PPOAgent(object):
             LOG.debug(f"raw_probs {[float(x.detach().cpu().numpy()) for x in raw_probs]}")
             action_node = self.env.node_labels[action_numpy]
             if not task.splittable:
-                with tprof.record_function("ENV/rollout_step"):
-                    next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
+                next_state, task, reward = self.env.step(action_numpy, task, last=(horizon_number == n_tasks - 1))
             else:
                 actions_to_split = list(range(len(logits)))
                 # assert(abs(sum(raw_probs) - 1.) <= 1e-5)
                 raw_probs_numpy = np.array([float(x.detach().cpu().numpy()) for x in raw_probs])
                 fractions = self.env.weights_to_fractions(raw_probs_numpy, max_fractions)
                 LOG.debug(f"max fractions for task {task.task_id}: {max_fractions}")
-                with tprof.record_function("ENV/rollout_step"):
-                    next_state, task, reward = self.env.step_split(
-                        actions_to_split,
-                        task,
-                        fractions,
-                        last=(horizon_number == n_tasks - 1)
-                    )
+                next_state, task, reward = self.env.step_split(
+                    actions_to_split,
+                    task,
+                    fractions,
+                    last=(horizon_number == n_tasks - 1)
+                )
             probabilities.append(raw_probs)
             action_labels.append(action_node)
             states[horizon_number] = state
@@ -250,61 +251,49 @@ class PPOAgent(object):
         actor_losses, critic_losses, losses = [], [], []
         n_horizons = len(states)
         inds = np.arange(n_horizons)
-        # подготовка профайлера (включаем только при self.use_profiler)
-        prof = None
-        if self.use_profiler:
-            prof = tprof.profile(
-                schedule=tprof.schedule(wait=1, warmup=1, active=3, repeat=1),
-                activities=([ProfilerActivity.CPU, ProfilerActivity.CUDA]
-                            if self.device == 'cuda' else [ProfilerActivity.CPU]),
-                on_trace_ready=tprof.tensorboard_trace_handler(self.profiler_logdir),
-                record_shapes=True,
-                profile_memory=True,
-                with_stack=True
-            )
-            prof.__enter__()
+        for _ in range(self.epochs):
+            np.random.shuffle(inds)
+            for start in range(0, n_horizons, self.batch_size):
+                end = start + self.batch_size
+                minibatch_ind = inds[start:end]
 
-        try:
-            for _ in range(self.epochs):
-                np.random.shuffle(inds)
-                for start in range(0, n_horizons, self.batch_size):
-                    end = start + self.batch_size
-                    minibatch_ind = inds[start:end]
+                states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
+                actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
+                returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
+                advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
+                old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
 
-                    states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
-                    actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
-                    returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
-                    advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
-                    old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
+                actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
+                    states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
+                )
+                self.apply_grads(grads)
 
-                    with tprof.record_function("PPO/compute_losses_and_grads"):
-                        actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
-                            states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
-                        )
-                    with tprof.record_function("PPO/apply_grads"):
-                        self.apply_grads(grads)
-
-                    actor_losses.append(actor_loss.detach().cpu().numpy())
-                    critic_losses.append(critic_loss.detach().cpu().numpy())
-                    losses.append(loss.detach().cpu().numpy())
-
-                    if prof is not None:
-                        prof.step()
-        finally:
-            if prof is not None:
-                prof.__exit__(None, None, None)
+                actor_losses.append(actor_loss.detach().cpu().numpy())
+                critic_losses.append(critic_loss.detach().cpu().numpy())
+                losses.append(loss.detach().cpu().numpy())
 
         return actor_losses, critic_losses, losses
 
     def train_and_evaluate(self):
+        is_accelerator = self.train_device.type != 'cpu'
+
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode} ...")
+
+            # 1. ROLLOUT -> CPU
+            self._move_models_to('cpu')
+
             states, actions, rewards, log_probs, values, last_value = self.run_episode()
+
+            # 2. UPDATE -> Accelerator (GPU/MPS)
+            if is_accelerator:
+                self._move_models_to(self.train_device)
 
             returns, advantages = self.gae_estimation(rewards, values, last_value)
             self.run_update(states, actions, returns, advantages, log_probs)
 
             if training_episode == self.eval_period - 1:
+                # Перед сохранением лучше убедиться, что мы на CPU, или Pytorch сам справится
                 if self.save_checkpoints:
                     self.actor._set_inputs(states[0])
                     self.critic._set_inputs(states[0])
@@ -357,45 +346,29 @@ class PPOAgent(object):
         self.critic.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        with amp.autocast('cuda', dtype=torch.float16, enabled=self.use_amp):
-            with tprof.record_function("POLICY/forward_actor"):
-                logits = self.actor(states)
-            with tprof.record_function("CRITIC/forward_critic"):
-                values = self.critic(states)
+        logits = self.actor(states)
+        values = self.critic(states)
 
-            with tprof.record_function("PPO/loss_build"):
-                dist = Categorical(logits=logits)
-                new_lp = dist.log_prob(actions)
-                entropy = dist.entropy()
+        dist = Categorical(logits=logits)
+        new_lp = dist.log_prob(actions)
+        entropy = dist.entropy()
 
-                critic_loss = torch.mean((returns - values) ** 2)
-                entropy_loss = torch.mean(entropy)
-                actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
+        critic_loss = torch.mean((returns - values) ** 2)
+        entropy_loss = torch.mean(entropy)
+        actor_loss = self.compute_actor_loss(new_lp, old_log_probs, advantages)
 
-                loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
+        loss = actor_loss - self.entropy_loss_factor * entropy_loss + self.critic_loss_factor * critic_loss
 
-        if self.use_amp:
-            self.scaler.scale(loss).backward()
-        else:
-            loss.backward()
+        loss.backward()
 
-        # Примечание: клиппинг и step выполняются в apply_grads (ниже), где при AMP делаем unscale_ перед clip.
         grads = [p.grad for p in self.actor.parameters()] + [p.grad for p in self.critic.parameters()]
         return actor_loss, critic_loss, loss, grads
 
     def apply_grads(self, grads):
         params = list(self.actor.parameters()) + list(self.critic.parameters())
-        if self.use_amp:
-            # сначала снимаем масштаб, затем клиппинг и шаг
-            self.scaler.unscale_(self.optimizer)
-            if self.max_grad_norm is not None:
-                clip_grad_norm_(params, self.max_grad_norm)
-            self.scaler.step(self.optimizer)
-            self.scaler.update()
-        else:
-            if self.max_grad_norm is not None:
-                clip_grad_norm_(params, self.max_grad_norm)
-            self.optimizer.step()
+        if self.max_grad_norm is not None:
+            clip_grad_norm_(params, self.max_grad_norm)
+        self.optimizer.step()
 
     def act(self, state):
         # inference mode: Dropout выключен
