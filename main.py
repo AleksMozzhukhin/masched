@@ -2,6 +2,7 @@ import importlib
 import os
 import shutil
 import argparse
+import time
 from datetime import datetime
 from cfn_stand.config import Config
 from cfn_stand.history import HistoryTracker
@@ -65,3 +66,4 @@ if __name__ == '__main__':
             algo, path_calculator, phi_func, resource_manager, result_path,
             config.mate.phi_final_interval)
     controller.run()
+    print(f"End time={time.time()}")

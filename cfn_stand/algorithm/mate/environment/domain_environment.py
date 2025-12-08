@@ -1,4 +1,5 @@
 import logging
+import os
 
 import gin
 import copy
@@ -156,6 +157,36 @@ class BaseDomainEnvironment(object):
 
         self._greedy_phi = None
         self.current_task_number = -1
+
+    def get_episode_metrics(self):
+        """Returns metrics for the finished episode to be sent to the main process."""
+        if self.phi_final_interval == 'last_finish':
+            last_time = self._resource_manager.get_last_event_time()
+        elif self.phi_final_interval == 'last_finish_or_spawn':
+            last_time = max(self._resource_manager.get_last_event_time(), self._resource_manager.latest_task_spawn)
+        elif self.phi_final_interval == 'last_deadline':
+            last_time = self._resource_manager.latest_task_deadline
+        else:
+            last_time = 0
+
+        self._resource_manager.perform_events(last_time + 1)
+
+        last_phi, last_phi_vector = self.phi(
+            self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time,
+            return_vector=True)
+
+        last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
+
+        # Безопасное получение истории штрафов (существует только в IndependentDomainEnvironment)
+        raw_pen_hist = getattr(self, 'penalty_history', [])
+        scaled_pen_hist = [x * self.penalty_scaling for x in raw_pen_hist]
+
+        LOG.info(f"[worker {os.getpid()}] episode metrics: "
+                 f"phi={last_phi}, penalty={last_penalty}, tasks_placed={self.num_tasks_placed}")
+
+        return (float(last_phi), list(self.phi_history), float(last_penalty * self.penalty_scaling),
+                scaled_pen_hist, list(last_phi_vector))
+
 
     def set_greedy_phi(self, greedy_phi):
         self._greedy_phi = greedy_phi
@@ -423,6 +454,9 @@ class BaseDomainEnvironment(object):
         self.task_iter = self.task_sequence()
 
     def _save_data(self):
+        # Если в среде не было размещено задач (среда главного процесса), пропускаем логирование
+        if self.num_tasks_placed == 0:
+            return
         if self.phi_final_interval == 'last_finish':
             last_time = self._resource_manager.get_last_event_time()
         elif self.phi_final_interval == 'last_finish_or_spawn':

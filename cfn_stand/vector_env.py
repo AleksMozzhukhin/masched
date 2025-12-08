@@ -30,17 +30,18 @@ def worker(remote, parent_remote, env_fn_wrapper, config_dict, worker_id, log_di
     PhiCalculator.init_from_config()
 
     # 2. Инициализация логгера для воркера
-    # Чтобы избежать конфликтов записи в один файл, каждый воркер пишет в свой
     log_filename = f"worker_{worker_id}.log"
     full_log_path = os.path.join(log_dir, log_filename)
 
-    # Используем ту же настройку, что и в main, но с уникальным файлом
+    # === ИСПРАВЛЕНИЕ ЗДЕСЬ ===
+    # Гарантируем, что папка существует, иначе logging упадет
+    os.makedirs(os.path.dirname(full_log_path), exist_ok=True)
+    # =========================
+
     # log_level берем из конфига
     log_level = config_dict.log_level
     init_logger(full_log_path, log_level, ['matplotlib'])
 
-    # Добавляем префикс к логам воркера, чтобы в консоли понимать, кто пишет
-    # (Опционально, init_logger уже настроил формат)
     logging.info(f"Worker {worker_id} started. PID: {os.getpid()}")
 
     parent_remote.close()
@@ -133,11 +134,24 @@ class CustomSubprocVecEnv:
             return
         if self.waiting:
             for remote in self.remotes:
-                remote.recv()
+                try:
+                    remote.recv()
+                except (OSError, EOFError):
+                    pass  # Процесс уже мертв или канал закрыт
+
         for remote in self.remotes:
-            remote.send((CMD_CLOSE, None))
+            try:
+                remote.send((CMD_CLOSE, None))
+            except (OSError, BrokenPipeError, EOFError):
+                pass  # Процесс уже мертв, не нужно отправлять команду закрытия
+
         for p in self.ps:
-            p.join()
+            # Даем процессам время на завершение, если они еще живы
+            try:
+                p.join(timeout=1)
+            except Exception:
+                pass
+
         self.closed = True
 
     def __del__(self):

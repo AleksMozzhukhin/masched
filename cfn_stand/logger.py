@@ -17,6 +17,14 @@ def _disable_loggers(loggers: list[str]) -> None:
 
 
 def init_logger(log_path: str, log_level: str, disable_list: list[str]):
+    # Сбрасываем корневой логгер, удаляя все существующие хендлеры
+    # Это предотвращает дублирование, если init_logger вызывается повторно
+    # или если IDE/библиотеки уже добавили свои хендлеры.
+    root = logging.getLogger()
+    if root.handlers:
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+
     yaml_config = f"""
       version: 1
       disable_existing_loggers: false

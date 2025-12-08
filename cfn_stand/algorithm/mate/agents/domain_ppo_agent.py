@@ -25,7 +25,8 @@ from cfn_stand.history import HistoryTracker
 from logging import getLogger
 
 LOG = getLogger(__name__)
-
+if LOG.hasHandlers():
+    LOG.handlers.clear()
 # TODO calculate it based on topology
 decision_time = 0
 
@@ -71,7 +72,7 @@ class BaseDomainPPOAgent(object):
         # Оверхед на 1 процесс минимален по сравнению с вычислениями внутри среды.
 
         self.vec_env = CustomSubprocVecEnv([lambda: copy.deepcopy(env) for _ in range(self.num_envs)])
-
+        print(f"Start time{time.time()}")
         self.number_of_domains = self.env.number_of_domains()
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
@@ -1039,6 +1040,24 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     np.concatenate(col['returns']), np.concatenate(col['advantages']),
                     np.concatenate(col['log_probs'])
                 )
+
+            # === СБОР СТАТИСТИКИ И ЛОГИРОВАНИЕ ===
+            metrics_list = self.vec_env.call_all('get_episode_metrics')
+
+            # metrics: (phi, phi_hist, pen, pen_hist, phi_vec)
+            avg_phi = np.mean([m[0] for m in metrics_list])
+            avg_pen = np.mean([m[2] for m in metrics_list])
+            avg_phi_vec = np.mean([m[4] for m in metrics_list], axis=0)
+
+            LOG.info(f"Mean Phi: {avg_phi:.4f} (cpu load={avg_phi_vec[0]:.4f}, mem load={avg_phi_vec[1]:.4f}, "
+                     f"cpu dev={avg_phi_vec[2]:.4f}, mem dev={avg_phi_vec[3]:.4f})")
+            LOG.info(f"Mean Penalty: {avg_pen:.4f}")
+            LOG.info(f"PID: {os.getpid()}")
+
+            # Передаем данные в PhiCalculator для графиков
+            sample_phi_hist = metrics_list[0][1]
+            sample_pen_hist = metrics_list[0][3]
+            PhiCalculator.add_external_episode_data(avg_phi, sample_phi_hist, avg_pen, sample_pen_hist)
 
             # Сохранение и логирование
             if training_episode == self.eval_period - 1 and self.save_checkpoints:

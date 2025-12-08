@@ -31,6 +31,14 @@ class PhiCalculator:
     _task_start_times = []
 
     @classmethod
+    def add_external_episode_data(cls, phi_val, phi_hist, pen_val, pen_hist):
+        """
+        Manually add data calculated in worker processes.
+        """
+        cls._episodes_phi_values.append((phi_val, copy.deepcopy(phi_hist)))
+        cls._episodes_penalties.append((pen_val, copy.deepcopy(pen_hist)))
+
+    @classmethod
     def init_from_config(cls):
         config = Config.config()
         phi_config = config.phi_calculator
@@ -91,7 +99,7 @@ class PhiCalculator:
         nodes_timeavg_usages = {}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
-            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
+            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node]  # max_cpu and max_memory
             timeavg_rem = resource_history._time_average(node, time_start, time_end)
             timeavg_usage = dict(
                 (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
@@ -110,12 +118,12 @@ class PhiCalculator:
 
         # calculating gamma*(...) part of phi value
         nodes_deviation_sum = {'cpu': 0.0,
-                              'memory': 0.0}
+                               'memory': 0.0}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
             for rsrc in ('cpu', 'memory'):
                 nodes_deviation_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
-                                          - nodes_usage_sum[rsrc] / n_nodes, 2)
+                                                 - nodes_usage_sum[rsrc] / n_nodes, 2)
                 # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
                 #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
 
@@ -142,7 +150,7 @@ class PhiCalculator:
 
     @classmethod
     def calculate_phi_normalized(cls, resource_history: ResourceHistory, penalty_history: PenaltyHistory,
-                      time_start: int, time_end: int, return_vector: bool = False):
+                                 time_start: int, time_end: int, return_vector: bool = False):
         # calculate phi as it is in problem statement
         nodes = list(resource_history.nodes_capacity.keys())
         n_nodes = len(nodes)
@@ -156,7 +164,7 @@ class PhiCalculator:
         nodes_timeavg_usages = {}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
-            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node] # max_cpu and max_memory
+            rsrc_cap: dict[str, int] = resource_history.nodes_capacity[node]  # max_cpu and max_memory
             timeavg_rem = resource_history._time_average(node, time_start, time_end)
             timeavg_usage = dict(
                 (rsrc, float(timeavg_rem[rsrc]) / rsrc_cap[rsrc]) for rsrc in ('cpu', 'memory')
@@ -175,12 +183,12 @@ class PhiCalculator:
 
         # calculating gamma*(...) part of phi value
         nodes_deviation_sum = {'cpu': 0.0,
-                              'memory': 0.0}
+                               'memory': 0.0}
         # debug_strings = {'cpu': [], 'memory': []}
         for node in nodes:
             for rsrc in ('cpu', 'memory'):
                 nodes_deviation_sum[rsrc] += pow(nodes_timeavg_usages[node][rsrc] \
-                                          - nodes_usage_sum[rsrc] / n_nodes, 2)
+                                                 - nodes_usage_sum[rsrc] / n_nodes, 2)
                 # debug_strings[rsrc].append(f"({nodes_timeavg_usages[node][rsrc]:.4f} - "
                 #                            f"{nodes_usage_sum[rsrc] / n_nodes:.4f})^2")
 
@@ -226,8 +234,8 @@ class PhiCalculator:
     def _plot(cls, values: list, start: int, end: int, amount: int, x_name: str, filename: str):
         np_phi_values = np.array(values)
         np_linear = np.linspace(start, end, amount)
-        pixel = 1/plt.rcParams['figure.dpi']
-        figure, ax = plt.subplots(figsize=(1200*pixel, 800*pixel))
+        pixel = 1 / plt.rcParams['figure.dpi']
+        figure, ax = plt.subplots(figsize=(1200 * pixel, 800 * pixel))
         ax.plot(np_linear, np_phi_values, label='phi')
         ax.set_xlabel(x_name)
         ax.set_ylabel('phi value')

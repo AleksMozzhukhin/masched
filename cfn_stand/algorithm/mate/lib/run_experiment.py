@@ -104,7 +104,7 @@ class Runner(object):
                 batch_size=256,
                 partial_history_size=0,
                 device_preference='auto',
-                num_envs=1,
+                num_envs=None,
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
