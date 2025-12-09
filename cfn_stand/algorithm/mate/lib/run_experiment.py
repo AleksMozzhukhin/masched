@@ -76,7 +76,7 @@ class Runner(object):
             memory_deviation_to_states=mate_config.memory_deviation_to_state,
             normalize_state=mate_config.normalize_state,
             # THE REST ARE EXPERIMENTAL
-            task_cpu_scaling_coef=1,
+            task_cpu_scaling_coef=1000,
             hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
             use_less_memory=False
         )
@@ -94,19 +94,20 @@ class Runner(object):
                 eval_period=mate_config.episodes,
                 gamma=mate_config.gamma,
                 gae_lambda=mate_config.gae_lambda,
-                greedy_eplison=mate_config.greedy_epsilon,
+                greedy_eplison=0.3,
                 save_checkpoints=save_checkpoints,
                 # THE REST ARE EXPERIMENTAL
                 clip_param=0.12,
-                epsilon_decrease_period=5,
-                epsilon_decrease_value=0,
+                entropy_loss_factor=0.0005,
+                epsilon_decrease_period=1,
+                epsilon_decrease_value=0.0008,  # 0.3 -> ~0.05 за ~300 эп.
                 hg_use_greedy=False,
                 batch_size=256,
                 partial_history_size=0,
                 # profiler flags are not defined in the PyTorch port yet
                 # use_profiler = False,
                 # profiler_logdir="./tb_logs/ppo_agent"
-                device_preference='auto',
+                device_preference='cpu',
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm

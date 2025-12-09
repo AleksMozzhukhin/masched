@@ -30,7 +30,7 @@ class PPOAgent(object):
                  plot_period=1000,
                  clip_param=0.25,
                  critic_loss_factor=0.5,
-                 entropy_loss_factor=0.001,
+                 entropy_loss_factor=0.0005,
                  normalize_advantages=True,
                  max_grad_norm=1.0,
                  gamma=0.99,
@@ -43,7 +43,7 @@ class PPOAgent(object):
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1,
-                 device_preference='auto'
+                 device_preference='cpu'
                  ):
 
         self.env = env
@@ -66,7 +66,7 @@ class PPOAgent(object):
         if optimizer is None:
             self.optimizer = optim.Adam(
                 list(self.actor.parameters()) + list(self.critic.parameters()),
-                lr=0.0003,
+                lr=0.0001,
                 betas=(0.9, 0.999),
                 eps=1e-5,
             )
@@ -313,6 +313,27 @@ class PPOAgent(object):
         actor_loss = torch.mean(torch.maximum(pg_loss_1, pg_loss_2))
         return actor_loss
 
+    def _behavior_log_prob(self, probs: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
+        """
+        Вычисляет log π(a|s) для эпсилон-жадной политики:
+        - с вероятностью (1 - eps) выбирается greedy действие,
+        - с вероятностью eps выбирается сэмпл из Categorical(probs).
+        """
+        probs_2d = probs if probs.dim() > 1 else probs.unsqueeze(0)
+        actions_1d = actions.view(-1)
+
+        greedy_idx = torch.argmax(probs_2d, dim=-1)
+        action_prob = probs_2d.gather(-1, actions_1d.unsqueeze(-1)).squeeze(-1)
+        greedy_prob = probs_2d.gather(-1, greedy_idx.unsqueeze(-1)).squeeze(-1)
+
+        behavior_prob = torch.where(
+            actions_1d == greedy_idx,
+            (1.0 - self.eps) + self.eps * greedy_prob,
+            self.eps * action_prob,
+        )
+        log_prob = torch.log(behavior_prob + 1e-8)
+        return log_prob if probs.dim() > 1 else log_prob.squeeze(0)
+
     def get_new_log_prob_and_entropy(self, state, action):
         # Режим обучения: включаем dropout и т.д.
         self.actor.train()
@@ -324,8 +345,9 @@ class PPOAgent(object):
         logits = self.actor(state_t)
 
         dist = Categorical(logits=logits)
+        probs = dist.probs
         action_t = torch.as_tensor(action, dtype=torch.int64, device=self.device)
-        log_prob = dist.log_prob(action_t)
+        log_prob = self._behavior_log_prob(probs, action_t)
         entropy = dist.entropy()
         return log_prob, entropy
 
@@ -350,7 +372,8 @@ class PPOAgent(object):
         values = self.critic(states)
 
         dist = Categorical(logits=logits)
-        new_lp = dist.log_prob(actions)
+        probs = dist.probs
+        new_lp = self._behavior_log_prob(probs, actions)
         entropy = dist.entropy()
 
         critic_loss = torch.mean((returns - values) ** 2)
@@ -384,12 +407,13 @@ class PPOAgent(object):
             dist = Categorical(logits=logits)
             probabilities = [dist.probs[x] for x in range(len(logits))]
 
+            greedy_idx = torch.argmax(dist.probs)
             if random.uniform(0, 1) > self.eps:
-                action = torch.argmax(logits).to(torch.int64)
+                action = greedy_idx.to(torch.int64)
             else:
                 action = dist.sample().to(torch.int64)
 
-            log_prob = dist.log_prob(action)
+            log_prob = self._behavior_log_prob(dist.probs, action)
 
         return action, log_prob, probabilities, logits
 
@@ -407,12 +431,13 @@ class PPOAgent(object):
         # для логов/step_split удобнее список float
         probabilities = dist.probs.detach().cpu().tolist()
 
+        greedy_idx = torch.argmax(dist.probs)
         if random.uniform(0, 1) > self.eps:
-            action = torch.argmax(logits).to(torch.int64)
+            action = greedy_idx.to(torch.int64)
         else:
             action = dist.sample().to(torch.int64)
 
-        log_prob = dist.log_prob(action)
+        log_prob = self._behavior_log_prob(dist.probs, action)
         return action, log_prob, probabilities, logits
 
     def run_critic(self, state):

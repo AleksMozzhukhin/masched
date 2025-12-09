@@ -73,7 +73,8 @@ class BaseDomainEnvironment(object):
                  # THE REST ARE EXPERIMENTAL
                  task_cpu_scaling_coef=1000,
                  hg_greedy_heuristic='min_load',  # 'task_end' or 'min_load'
-                 use_less_memory=False
+                 use_less_memory=False,
+                 reset_normalizers_each_episode=False
                  ):
         num_features = 0
         self.cpu_to_states = cpu_to_states
@@ -156,6 +157,7 @@ class BaseDomainEnvironment(object):
 
         self._greedy_phi = None
         self.current_task_number = -1
+        self.reset_normalizers_each_episode = reset_normalizers_each_episode
 
     def set_greedy_phi(self, greedy_phi):
         self._greedy_phi = greedy_phi
@@ -1108,7 +1110,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
 
     def reset(self):
         super().reset()
-        if self.normalize_state:
+        if self.normalize_state and self.reset_normalizers_each_episode:
             self.hg_state_normalizer.reset()
             for d_norm in self.domain_state_normalizers.values():
                 d_norm.reset()
