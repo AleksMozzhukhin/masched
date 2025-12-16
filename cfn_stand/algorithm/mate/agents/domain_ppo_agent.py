@@ -332,7 +332,7 @@ class BaseDomainPPOAgent(object):
         # to be declared by subclasses
         return {}
 
-    def run_update(self, actor, critic, states, actions, returns, advantages, log_probs):
+    def run_update(self, actor, critic, states, actions, returns, advantages, log_probs, action_masks=None):
         actor_losses, critic_losses, losses = [], [], []
         n_horizons = len(states)
         inds = np.arange(n_horizons)
@@ -348,9 +348,13 @@ class BaseDomainPPOAgent(object):
                 returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
                 advantages_batch = self._batch_to_device(advantages[minibatch_ind], torch.float32)
                 old_logp_batch = self._batch_to_device(log_probs[minibatch_ind], torch.float32)
+                masks_batch = None
+                if action_masks is not None:
+                    masks_batch = np.asarray(action_masks, dtype=object)[minibatch_ind]
 
                 actor_loss, critic_loss, loss, grads = self.compute_losses_and_grads(
-                    actor, critic, states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch
+                    actor, critic, states_batch, actions_batch, returns_batch, advantages_batch, old_logp_batch,
+                    action_masks=masks_batch
                 )
 
                 self.apply_grads(actor, critic, grads)
@@ -360,7 +364,7 @@ class BaseDomainPPOAgent(object):
                 losses.append(loss.detach().cpu().numpy())
         return actor_losses, critic_losses, losses
 
-    def run_update_partial(self, rewards, values, last_value, states, actions, log_probs, domain_history):
+    def run_update_partial(self, rewards, values, last_value, states, actions, log_probs, domain_history, hg_action_masks):
         # нормализация наград для гиперграфа
         rewards = self._normalize_rewards_inplace(rewards)
         returns, advantages = self.gae_estimation_partial(rewards, values, last_value)
@@ -368,10 +372,11 @@ class BaseDomainPPOAgent(object):
             end = min(start + self.partial_history_size, len(states))
             self.run_update(self.hg_actor, self.hg_critic,
                             states[start:end], actions[start:end], returns[start:end],
-                            advantages[start:end], log_probs[start:end])
+                            advantages[start:end], log_probs[start:end],
+                            action_masks=hg_action_masks[start:end] if hg_action_masks is not None else None)
 
         for domain_id, history in domain_history.items():
-            d_states, d_actions, d_rewards, d_log_probs, d_values, _, d_used = history
+            d_states, d_actions, d_rewards, d_log_probs, d_values, _, d_used, d_masks = history
             used_mask = np.asarray(d_used, dtype=bool)
             # нормализация наград только по используемым шагам домена
             d_rewards = self._normalize_rewards_inplace(d_rewards, used_mask)
@@ -385,19 +390,24 @@ class BaseDomainPPOAgent(object):
                 local_mask = np.asarray(d_used[start:end], dtype=bool)
                 if not local_mask.any():
                     continue
+                masks_slice = None
+                if d_masks is not None:
+                    masks_slice = np.asarray(d_masks[start:end])[local_mask]
                 self.run_update(
                     self.domain_actors[domain_id], self.domain_critics[domain_id],
                     d_states[start:end][local_mask], d_actions[start:end][local_mask],
                     d_returns_full[start:end][local_mask], d_advantages_full[start:end][local_mask],
-                    d_log_probs[start:end][local_mask])
+                    d_log_probs[start:end][local_mask],
+                    action_masks=masks_slice)
 
-    def run_update_full(self, rewards, values, last_value, states, actions, log_probs, domain_history):
+    def run_update_full(self, rewards, values, last_value, states, actions, log_probs, domain_history, hg_action_masks):
         # нормализация наград для гиперграфа
         rewards = self._normalize_rewards_inplace(rewards)
         returns, advantages = self.gae_estimation_full(rewards, values, last_value)
-        self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs)
+        self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs,
+                        action_masks=hg_action_masks)
         for domain_id, history in domain_history.items():
-            d_states, d_actions, d_rewards, d_log_probs, d_values, _, d_used = history
+            d_states, d_actions, d_rewards, d_log_probs, d_values, _, d_used, d_masks = history
             used_mask = np.asarray(d_used, dtype=bool)
             d_values_arr, d_last_value = d_values[:-1], d_values[-1]
             # нормализация наград только по используемым шагам домена
@@ -407,10 +417,14 @@ class BaseDomainPPOAgent(object):
             )
             if not used_mask.any():
                 continue
+            masks_used = None
+            if d_masks is not None:
+                masks_used = np.asarray(d_masks)[used_mask]
             self.run_update(
                 self.domain_actors[domain_id], self.domain_critics[domain_id],
                 d_states[used_mask], d_actions[used_mask],
-                d_returns_full[used_mask], d_advantages_full[used_mask], d_log_probs[used_mask]
+                d_returns_full[used_mask], d_advantages_full[used_mask], d_log_probs[used_mask],
+                action_masks=masks_used
             )
 
     def train_and_evaluate(self):
@@ -424,7 +438,8 @@ class BaseDomainPPOAgent(object):
             self._move_models_to('cpu')
 
             # Запускаем симуляцию
-            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
+            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history, hg_action_masks = \
+                self.run_episode()
             simulation_end_time = time.time()
 
             # 2. UPDATE -> Accelerator (GPU/MPS), если он выбран
@@ -433,9 +448,11 @@ class BaseDomainPPOAgent(object):
 
             # Запускаем обновление весов
             if self.partial_history_size > 0:
-                self.run_update_partial(rewards, values, last_value, states, actions, log_probs, domain_history)
+                self.run_update_partial(rewards, values, last_value, states, actions, log_probs, domain_history,
+                                        hg_action_masks)
             else:
-                self.run_update_full(rewards, values, last_value, states, actions, log_probs, domain_history)
+                self.run_update_full(rewards, values, last_value, states, actions, log_probs, domain_history,
+                                     hg_action_masks)
             update_time=time.time()
 
             LOG.info(f"TIME for ep.: collect_data={simulation_end_time - simulation_start_time}, update_weights={update_time- simulation_end_time}")
@@ -499,7 +516,8 @@ class BaseDomainPPOAgent(object):
         entropy = dist.entropy()
         return log_prob, entropy
 
-    def compute_losses_and_grads(self, actor, critic, states, actions, returns, advantages, old_log_probs):
+    def compute_losses_and_grads(self, actor, critic, states, actions, returns, advantages, old_log_probs,
+                                 action_masks=None):
         # Мягкое приведение к тензорам на нужном device
         if not isinstance(states, torch.Tensor):
             states = torch.as_tensor(states, dtype=torch.float32, device=self.device)
@@ -512,11 +530,31 @@ class BaseDomainPPOAgent(object):
         if not isinstance(old_log_probs, torch.Tensor):
             old_log_probs = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
 
-        actor.train()
-        critic.train()
+        # В rollout мы считаем logits в eval() без dropout; сохраняем тот же режим при обновлении,
+        # чтобы old_log_probs и new_log_probs относились к одной политике.
+        actor.eval()
+        critic.eval()
         self.optimizer.zero_grad(set_to_none=True)
 
         logits = actor(states)
+        if action_masks is not None:
+            if isinstance(action_masks, torch.Tensor):
+                mask_t = action_masks.to(dtype=torch.bool, device=self.device)
+            else:
+                masks_list = []
+                # action_masks может быть массивом с None -> заполняем ones там, где маски нет
+                flat_masks = np.asarray(action_masks, dtype=object)
+                if flat_masks.ndim == 0:
+                    flat_masks = flat_masks[None]
+                for m in flat_masks:
+                    if m is None:
+                        masks_list.append(np.ones(logits.shape[-1], dtype=bool))
+                    else:
+                        masks_list.append(np.asarray(m, dtype=bool))
+                mask_t = torch.as_tensor(np.stack(masks_list), dtype=torch.bool, device=self.device)
+            if mask_t.dim() < logits.dim():
+                mask_t = mask_t.unsqueeze(0)
+            logits = logits.masked_fill(~mask_t, float('-inf'))
         dist = Categorical(logits=logits)
         probs = dist.probs
         new_lp = self._behavior_log_prob(probs, actions)
@@ -700,6 +738,9 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
         hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
         hg_probabilities = []
+        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
+        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
+        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
         domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
                           for domain_id in self.env.domain_ids}
@@ -728,6 +769,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
                                                                                          torch.Tensor) else float(
                 log_prob)
             hg_values[horizon_number] = value.detach().cpu().numpy()[0]
+            hg_action_masks[horizon_number] = None  # нет маскировки для GNN-агента в этой ветке
 
             # choose node within domain
             d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
@@ -742,7 +784,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
             )
 
             # save data about this action in domain graph
-            states, actions, rewards, log_probs, values, probabilities, used_flags = domain_history[domain_id]
+            states, actions, rewards, log_probs, values, probabilities, used_flags, masks = domain_history[domain_id]
             probabilities.append(d_raw_probs)
             states[horizon_number] = d_state
             actions[horizon_number] = d_action.detach().cpu().numpy()
@@ -751,6 +793,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
             log_probs[horizon_number] = d_log_prob.detach().cpu().numpy()
             values[horizon_number] = d_value.detach().cpu().numpy()[0]
             used_flags[horizon_number] = True
+            masks[horizon_number] = None
 
             horizon_number += 1
 
@@ -760,13 +803,14 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         for domain_id, history in domain_history.items():
             d_state = self.env.get_domain_state(domain_id)
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            _, _, _, _, d_values, _, _ = history
+            _, _, _, _, d_values, _, _, _ = history
             d_values[-1] = d_last_value.detach().cpu().numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
         # self.tracker.add_value('rewards', hg_rewards)
         # self.tracker.add_value('probabilities', hg_probabilities)
-        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history
+        return hg_states, hg_domain_ids, hg_actions, hg_rewards, hg_log_probs, hg_values, last_value, domain_history, \
+            hg_action_masks
 
 
 class IndependentPPOAgent(BaseDomainPPOAgent):
@@ -786,8 +830,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         probabilities = []
 
         used_flags = np.zeros(n_tasks, dtype=bool)
+        action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
-        return states, actions, rewards, log_probs, values, probabilities, used_flags
+        return states, actions, rewards, log_probs, values, probabilities, used_flags, action_masks
 
     def _get_actor_critic_functions(self):
         # Гиперграфовые (междоменные) политики и критики
@@ -816,6 +861,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         new_action = action
         new_log_prob = log_prob
+        valid_mask = torch.ones_like(logits_work, dtype=torch.bool, device=self.device)
 
         n = int(logits_work.shape[0])
         for try_num in range(n):
@@ -824,15 +870,16 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 break
             elif try_num < n - 1:
                 logits_work[idx] = float('-inf')
+                valid_mask[idx] = False
                 new_action, new_log_prob = self.choose_action(logits_work)
             else:
                 break
-        return new_action, new_log_prob
+        return new_action, new_log_prob, valid_mask.detach()
 
     def _check_node_candidates(self, task, action, log_prob, logits_t, domain_id):
         """
         logits_t: torch.Tensor на self.device, форма [n_nodes_in_domain]
-        Возвращает: (new_action, new_log_prob, max_frac, avail_bw)
+        Возвращает: (new_action, new_log_prob, max_frac, avail_bw, valid_mask)
         """
         logits_work = logits_t.detach().clone()
 
@@ -842,6 +889,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         avail_bw = None
 
         n = int(logits_work.shape[0])
+        valid_mask = torch.ones_like(logits_work, dtype=torch.bool, device=self.device)
 
         if not task.splittable:
             for try_num in range(n):
@@ -853,6 +901,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 elif try_num < n - 1:
                     max_frac = 0.
                     logits_work[idx] = float('-inf')
+                    valid_mask[idx] = False
                     new_action, new_log_prob = self.choose_action(logits_work)
                 else:
                     if max_frac is None:
@@ -877,13 +926,14 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 elif try_num < n - 1:
                     max_frac = 0.
                     logits_work[idx] = float('-inf')
+                    valid_mask[idx] = False
                     new_action, new_log_prob = self.choose_action(logits_work)
                 else:
                     if max_frac is None:
                         max_frac = 0.
                     break
 
-        return new_action, new_log_prob, max_frac, avail_bw
+        return new_action, new_log_prob, max_frac, avail_bw, valid_mask.detach()
 
     def run_episode(self):
         self.env.reset()
@@ -897,6 +947,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
         hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
         hg_probabilities = []
+        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
         domain_history = {
             domain_id: self.prepare_domain_history(n_tasks, domain_id)
@@ -923,7 +974,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
                 # Проверка ограничений узлов внутри домена
-                d_action, d_log_prob, max_frac, avail_bw = self._check_node_candidates(
+                d_action, d_log_prob, max_frac, avail_bw, valid_mask = self._check_node_candidates(
                     task,
                     d_action,
                     d_log_prob,
@@ -934,16 +985,17 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 available_bandwidths[domain_id] = avail_bw
                 chosen_nodes[domain_id] = d_action.detach().cpu().numpy()  # индекс выбранного узла
 
-                domain_candidates[domain_id] = (d_state, d_action, d_log_prob, d_value, d_raw_probs)
+                domain_candidates[domain_id] = (d_state, d_action, d_log_prob, d_value, d_raw_probs, valid_mask)
 
                 # Записываем траекторию для домена (reward позже скорректируем)
-                states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags = \
+                states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags, masks = \
                     domain_history[domain_id]
                 probabilities.append(d_raw_probs)
                 states[horizon_number] = d_state
                 actions_arr[horizon_number] = d_action.detach().cpu().numpy()
                 log_probs_arr[horizon_number] = float(d_log_prob.detach().cpu().numpy())
                 values_arr[horizon_number] = d_value.detach().cpu().numpy()[0]
+                masks[horizon_number] = valid_mask.detach().cpu().numpy()
 
             # Формируем состояние гиперграфа (агрегированное по доменам)
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
@@ -960,9 +1012,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         self.env.choose_domain_candidate_greedy(chosen_nodes),
                         dtype=torch.int64
                     )
+                    valid_hg_mask = torch.ones_like(logits, dtype=torch.bool, device=self.device)
                 else:
                     # штрафуем запрещённые домены (меняем logits), если нарушают ограничения
-                    action, log_prob = self._check_domain_candidates(
+                    valid_hg_mask = torch.ones_like(logits, dtype=torch.bool, device=self.device)
+                    action, log_prob, valid_hg_mask = self._check_domain_candidates(
                         task,
                         action,
                         log_prob,
@@ -984,11 +1038,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     domain_id_selected = self.env._resource_manager.domain_sequence[
                         self.env.hg_state_to_sequence[action_idx]
                     ]
-                _, _, _, _, _ = domain_candidates[domain_id_selected]
-                _, _, rewards_arr, _, _, _, used_flags = domain_history[domain_id_selected]
+                _, _, _, _, _, _ = domain_candidates[domain_id_selected]
+                _, _, rewards_arr, _, _, _, used_flags, _ = domain_history[domain_id_selected]
                 rewards_arr[horizon_number] = reward
                 used_flags[horizon_number] = True
             else:
+                valid_hg_mask = torch.ones_like(logits, dtype=torch.bool, device=self.device)
                 # Задача разбиваемая: берём распределение весов по доменам
                 raw_probs_numpy = np.array(
                     [float(x.detach().cpu().numpy()) for x in raw_probs]
@@ -1023,6 +1078,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_actions[horizon_number] = action
             hg_log_probs[horizon_number] = log_prob
             hg_values[horizon_number] = value.detach().cpu().numpy()[0]
+            hg_action_masks[horizon_number] = valid_hg_mask.detach().cpu().numpy() \
+                if valid_hg_mask is not None else None
 
             hg_rewards[horizon_number] = reward
 
@@ -1033,7 +1090,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         # Финальные values по доменам: терминал -> 0
         for domain_id, history in domain_history.items():
-            _, _, _, _, d_values, _, _ = history
+            _, _, _, _, d_values, _, _, _ = history
             d_values[-1] = 0.0
 
         # self.tracker.add_value('actions', hg_actions)
@@ -1045,7 +1102,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_log_probs,
             hg_values,
             last_value,
-            domain_history
+            domain_history,
+            hg_action_masks
         )
 
     def act(self, actor, state):
@@ -1111,8 +1169,9 @@ class MockPPOAgent(BaseDomainPPOAgent):
         probabilities = []
 
         used_flags = np.zeros(n_tasks, dtype=bool)
+        action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
-        return states, actions, rewards, log_probs, values, probabilities, used_flags
+        return states, actions, rewards, log_probs, values, probabilities, used_flags, action_masks
 
     def _get_actor_critic_functions(self):
         self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
@@ -1143,6 +1202,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
         hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
         hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
         hg_probabilities = []
+        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
         domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
                           for domain_id in self.env.domain_ids}
@@ -1188,7 +1248,6 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
                 d_action_numpy = d_action.detach().cpu().numpy()
 
-                # logits_numpy = d_logits.detach().cpu().numpy()
                 forced_node_idx = None
                 max_fractions[domain_id] = 1.
                 if (not task.splittable) and (domain_id == forced_domain_id):
@@ -1196,12 +1255,14 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 elif task.splittable and (domain_id in forced_chosen_nodes):
                     forced_node_idx = self.env.get_node_idx_in_domain(forced_chosen_nodes[domain_id], domain_id)
 
+                valid_mask = torch.ones_like(d_logits, dtype=torch.bool, device=self.device)
                 if forced_node_idx is not None:
                     # Маскирование logits: оставляем только разрешённый узел
                     mask = torch.zeros_like(d_logits, dtype=torch.bool, device=self.device)
                     mask[forced_node_idx] = True
                     masked_logits = d_logits.masked_fill(~mask, float('-inf'))
                     d_action, d_log_prob = self.choose_action(masked_logits)
+                    valid_mask = mask.detach().clone()
 
                     d_action_numpy = d_action.detach().cpu().numpy()
                     if task.splittable:
@@ -1213,9 +1274,9 @@ class MockPPOAgent(BaseDomainPPOAgent):
 
                 chosen_nodes[domain_id] = d_action_numpy
 
-                domain_candidates[domain_id] = (d_state, d_action, d_log_prob, d_value, d_raw_probs)
+                domain_candidates[domain_id] = (d_state, d_action, d_log_prob, d_value, d_raw_probs, valid_mask)
                 # Сохраняем кандидатное действие (reward выставим после выбора доменов)
-                states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags = \
+                states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags, masks = \
                     domain_history[domain_id]
                 probabilities.append(d_raw_probs)
                 states[horizon_number] = d_state
@@ -1224,6 +1285,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 values_arr[horizon_number] = d_value.detach().cpu().numpy()[0]
                 rewards_arr[horizon_number] = 0.0
                 used_flags[horizon_number] = False
+                masks[horizon_number] = valid_mask.detach().cpu().numpy()
 
             hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
             LOG.debug(f"STATE (hypergraph): {list(hg_state)}")
@@ -1236,15 +1298,18 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 mask[forced_domain_idx] = True
                 masked_logits = logits.masked_fill(~mask, float('-inf'))
                 action, log_prob = self.choose_action(masked_logits)
+                valid_hg_mask = mask.detach().clone()
             elif task.splittable and forced_chosen_nodes:
                 mask = torch.zeros_like(logits, dtype=torch.bool, device=self.device)
                 for dom_id in forced_chosen_nodes.keys():
                     mask[self.env.get_domain_idx(dom_id)] = True
                 masked_logits = logits.masked_fill(~mask, float('-inf'))
                 action, log_prob = self.choose_action(masked_logits)
+                valid_hg_mask = mask.detach().clone()
             else:
                 # нет принудительных ограничений — используем исходные logits
                 action, log_prob, _, _ = self.act(self.hg_actor, hg_state)
+                valid_hg_mask = torch.ones_like(logits, dtype=torch.bool, device=self.device)
 
             value = self.run_critic(self.hg_critic, hg_state)
             action_numpy = action.detach().cpu().numpy()  # chosen candidate index
@@ -1264,8 +1329,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     domain_id_selected = self.env._resource_manager.domain_sequence[
                         self.env.hg_state_to_sequence[action_idx]
                     ]
-                _, _, _, _, _ = domain_candidates[domain_id_selected]
-                _, _, rewards_arr, _, _, _, used_flags = \
+                _, _, _, _, _, _ = domain_candidates[domain_id_selected]
+                _, _, rewards_arr, _, _, _, used_flags, _ = \
                     domain_history[domain_id_selected]
                 rewards_arr[horizon_number] = reward
                 used_flags[horizon_number] = True
@@ -1290,8 +1355,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     fraction = fractions[domain_idx]
                     if fraction <= 0:
                         continue
-                    d_state, d_action, d_log_prob, d_value, d_raw_probs = domain_candidates[domain_id]
-                    states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags = \
+                    d_state, d_action, d_log_prob, d_value, d_raw_probs, valid_mask = domain_candidates[domain_id]
+                    states, actions_arr, rewards_arr, log_probs_arr, values_arr, probabilities, used_flags, masks = \
                         domain_history[domain_id]
                     probabilities.append(d_raw_probs)
                     states[horizon_number] = d_state
@@ -1300,6 +1365,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
                     values_arr[horizon_number] = d_value.detach().cpu().numpy()[0]
                     rewards_arr[horizon_number] = reward * fraction
                     used_flags[horizon_number] = True
+                    masks[horizon_number] = valid_mask.detach().cpu().numpy()
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
@@ -1307,7 +1373,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
             hg_actions[horizon_number] = action
             hg_log_probs[horizon_number] = log_prob
             hg_values[horizon_number] = value.detach().cpu().numpy()[0]
-
+            hg_action_masks[horizon_number] = valid_hg_mask.detach().cpu().numpy() \
+                if valid_hg_mask is not None else None
             hg_rewards[horizon_number] = reward  # TODO different reward for domain action? unknown what it should be
 
             horizon_number += 1
@@ -1316,7 +1383,7 @@ class MockPPOAgent(BaseDomainPPOAgent):
         last_value = 0.0
 
         for domain_id, history in domain_history.items():
-            _, _, _, _, d_values, _, _ = history
+            _, _, _, _, d_values, _, _, _ = history
             d_values[-1] = 0.0
 
         # self.tracker.add_value('actions', hg_actions)
@@ -1330,7 +1397,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
             hg_log_probs,
             hg_values,
             last_value,
-            domain_history
+            domain_history,
+            hg_action_masks
         )
 
     def act(self, actor, state):

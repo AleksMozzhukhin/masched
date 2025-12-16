@@ -364,8 +364,10 @@ class PPOAgent(object):
         if not isinstance(old_log_probs, torch.Tensor):
             old_log_probs = torch.as_tensor(old_log_probs, dtype=torch.float32, device=self.device)
 
-        self.actor.train()
-        self.critic.train()
+        # В rollout логиты считаются в eval() без dropout; здесь делаем так же,
+        # чтобы old_log_probs и new_log_probs соответствовали одной политике.
+        self.actor.eval()
+        self.critic.eval()
         self.optimizer.zero_grad(set_to_none=True)
 
         logits = self.actor(states)
