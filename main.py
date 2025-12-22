@@ -35,10 +35,18 @@ if __name__ == '__main__':
                         help='description of the experiment')
     parser.add_argument('-m', '--model', type=str, default=None,
                         help='path to folder of saved model to load into current experiment')
+    parser.add_argument('--strict-test', type=int, default=0,
+                        help='Run sequential evaluation on full dataset every N episodes. 0 to disable.')
+    parser.add_argument('--episodes', type=int, default=0,
+                        help='Number of episodes to run')
     args = parser.parse_args()
 
     Config.load_config(args.experiment_folder)
     config = Config.config()
+    # Inject runtime argument into config
+    config.mate.strict_test_period = args.strict_test
+    if args.episodes >0:
+        config.mate.episodes = args.episodes
 
     folder_name = datetime.now().strftime('%Y-%m-%d,%H-%M-%S')
     result_path = os.path.join(args.experiment_folder, args.name + '_' + folder_name)

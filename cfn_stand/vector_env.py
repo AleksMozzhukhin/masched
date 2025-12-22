@@ -25,47 +25,135 @@ class CloudpickleWrapper(object):
 
 
 def worker(remote, parent_remote, env_fn_wrapper, config_dict, worker_id, log_dir):
-    # 1. Инициализация Config и PhiCalculator (статика)
-    Config._config = config_dict
-    PhiCalculator.init_from_config()
+    """
+    Subprocess worker: создаёт свою env и обрабатывает команды от главного процесса.
+    Если воркер падает, отправляет структурированную ошибку обратно.
+    """
+    import traceback
 
-    # 2. Инициализация логгера для воркера
-    log_filename = f"worker_{worker_id}.log"
-    full_log_path = os.path.join(log_dir, log_filename)
+    # Важно: воркеру не нужна "parent" сторона pipe
+    try:
+        parent_remote.close()
+    except Exception:
+        pass
 
-    # === ИСПРАВЛЕНИЕ ЗДЕСЬ ===
-    # Гарантируем, что папка существует, иначе logging упадет
-    os.makedirs(os.path.dirname(full_log_path), exist_ok=True)
-    # =========================
+    # 1) Инициализация глобальных синглтонов/конфига в subprocess
+    try:
+        Config._config = config_dict
+        PhiCalculator.init_from_config()
 
-    # log_level берем из конфига
-    log_level = config_dict.log_level
-    init_logger(full_log_path, log_level, ['matplotlib'])
+        from cfn_stand.history import HistoryTracker
+        if not log_dir:
+            log_dir = os.getcwd()
+        os.makedirs(log_dir, exist_ok=True)
+        HistoryTracker.set_result_folder(log_dir)
 
-    logging.info(f"Worker {worker_id} started. PID: {os.getpid()}")
+        # 2) Логгер воркера
+        log_filename = f"worker_{worker_id}.log"
+        full_log_path = os.path.join(log_dir, log_filename)
+        os.makedirs(os.path.dirname(full_log_path), exist_ok=True)
 
-    parent_remote.close()
-    env = env_fn_wrapper.x()
+        log_level = getattr(config_dict, "log_level", "INFO")
+        init_logger(full_log_path, log_level, ['matplotlib'])
+        logging.getLogger(__name__).info(f"Worker[{worker_id}] initialized")
+    except Exception:
+        # Если упали ещё на инициализации — дальше работать невозможно
+        try:
+            remote.send({
+                "__vecenv_exception__": True,
+                "worker_id": worker_id,
+                "where": "worker_init",
+                "traceback": traceback.format_exc(),
+            })
+        except Exception:
+            pass
+        try:
+            remote.close()
+        except Exception:
+            pass
+        return
+
+    # 3) Создаём env внутри subprocess
+    try:
+        env = env_fn_wrapper.x()
+    except Exception:
+        try:
+            remote.send({
+                "__vecenv_exception__": True,
+                "worker_id": worker_id,
+                "where": "env_create",
+                "traceback": traceback.format_exc(),
+            })
+        except Exception:
+            pass
+        try:
+            remote.close()
+        except Exception:
+            pass
+        return
+
+    # 4) Главный цикл команд
     try:
         while True:
-            cmd, data = remote.recv()
+            try:
+                cmd, data = remote.recv()
+            except EOFError:
+                # главный процесс умер/закрыл pipe
+                break
+
             if cmd == CMD_CALL:
                 func_name, args, kwargs = data
-                func = getattr(env, func_name)
-                res = func(*args, **kwargs)
-                remote.send(res)
+                try:
+                    result = getattr(env, func_name)(*args, **kwargs)
+                    remote.send(result)
+                except Exception:
+                    remote.send({
+                        "__vecenv_exception__": True,
+                        "worker_id": worker_id,
+                        "where": f"call:{func_name}",
+                        "traceback": traceback.format_exc(),
+                    })
+
             elif cmd == CMD_GET_ATTR:
                 attr_name = data
-                remote.send(getattr(env, attr_name))
+                try:
+                    remote.send(getattr(env, attr_name))
+                except Exception:
+                    remote.send({
+                        "__vecenv_exception__": True,
+                        "worker_id": worker_id,
+                        "where": f"get_attr:{attr_name}",
+                        "traceback": traceback.format_exc(),
+                    })
+
             elif cmd == CMD_CLOSE:
-                remote.close()
-                break
+                try:
+                    if hasattr(env, "close"):
+                        env.close()
+                finally:
+                    try:
+                        remote.close()
+                    except Exception:
+                        pass
+                    break
+
+            else:
+                remote.send({
+                    "__vecenv_exception__": True,
+                    "worker_id": worker_id,
+                    "where": "unknown_cmd",
+                    "traceback": f"Unknown cmd={cmd}",
+                })
+
     except KeyboardInterrupt:
-        logging.info(f"Worker {worker_id} interrupted")
-    except Exception as e:
-        logging.exception(f"Worker {worker_id} crashed with error: {e}")
+        pass
+    except Exception:
+        logging.getLogger(__name__).exception("Worker loop crashed")
     finally:
-        remote.close()
+        try:
+            remote.close()
+        except Exception:
+            pass
 
 
 class CustomSubprocVecEnv:
@@ -77,13 +165,6 @@ class CustomSubprocVecEnv:
         # Получаем текущий конфиг
         current_config = Config.config()
 
-        # Определяем папку для логов воркеров.
-        # HistoryTracker хранит путь к результатам, используем его или текущую директорию
-        # Самый надежный способ - взять директорию из логгера главного процесса,
-        # но проще передать текущую рабочую директорию или путь из аргументов.
-        # В main.py мы делаем os.chdir? Нет.
-        # Мы можем взять путь из Config.log_path, но он относительный.
-        # HACK: Возьмем абсолютный путь к папке логов через HistoryTracker (он инициализирован в main)
         from cfn_stand.history import HistoryTracker
         log_dir = HistoryTracker._result_folder
 
@@ -96,9 +177,16 @@ class CustomSubprocVecEnv:
             for i, (work_remote, remote, env_fn) in enumerate(zip(self.work_remotes, self.remotes, env_fns))
         ]
 
-        for p in self.ps:
+        # гарантируем, что папка для логов существует (на всякий случай)
+        os.makedirs(log_dir, exist_ok=True)
+
+        for i, p in enumerate(self.ps):
             p.daemon = True
             p.start()
+            logging.info(
+                f"Started worker[{i}] pid={p.pid}"
+            )
+
         for remote in self.work_remotes:
             remote.close()
 
@@ -112,9 +200,18 @@ class CustomSubprocVecEnv:
             remote.send((CMD_CALL, (func_name, args, kwargs)))
         self.waiting = True
 
+    def _raise_if_worker_error(self, obj):
+        if isinstance(obj, dict) and obj.get("__vecenv_exception__"):
+            wid = obj.get("worker_id", "?")
+            where = obj.get("where", "?")
+            tb = obj.get("traceback", "")
+            raise RuntimeError(f"Subprocess env[{wid}] error at {where}:\n{tb}")
+
     def call_wait(self):
         results = [remote.recv() for remote in self.remotes]
         self.waiting = False
+        for r in results:
+            self._raise_if_worker_error(r)
         return results
 
     def call(self, func_name, args_list=None, kwargs_list=None):
@@ -127,7 +224,10 @@ class CustomSubprocVecEnv:
     def get_attr(self, attr_name):
         for remote in self.remotes:
             remote.send((CMD_GET_ATTR, attr_name))
-        return [remote.recv() for remote in self.remotes]
+        results = [remote.recv() for remote in self.remotes]
+        for r in results:
+            self._raise_if_worker_error(r)
+        return results
 
     def close(self):
         if self.closed:

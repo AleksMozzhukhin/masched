@@ -74,8 +74,10 @@ class BaseDomainEnvironment(object):
                  # THE REST ARE EXPERIMENTAL
                  task_cpu_scaling_coef=1000,
                  hg_greedy_heuristic='min_load',  # 'task_end' or 'min_load'
-                 use_less_memory=False
+                 use_less_memory=False,
+                 logging_enabled=True  # <--- NEW ARGUMENT
                  ):
+        self.logging_enabled = logging_enabled
         num_features = 0
         self.cpu_to_states = cpu_to_states
         if self.cpu_to_states:
@@ -159,7 +161,6 @@ class BaseDomainEnvironment(object):
         self.current_task_number = -1
 
     def get_episode_metrics(self):
-        """Returns metrics for the finished episode to be sent to the main process."""
         if self.phi_final_interval == 'last_finish':
             last_time = self._resource_manager.get_last_event_time()
         elif self.phi_final_interval == 'last_finish_or_spawn':
@@ -172,21 +173,61 @@ class BaseDomainEnvironment(object):
         self._resource_manager.perform_events(last_time + 1)
 
         last_phi, last_phi_vector = self.phi(
-            self._resource_manager.resource_history, self._resource_manager.penalty_history, 0, last_time,
-            return_vector=True)
+            self._resource_manager.resource_history,
+            self._resource_manager.penalty_history,
+            0, last_time,
+            return_vector=True
+        )
 
-        last_penalty = self._resource_manager.penalty_history.penalty_sum(0, last_time)
+        last_penalty_unscaled = self._resource_manager.penalty_history.penalty_sum(0, last_time)
 
-        # Безопасное получение истории штрафов (существует только в IndependentDomainEnvironment)
-        raw_pen_hist = getattr(self, 'penalty_history', [])
-        scaled_pen_hist = [x * self.penalty_scaling for x in raw_pen_hist]
+        # --- соберём истории (и ДОПИШЕМ финальные значения, как раньше делал _save_data) ---
+        phi_hist = list(self.phi_history)
+        phi_hist.append(float(last_phi))
+
+        phi_comp = [list(x) for x in self.phi_components_history]
+        for i in range(4):
+            phi_comp[i].append(float(last_phi_vector[i]))
+
+        rewards_hist = list(self.reward_history)
+
+        # penalties per step (IndependentDomainEnvironment) + финальная сумма
+        raw_pen_hist = list(getattr(self, "penalty_history", []))
+        raw_pen_hist.append(float(last_penalty_unscaled))
+        scaled_pen_hist = [float(x * self.penalty_scaling) for x in raw_pen_hist]
+
+        chosen_nodes = list(getattr(self, "chosen_node_history", []))
+        constraints = list(getattr(self, "constraints_history", []))
+
+        failures = [
+            int(getattr(self._resource_manager, "deadline_fail", 0)),
+            int(getattr(self._resource_manager, "memory_fail", 0)),
+            int(getattr(self._resource_manager, "transfer_fail", 0)),
+        ]
 
         LOG.info(f"[worker {os.getpid()}] episode metrics: "
-                 f"phi={last_phi}, penalty={last_penalty}, tasks_placed={self.num_tasks_placed}")
+                 f"phi={float(last_phi)}, penalty={float(last_penalty_unscaled)}, tasks_placed={self.num_tasks_placed}")
 
-        return (float(last_phi), list(self.phi_history), float(last_penalty * self.penalty_scaling),
-                scaled_pen_hist, list(last_phi_vector))
+        return {
+            "phi": float(last_phi),
+            "phi_history": phi_hist,
 
+            "phi_load_cpu": phi_comp[0],
+            "phi_load_memory": phi_comp[1],
+            "phi_deviation_cpu": phi_comp[2],
+            "phi_deviation_memory": phi_comp[3],
+
+            "rewards": rewards_hist,
+
+            "penalties_unscaled": raw_pen_hist,
+            "penalties": scaled_pen_hist,
+
+            "tasks_placed": int(self.num_tasks_placed),
+            "chosen_nodes": chosen_nodes,
+            "constraints": constraints,
+
+            "failures_deadline_mem_transfer": failures,
+        }
 
     def set_greedy_phi(self, greedy_phi):
         self._greedy_phi = greedy_phi
@@ -483,9 +524,26 @@ class BaseDomainEnvironment(object):
             self.tracker.add_value('phi_deviation_memory', self.phi_components_history[3])
             self.tracker.add_value('rewards', self.reward_history)
 
+    def disable_logging(self):
+        self.logging_enabled = False
+
+        # Отключаем трекер среды (если существует)
+        if hasattr(self, 'tracker') and hasattr(self.tracker, 'disable'):
+            self.tracker.disable()
+
+        # Отключаем fail_tracker у ResourceManager (он пишет независимо от logging_enabled)
+        if hasattr(self, '_resource_manager') and hasattr(self._resource_manager, 'fail_tracker'):
+            ft = self._resource_manager.fail_tracker
+            if hasattr(ft, 'disable'):
+                ft.disable()
+
     def end_episode(self):
-        self._save_data()
-        self.tracker.end_iteration()
+        # Save data only if this is the main environment (not a worker)
+        if self.logging_enabled:
+            self._save_data()
+            self.tracker.end_iteration()
+
+        # Always clear buffers to prevent state leakage between episodes
         self.phi_history.clear()
         for l in self.phi_components_history:
             l.clear()

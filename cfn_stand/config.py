@@ -14,6 +14,7 @@ class PhiConfig(BaseModel):
 
 
 class MateConfig(BaseModel):
+    strict_test_period: int = 0  # 0 means disabled
     num_envs: Optional[int] = None
     episode_duration: int
     episodes: int
