@@ -43,6 +43,11 @@ class PhiCalculator:
         config = Config.config()
         phi_config = config.phi_calculator
         cls._plot_period = config.plot_period
+
+        # IMPORTANT: make this method idempotent.
+        # It can be called multiple times (e.g. in multiprocess workers or repeated runs).
+        cls._resource_deviation_src = []
+
         cls._coef_cpu = phi_config.cpu_coef
         cls._coef_memory = phi_config.memory_coef
         cls._coef_deviations = phi_config.deviation_coef
@@ -53,6 +58,7 @@ class PhiCalculator:
         if phi_config.penalty_calculation == 'phi':
             cls._use_penalty = True
         cls._coef_penalty = config.mate.penalty_scaling
+
 
     @classmethod
     def init_input_data_values(cls, task_start_times, n_nodes):

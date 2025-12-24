@@ -25,6 +25,13 @@ METRIC = "phi"
 METRIC_PATTERNS = {METRIC: "phi_values"}
 
 
+def _is_strict_eval_series(iteration_dir: str) -> bool:
+    """Heuristic: if training metrics are stored separately (train_*), then phi_values
+    most likely contains only strict/full-eval points."""
+    return bool(glob(os.path.join(iteration_dir, "train_phi_mean_*-*.json")))
+
+
+
 def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
     cached_path = os.path.join(iteration_dir, "episode_phi.json")
     if not os.path.exists(cached_path):
@@ -255,16 +262,20 @@ def build_plot(
     plt.figure(figsize=(10, 6))
     ax = plt.gca()
 
+    strict_mode = _is_strict_eval_series(iteration)
     if average_window > 1:
-        rl_label = f"φ RL (усреднение по {average_window} эп.)"
+        rl_label = f"φ RL ({'strict, ' if strict_mode else ''}усреднение по {average_window} эп.)"
     else:
-        rl_label = "φ RL"
+        rl_label = "φ RL (strict)" if strict_mode else "φ RL"
     ax.plot(averaged_episodes, averaged_values, label=rl_label, color="tab:blue", linewidth=2)
 
     ax.plot([1, raw_episodes[-1]], [baseline_value, baseline_value],
             label="φ Greedy", color="tab:orange", linestyle="--")
 
-    ax.set_xlabel("Эпизод обучения", fontsize=18)
+    if _is_strict_eval_series(iteration):
+        ax.set_xlabel("Номер строгой валидации", fontsize=18)
+    else:
+        ax.set_xlabel("Эпизод обучения", fontsize=18)
     ax.set_ylabel("Целевая функция φ", fontsize=18)
     ax.grid(True, alpha=0.3)
 

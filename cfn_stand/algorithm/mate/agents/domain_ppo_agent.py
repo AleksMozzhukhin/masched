@@ -1184,6 +1184,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 )
 
             # === СБОР СТАТИСТИКИ И ЛОГИРОВАНИЕ ===
+            # 1) Всегда собираем тренировочные метрики по воркерам.
+            # 2) Если включён strict-test — раз в N эпизодов дополнительно считаем строгую валидацию
+            #    на полной задаче (self.env) и ТОЛЬКО её пишем в ключи без префикса.
             metrics_list = self.vec_env.call_all('get_episode_metrics')
             metrics_list = [m for m in metrics_list if m is not None]
 
@@ -1201,11 +1204,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 arr = np.array([h[:min_len] for h in hists], dtype=np.float64)
                 return np.mean(arr, axis=0).tolist()
 
+            # --------- training metrics (по чанкам/воркерам) ---------
             avg_phi = float(np.mean([m["phi"] for m in metrics_list]))
             _pen_terms = [m["penalties"][-1] for m in metrics_list if m.get("penalties")]
             avg_pen = float(np.mean(_pen_terms)) if _pen_terms else 0.0
 
-            # усредняемые “динамики”
             avg_phi_hist = _avg_hist([m["phi_history"] for m in metrics_list])
             avg_pen_hist = _avg_hist([m["penalties"] for m in metrics_list])
             avg_pen_unscaled_hist = _avg_hist([m["penalties_unscaled"] for m in metrics_list])
@@ -1215,7 +1218,6 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             avg_phi_dev_cpu = _avg_hist([m["phi_deviation_cpu"] for m in metrics_list])
             avg_phi_dev_mem = _avg_hist([m["phi_deviation_memory"] for m in metrics_list])
 
-            # дискретные/агрегируемые вещи
             tasks_placed_total = int(np.sum([m["tasks_placed"] for m in metrics_list]))
             fail_sum = [
                 int(np.sum([m["failures_deadline_mem_transfer"][0] for m in metrics_list])),
@@ -1223,14 +1225,32 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 int(np.sum([m["failures_deadline_mem_transfer"][2] for m in metrics_list])),
             ]
 
-            # chosen_nodes/constraints/rewards — логичнее конкатенировать по чанкам (в порядке env_id)
             chosen_nodes = list(itertools.chain.from_iterable(m["chosen_nodes"] for m in metrics_list))
             constraints = list(itertools.chain.from_iterable(m["constraints"] for m in metrics_list))
             rewards = list(itertools.chain.from_iterable(m["rewards"] for m in metrics_list))
 
+            # Пишем тренировочные метрики ТОЛЬКО в ключи с префиксом train_
+            self.tracker.add_value("train_phi_mean", avg_phi)
+            self.tracker.add_value("train_phi_history", avg_phi_hist)
+            self.tracker.add_value("train_penalties_mean", avg_pen)
+            self.tracker.add_value("train_penalties", avg_pen_hist)
+            self.tracker.add_value("train_penalties_unscaled", avg_pen_unscaled_hist)
+            self.tracker.add_value("train_phi_load_cpu", avg_phi_load_cpu)
+            self.tracker.add_value("train_phi_load_memory", avg_phi_load_mem)
+            self.tracker.add_value("train_phi_deviation_cpu", avg_phi_dev_cpu)
+            self.tracker.add_value("train_phi_deviation_memory", avg_phi_dev_mem)
+            self.tracker.add_value("train_tasks_placed", tasks_placed_total)
+            self.tracker.add_value("train_failures_deadline_mem_transfer", fail_sum)
+            self.tracker.add_value("train_rewards", rewards)
+            self.tracker.add_value("train_chosen_nodes", chosen_nodes)
+            self.tracker.add_value("train_constraints", constraints)
+
+            # --------- strict test (полная детерминированная оценка) ---------
             strict_metrics = None
-            do_strict_test = (self.strict_test_period > 0) and ((training_episode + 1) % self.strict_test_period == 0)
-            if self.strict_test_period > 0 and (last_strict_phi is None or do_strict_test):
+            strict_enabled = self.strict_test_period > 0
+            # Строгая валидация на эпизодах 0, N, 2N, ... (0-индексация).
+            do_strict_test = strict_enabled and (training_episode % self.strict_test_period == 0)
+            if strict_enabled and (last_strict_phi is None or do_strict_test):
                 old_eps = self.eps
                 self.eps = 0.0
                 strict_metrics = self.evaluate_on_env(self.env)
@@ -1238,37 +1258,34 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
                     last_strict_phi = float(strict_metrics["phi"])
 
-            phi_for_plot = avg_phi
-            phi_hist_for_plot = avg_phi_hist
-            pen_for_plot = avg_pen
-            pen_hist_for_plot = avg_pen_hist
-            if isinstance(strict_metrics, dict):
-                phi_for_plot = float(strict_metrics.get("phi", phi_for_plot))
-                phi_hist_for_plot = strict_metrics.get("phi_history", phi_hist_for_plot)
-                pen_hist_for_plot = strict_metrics.get("penalties", pen_hist_for_plot)
-                if isinstance(pen_hist_for_plot, list) and pen_hist_for_plot:
-                    pen_for_plot = float(pen_hist_for_plot[-1])
+            # Важное правило:
+            # * ключи без префикса — ТОЛЬКО strict (full-eval)
+            # * ничего не «дотягиваем»/не повторяем между строгими проверками
+            if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
+                strict_phi = float(strict_metrics.get("phi", 0.0))
+                strict_phi_hist = strict_metrics.get("phi_history", [])
+                strict_pen_hist = strict_metrics.get("penalties", [])
+                strict_pen = float(strict_pen_hist[-1]) if isinstance(strict_pen_hist,
+                                                                      list) and strict_pen_hist else 0.0
 
-            PhiCalculator.add_external_episode_data(phi_for_plot, phi_hist_for_plot, pen_for_plot, pen_hist_for_plot)
+                PhiCalculator.add_external_episode_data(strict_phi, strict_phi_hist, strict_pen, strict_pen_hist)
 
-            # КЛЮЧИ — как в “ожидаемой” папке
-            self.tracker.add_value("tasks_placed", tasks_placed_total)
+                self.tracker.add_value("phi_values", strict_phi)
+                self.tracker.add_value("phi_load_cpu", strict_metrics.get("phi_load_cpu", []))
+                self.tracker.add_value("phi_load_memory", strict_metrics.get("phi_load_memory", []))
+                self.tracker.add_value("phi_deviation_cpu", strict_metrics.get("phi_deviation_cpu", []))
+                self.tracker.add_value("phi_deviation_memory", strict_metrics.get("phi_deviation_memory", []))
 
-            if last_strict_phi is not None:
-                self.tracker.add_value("phi_values", last_strict_phi)
-            self.tracker.add_value("phi_load_cpu", avg_phi_load_cpu)
-            self.tracker.add_value("phi_load_memory", avg_phi_load_mem)
-            self.tracker.add_value("phi_deviation_cpu", avg_phi_dev_cpu)
-            self.tracker.add_value("phi_deviation_memory", avg_phi_dev_mem)
+                self.tracker.add_value("tasks_placed", int(strict_metrics.get("tasks_placed", 0)))
+                self.tracker.add_value("failures_deadline_mem_transfer",
+                                       strict_metrics.get("failures_deadline_mem_transfer", [0, 0, 0]))
 
-            self.tracker.add_value("rewards", rewards)
-            self.tracker.add_value("chosen_nodes", chosen_nodes)
-            self.tracker.add_value("constraints", constraints)
+                self.tracker.add_value("rewards", strict_metrics.get("rewards", []))
+                self.tracker.add_value("chosen_nodes", strict_metrics.get("chosen_nodes", []))
+                self.tracker.add_value("constraints", strict_metrics.get("constraints", []))
 
-            self.tracker.add_value("penalties_unscaled", avg_pen_unscaled_hist)
-            self.tracker.add_value("penalties", avg_pen_hist)
-
-            self.tracker.add_value("failures_deadline_mem_transfer", fail_sum)
+                self.tracker.add_value("penalties_unscaled", strict_metrics.get("penalties_unscaled", []))
+                self.tracker.add_value("penalties", strict_pen_hist)
 
             # Сохранение и логирование
             if training_episode == self.eval_period - 1 and self.save_checkpoints:
@@ -1278,8 +1295,15 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 self.save_model(self.checkpoint_dir)
 
             self.tracker.end_iteration()
-            if (training_episode + 1) % self.plot_period == 0:
-                PhiCalculator.plot_result()
+            # Чтобы не было "пилы" и периодических артефактов на графиках,
+            # при включённом strict-test обновляем промежуточные графики
+            # только в эпизодах, где посчитан strict.
+            if self.plot_period > 0 and (training_episode + 1) % self.plot_period == 0:
+                if self.strict_test_period > 0:
+                    if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
+                        PhiCalculator.plot_result()
+                else:
+                    PhiCalculator.plot_result()
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps -= self.epsilon_decrease_value
 
