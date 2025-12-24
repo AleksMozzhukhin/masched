@@ -17,6 +17,7 @@ networkx<4
 # Конфигурация и сериализация
 PyYAML>=6,<7
 pydantic<2
+optuna
 
 # Утилиты проекта
 libscrc<2

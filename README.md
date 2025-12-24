@@ -15,6 +15,45 @@ After the experiment finishes, the specified folder will contain a new folder, w
 
 File plot.py can be used to display the results in various formats, but it is not automated and must be edited manually for each result and display format.
 
+# Hyperparameter tuning (Optuna)
+
+Optuna tuning runs multiple trials and searches for better hyperparameters for Mate/PPO.  
+Default objective: minimize `phi` from the final schedule.
+
+Basic usage:
+
+python optuna_tune.py <path_to_folder> --n-trials 30
+
+Optional search space file (YAML):
+
+```yaml
+search_space:
+  mate.greedy_epsilon:
+    type: float
+    low: 0.05
+    high: 0.6
+  mate.clip_param:
+    type: float
+    low: 0.05
+    high: 0.3
+  mate.entropy_loss_factor:
+    type: float
+    low: 1e-5
+    high: 1e-2
+    log: true
+  mate.epsilon_min:
+    type: float
+    low: 0.01
+    high: 0.2
+  mate.batch_size:
+    type: int
+    low: 128
+    high: 512
+    step: 128
+```
+
+Results are stored in `<path_to_folder>/optuna_runs`, with per-trial folders and a `best_config.yaml`.
+
 # Input data format explanation
 
 ### topology.gml
@@ -49,6 +88,10 @@ This file holds config for the experiment input data located in the folder. Valu
  - **mock_actor** - special mode that can be used if the tasks.json file has fields "forced_dst_node". This mode will place each task on specified node  
  - **max_part_estimation_steps** - used for splittable tasks only  
  - **greedy_epsilon** - value of epsilon for epsilon-greedy strategy. When set to x, the algorithm has 1-x probability to immediately choose an action with the highest probability, instead of rolling a random value  
+ - **clip_param** - PPO clipping parameter  
+ - **entropy_loss_factor** - coefficient for entropy bonus  
+ - **epsilon_decrease_period**, **epsilon_decrease_value**, **epsilon_min** - epsilon-greedy schedule  
+ - **batch_size**, **partial_history_size**, **epochs**, **max_grad_norm**, **normalize_rewards**, **hg_use_greedy**, **device_preference** - PPO/agent settings  
  - **max_time_diff** - related to state calculation  
  - **memory_to_state**, **cpu_to_state**, **memory_deviation_to_state**, **cpu_deviation_to_state** - whether to add the specified parameter of the nodes into state  
  - **normalize_state** - if true, the values of the final state are normalized  

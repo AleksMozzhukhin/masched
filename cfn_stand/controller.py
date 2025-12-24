@@ -68,3 +68,4 @@ class ExperimentController:
                  f'mem load = {phi_vector[1]:.6f}, cpu dev = {phi_vector[2]:.6f}, '
                  f'mem dev = {phi_vector[3]:.4f}, penalty (unscaled) = {phi_vector[4]:.4f})')
         LOG.info(f'Penalty value for whole schedule: {penalty}')
+        return phi, penalty

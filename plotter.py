@@ -23,6 +23,8 @@ from main import dynamic_import, dynamic_import_function
 GREEDY_CLASS = "cfn_stand.algorithm.greedy_run.GreedyAlgorithm"
 METRIC = "phi"
 METRIC_PATTERNS = {METRIC: "phi_values"}
+TOPOLOGY_NAME = "Сorner (new)"
+TASKS_COUNT = 1541
 
 
 def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
@@ -266,6 +268,7 @@ def build_plot(
 
     ax.set_xlabel("Эпизод обучения", fontsize=18)
     ax.set_ylabel("Целевая функция φ", fontsize=18)
+    ax.set_title(f"{TOPOLOGY_NAME}, {TASKS_COUNT} работ", fontsize=18)
     ax.grid(True, alpha=0.3)
 
     if raw_episodes:

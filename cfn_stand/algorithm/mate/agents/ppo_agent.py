@@ -43,7 +43,20 @@ class PPOAgent(object):
                  checkpoint_dir='checkpoints',
                  save_checkpoints=True,
                  greedy_eplison=1,
-                 device_preference='cpu'
+                 device_preference='cpu',
+                 # adaptive slowdown near greedy/best phi
+                 conservative_warmup_episodes=5,
+                 conservative_phi_tolerance=0.05,
+                 aggressive_lr_multiplier=1.2,
+                 conservative_lr_multiplier=0.35,
+                 conservative_clip_multiplier=0.5,
+                 conservative_entropy_multiplier=0.7,
+                 conservatism_smoothing=0.2,
+                 greedy_phi_reference=None,
+                 min_lr_multiplier=0.05,
+                 freeze_conservatism_level=0.6,
+                 min_eps=0.02,
+                 epoch_shrink_strength=0.6,
                  ):
 
         self.env = env
@@ -90,6 +103,28 @@ class PPOAgent(object):
         self.eps = greedy_eplison
         self.plot_period = plot_period
         self.tracker = HistoryTracker()
+
+        # adaptive conservatism settings
+        self._base_lr = self.optimizer.param_groups[0]['lr']
+        self._base_clip_param = clip_param
+        self._base_entropy_loss_factor = entropy_loss_factor
+        self.aggressive_lr_multiplier = aggressive_lr_multiplier
+        self.conservative_lr_multiplier = conservative_lr_multiplier
+        self.conservative_clip_multiplier = conservative_clip_multiplier
+        self.conservative_entropy_multiplier = conservative_entropy_multiplier
+        self.conservative_phi_tolerance = conservative_phi_tolerance
+        self.conservatism_smoothing = conservatism_smoothing
+        self.conservative_warmup_episodes = conservative_warmup_episodes
+        self.greedy_phi_reference = greedy_phi_reference
+        self.min_lr_multiplier = min_lr_multiplier
+        self.freeze_conservatism_level = freeze_conservatism_level
+        self.min_eps = min_eps
+        self.epoch_shrink_strength = epoch_shrink_strength
+        self._base_eps = greedy_eplison
+        self.best_phi = None
+        self._conservatism_level = 0.0
+        self._adaptive_epochs = self.epochs
+
         self.set_experiment_identifier(False)
 
     def _mps_is_available(self):
@@ -251,7 +286,7 @@ class PPOAgent(object):
         actor_losses, critic_losses, losses = [], [], []
         n_horizons = len(states)
         inds = np.arange(n_horizons)
-        for _ in range(self.epochs):
+        for _ in range(self._adaptive_epochs):
             np.random.shuffle(inds)
             for start in range(0, n_horizons, self.batch_size):
                 end = start + self.batch_size
@@ -291,6 +326,9 @@ class PPOAgent(object):
 
             returns, advantages = self.gae_estimation(rewards, values, last_value)
             self.run_update(states, actions, returns, advantages, log_probs)
+
+            episode_phi = self._extract_episode_phi()
+            self._update_conservatism(training_episode, episode_phi)
 
             if training_episode == self.eval_period - 1:
                 # Перед сохранением лучше убедиться, что мы на CPU, или Pytorch сам справится
@@ -394,6 +432,97 @@ class PPOAgent(object):
         if self.max_grad_norm is not None:
             clip_grad_norm_(params, self.max_grad_norm)
         self.optimizer.step()
+
+    def _apply_lr(self, lr_value: float):
+        for param_group in self.optimizer.param_groups:
+            param_group['lr'] = lr_value
+
+    def _extract_episode_phi(self):
+        """
+        Берём последний phi, накопленный окружением за эпизод.
+        Возвращает None, если метрика недоступна.
+        """
+        phi_history = getattr(self.env, "phi_history", None)
+        if isinstance(phi_history, (list, tuple)) and len(phi_history) > 0:
+            try:
+                return float(phi_history[-1])
+            except (TypeError, ValueError):
+                try:
+                    return float(np.asarray(phi_history).reshape(-1)[-1])
+                except Exception:
+                    return None
+        return None
+
+    def _target_phi(self):
+        """
+        Приоритет: явная greedy_phi_reference -> env._greedy_phi -> лучшая phi за обучение.
+        """
+        if self.greedy_phi_reference is not None:
+            try:
+                return float(self.greedy_phi_reference)
+            except (TypeError, ValueError):
+                return None
+        env_greedy = getattr(self.env, "_greedy_phi", None)
+        if env_greedy is not None:
+            try:
+                if isinstance(env_greedy, (list, tuple, np.ndarray)):
+                    if len(env_greedy) == 0:
+                        return None
+                    return float(np.mean(env_greedy))
+                return float(env_greedy)
+            except Exception:
+                return None
+        return self.best_phi
+
+    def _update_conservatism(self, episode_idx: int, episode_phi):
+        """
+        Замедляем обучение, когда вплотную подходим к greedy/best по phi:
+        уменьшаем LR, PPO clip и вес энтропии.
+        """
+        if episode_phi is None:
+            return
+        if episode_idx < self.conservative_warmup_episodes:
+            self._apply_lr(self._base_lr * self.aggressive_lr_multiplier)
+            self.clip_param = self._base_clip_param
+            self.entropy_loss_factor = self._base_entropy_loss_factor
+            return
+
+        if self.best_phi is None or episode_phi < self.best_phi:
+            self.best_phi = episode_phi
+
+        target_phi = self._target_phi()
+        if target_phi is None:
+            return
+
+        denom = abs(target_phi) + 1e-8
+        tolerance_window = denom * self.conservative_phi_tolerance
+        proximity_raw = 1.0 - max(0.0, episode_phi - target_phi) / (tolerance_window + 1e-8)
+        proximity = float(np.clip(proximity_raw, 0.0, 1.0))
+        self._conservatism_level = (1.0 - self.conservatism_smoothing) * self._conservatism_level + \
+                                   self.conservatism_smoothing * proximity
+
+        lr_mult = self.aggressive_lr_multiplier - \
+            (self.aggressive_lr_multiplier - self.conservative_lr_multiplier) * self._conservatism_level
+        lr_mult = float(np.clip(lr_mult, self.min_lr_multiplier, self.aggressive_lr_multiplier))
+        self._apply_lr(self._base_lr * lr_mult)
+
+        self.clip_param = self._base_clip_param * (
+            1.0 - (1.0 - self.conservative_clip_multiplier) * self._conservatism_level
+        )
+        self.entropy_loss_factor = self._base_entropy_loss_factor * (
+            1.0 - (1.0 - self.conservative_entropy_multiplier) * self._conservatism_level
+        )
+        # уменьшаем количество эпох и epsilon, чтобы не расшатывать политику
+        epochs_scaled = self.epochs * (1.0 - self.epoch_shrink_strength * self._conservatism_level)
+        self._adaptive_epochs = max(1, int(round(epochs_scaled)))
+        self.eps = max(self.min_eps, self._base_eps * (1.0 - 0.8 * self._conservatism_level))
+
+        # Жёсткий «ступор» рядом с целью
+        if self._conservatism_level >= self.freeze_conservatism_level:
+            self._apply_lr(self._base_lr * self.min_lr_multiplier)
+            self.clip_param = self._base_clip_param * self.conservative_clip_multiplier * 0.5
+            self.entropy_loss_factor = self._base_entropy_loss_factor * self.conservative_entropy_multiplier * 0.5
+            self._adaptive_epochs = 1
 
     def act(self, state):
         # inference mode: Dropout выключен

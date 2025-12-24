@@ -94,20 +94,24 @@ class Runner(object):
                 eval_period=mate_config.episodes,
                 gamma=mate_config.gamma,
                 gae_lambda=mate_config.gae_lambda,
-                greedy_eplison=0.3,
+                greedy_eplison=mate_config.greedy_epsilon,
                 save_checkpoints=save_checkpoints,
                 # THE REST ARE EXPERIMENTAL
-                clip_param=0.12,
-                entropy_loss_factor=0.0005,
-                epsilon_decrease_period=1,
-                epsilon_decrease_value=0.0008,  # 0.3 -> ~0.05 за ~300 эп.
-                hg_use_greedy=False,
-                batch_size=256,
-                partial_history_size=0,
+                clip_param=mate_config.clip_param,
+                entropy_loss_factor=mate_config.entropy_loss_factor,
+                epsilon_decrease_period=mate_config.epsilon_decrease_period,
+                epsilon_decrease_value=mate_config.epsilon_decrease_value,
+                epsilon_min=mate_config.epsilon_min,
+                hg_use_greedy=mate_config.hg_use_greedy,
+                batch_size=mate_config.batch_size,
+                partial_history_size=mate_config.partial_history_size,
+                epochs=mate_config.epochs,
+                max_grad_norm=mate_config.max_grad_norm,
+                normalize_rewards=mate_config.normalize_rewards,
                 # profiler flags are not defined in the PyTorch port yet
                 # use_profiler = False,
                 # profiler_logdir="./tb_logs/ppo_agent"
-                device_preference='cpu',
+                device_preference=mate_config.device_preference,
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
@@ -127,6 +131,21 @@ class Runner(object):
             self.agent.set_checkpoint_dir(checkpoint_dir)
             if not os.path.exists(checkpoint_dir):
                 os.makedirs(checkpoint_dir)
+
+    def set_greedy_phi(self, greedy_phi):
+        """Передаём greedy phi в окружение и агент, если это поддерживается."""
+        if hasattr(self.env, 'set_greedy_phi'):
+            self.env.set_greedy_phi(greedy_phi)
+        if hasattr(self.agent, 'greedy_phi_reference'):
+            try:
+                if isinstance(greedy_phi, (list, tuple, np.ndarray)):
+                    if len(greedy_phi) == 0:
+                        return
+                    self.agent.greedy_phi_reference = float(np.mean(greedy_phi))
+                else:
+                    self.agent.greedy_phi_reference = float(greedy_phi)
+            except Exception:
+                LOG.warning("Failed to set greedy_phi_reference on agent", exc_info=True)
 
     def run_experiment(self) -> None:
         self.agent.train_and_evaluate()

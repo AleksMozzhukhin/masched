@@ -38,6 +38,8 @@ class PhiCalculator:
         cls._coef_cpu = phi_config.cpu_coef
         cls._coef_memory = phi_config.memory_coef
         cls._coef_deviations = phi_config.deviation_coef
+        cls._resource_deviation_src = []
+        cls._use_penalty = False
         if phi_config.use_cpu_in_deviation:
             cls._resource_deviation_src.append('cpu')
         if phi_config.use_memory_in_deviation:

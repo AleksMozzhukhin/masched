@@ -29,6 +29,18 @@ class MateConfig(BaseModel):
     min_weight: float
     max_weight: float
     greedy_epsilon: float
+    clip_param: float = 0.12
+    entropy_loss_factor: float = 0.0005
+    epsilon_decrease_period: int = 1
+    epsilon_decrease_value: float = 0.0008
+    epsilon_min: float = 0.05
+    batch_size: int = 256
+    partial_history_size: int = 0
+    epochs: int = 3
+    max_grad_norm: float = 1.0
+    normalize_rewards: bool = False
+    hg_use_greedy: bool = False
+    device_preference: str = 'cpu'
     message_iterations: int = -1
     max_time_diff: int = 0
     memory_to_state: bool = True
@@ -71,6 +83,10 @@ class Config:
         with open(os.path.join(path_to_folder, 'config.yaml'), 'r') as f:
             config_dict = yaml.load(f, Loader=yaml.Loader)
 
+        cls._config = YamlConfig.parse_obj(config_dict)
+
+    @classmethod
+    def load_config_from_dict(cls, config_dict: dict) -> None:
         cls._config = YamlConfig.parse_obj(config_dict)
 
     @classmethod
