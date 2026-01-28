@@ -23,6 +23,8 @@ from cfn_stand.algorithm.mate.environment.domain_environment import (
 )
 from cfn_stand.algorithm.mate.lib.actor import Actor, DomainActor
 from cfn_stand.algorithm.mate.lib.critic import Critic, DomainCritic
+from cfn_stand.import_utils import dynamic_import
+from cfn_stand.penalty_consistency import replay_schedule_penalty
 from cfn_stand.utils import get_task_fraction
 from cfn_stand.history import HistoryTracker
 
@@ -473,10 +475,62 @@ class BaseDomainPPOAgent(object):
                 ft = env._resource_manager.fail_tracker
                 ft._enabled = prev_fail_tracker_enabled
 
+    def _run_penalty_consistency_check(self, stage: str) -> bool:
+        label = str(stage).upper()
+        try:
+            tasks = list(getattr(self.env, "current_tasks", []) or [])
+            if not tasks:
+                LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: no tasks available !!!", label)
+                return False
+
+            metrics = self.evaluate_on_env(self.env, eps=0.0, device=str(self.device))
+            penalties_unscaled = metrics.get("penalties_unscaled", [])
+            if not penalties_unscaled:
+                LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: penalties_unscaled missing !!!", label)
+                return False
+
+            chosen_nodes = metrics.get("chosen_nodes", [])
+            if not chosen_nodes:
+                LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: chosen_nodes missing !!!", label)
+                return False
+
+            cfg = Config.config()
+            if cfg is None:
+                LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: config not loaded !!!", label)
+                return False
+
+            try:
+                path_calculator = dynamic_import(cfg.path_calculator)
+            except Exception:
+                path_calculator = getattr(getattr(self.env, "_resource_manager", None), "_path_calculator", None)
+                if path_calculator is None:
+                    raise
+
+            topology = self.env._resource_manager.get_global_graph()
+            penalty_rl = float(penalties_unscaled[-1])
+            penalty_replay = replay_schedule_penalty(tasks, chosen_nodes, topology, path_calculator, cfg)
+
+            diff = penalty_rl - penalty_replay
+            tol = 1e-6
+            if abs(diff) > tol:
+                LOG.warning(
+                    "!!! PENALTY CONSISTENCY CHECK [%s] FAILED: rl=%.6f replay=%.6f diff=%.6f !!!",
+                    label, penalty_rl, penalty_replay, diff
+                )
+                return False
+
+            LOG.info("Penalty consistency check [%s] OK: penalty=%.6f", label, penalty_rl)
+            return True
+        except Exception:
+            LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED WITH EXCEPTION !!!", label, exc_info=True)
+            return False
+
     def train_and_evaluate(self):
         if self.plot_period and self.plot_period > 0:
             PhiCalculator.set_plot_period(self.plot_period)
         is_accelerator = self.train_device.type != 'cpu'
+
+        pre_ok = self._run_penalty_consistency_check("pre")
 
         for training_episode in range(self.eval_period):
             LOG.info(f"Train Episode {training_episode}/{self.eval_period}")
@@ -640,6 +694,13 @@ class BaseDomainPPOAgent(object):
                     self.hg_actor.set_input_shape(sample_state.shape)
                     self.hg_critic.set_input_shape(sample_state.shape)
                 self.save_model(self.checkpoint_dir)
+
+        post_ok = self._run_penalty_consistency_check("post")
+        if not (pre_ok and post_ok):
+            LOG.warning(
+                "!!! PENALTY CONSISTENCY VALIDATION DID NOT PASS (pre=%s post=%s). TRAINING CONTINUES. !!!",
+                pre_ok, post_ok
+            )
 
         self.tracker.flush()
 
@@ -1260,6 +1321,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         self._move_models_to(self.train_device if is_accelerator else "cpu")
         self.device = self.train_device if is_accelerator else "cpu"
 
+        pre_ok = self._run_penalty_consistency_check("pre")
+
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
 
@@ -1426,6 +1489,13 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps -= self.epsilon_decrease_value
+
+        post_ok = self._run_penalty_consistency_check("post")
+        if not (pre_ok and post_ok):
+            LOG.warning(
+                "!!! PENALTY CONSISTENCY VALIDATION DID NOT PASS (pre=%s post=%s). TRAINING CONTINUES. !!!",
+                pre_ok, post_ok
+            )
 
         self.tracker.flush()
 
