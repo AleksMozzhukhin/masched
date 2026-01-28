@@ -17,6 +17,11 @@ class PhiCalculator:
     _episodes_penalties: list[tuple[float, list[float]]] = list()
     _horizons_phi_values: list[float] = list()
     _horizons_penalties: list[float] = list()  # in case if we would need to plot something related to penalties
+    _train_phi_points: list[tuple[int, float]] = list()
+    _train_pen_points: list[tuple[int, float]] = list()
+    _val_phi_points: list[tuple[int, float]] = list()
+    _val_pen_points: list[tuple[int, float]] = list()
+    _last_plot_episode: int = -1
     _plot_number = 0
     _plot_folder = './'
     _plot_period = 500
@@ -37,6 +42,16 @@ class PhiCalculator:
         """
         cls._episodes_phi_values.append((phi_val, copy.deepcopy(phi_hist)))
         cls._episodes_penalties.append((pen_val, copy.deepcopy(pen_hist)))
+
+    @classmethod
+    def add_train_point(cls, episode_index: int, phi_val: float, pen_val: float) -> None:
+        cls._train_phi_points.append((int(episode_index), float(phi_val)))
+        cls._train_pen_points.append((int(episode_index), float(pen_val)))
+
+    @classmethod
+    def add_validation_point(cls, episode_index: int, phi_val: float, pen_val: float) -> None:
+        cls._val_phi_points.append((int(episode_index), float(phi_val)))
+        cls._val_pen_points.append((int(episode_index), float(pen_val)))
 
     @classmethod
     def init_from_config(cls):
@@ -70,6 +85,10 @@ class PhiCalculator:
         cls._plot_folder = path
 
     @classmethod
+    def set_plot_period(cls, plot_period: int) -> None:
+        cls._plot_period = int(plot_period) if plot_period is not None else 0
+
+    @classmethod
     def end_episode(cls) -> None:
         try:
             episode_phi_value = cls._horizons_phi_values.pop()
@@ -87,6 +106,11 @@ class PhiCalculator:
         cls._horizons_phi_values.clear()
         cls._episodes_penalties.clear()
         cls._horizons_penalties.clear()
+        cls._train_phi_points.clear()
+        cls._train_pen_points.clear()
+        cls._val_phi_points.clear()
+        cls._val_pen_points.clear()
+        cls._last_plot_episode = -1
         cls._plot_number = 0
 
     @classmethod
@@ -242,12 +266,62 @@ class PhiCalculator:
         np_linear = np.linspace(start, end, amount)
         pixel = 1 / plt.rcParams['figure.dpi']
         figure, ax = plt.subplots(figsize=(1200 * pixel, 800 * pixel))
-        ax.plot(np_linear, np_phi_values, label='phi')
+        ax.plot(np_linear, np_phi_values, label='phi', marker='o', markersize=3)
         ax.set_xlabel(x_name)
         ax.set_ylabel('phi value')
         ax.legend()
         plt.savefig(os.path.join(cls._plot_folder, filename))
         plt.close()
+
+    @classmethod
+    def _plot_train_val(cls, train_points: list[tuple[int, float]], val_points: list[tuple[int, float]],
+                        x_name: str, y_name: str, filename: str) -> None:
+        if not train_points and not val_points:
+            return
+        pixel = 1 / plt.rcParams['figure.dpi']
+        figure, ax = plt.subplots(figsize=(1200 * pixel, 800 * pixel))
+        if train_points:
+            train_x, train_y = zip(*train_points)
+            ax.plot(train_x, train_y, label='train', marker='o', markersize=3)
+        if val_points:
+            val_x, val_y = zip(*val_points)
+            ax.plot(val_x, val_y, label='validation', marker='s', markersize=4)
+        ax.set_xlabel(x_name)
+        ax.set_ylabel(y_name)
+        ax.legend()
+        plt.savefig(os.path.join(cls._plot_folder, filename))
+        plt.close()
+
+    @classmethod
+    def plot_train_validation(cls) -> None:
+        """
+        Plot two graphs for the latest interval:
+          - phi (train vs validation)
+          - penalty (train vs validation)
+        """
+        if not cls._train_phi_points and not cls._val_phi_points:
+            return
+
+        # Plot full history to show training dynamics across episodes
+        all_points = cls._train_phi_points + cls._val_phi_points
+        if not all_points:
+            return
+        start_episode = min(p[0] for p in all_points)
+        end_episode = max(p[0] for p in all_points)
+
+        train_phi = list(cls._train_phi_points)
+        val_phi = list(cls._val_phi_points)
+        train_pen = list(cls._train_pen_points)
+        val_pen = list(cls._val_pen_points)
+
+        if train_phi or val_phi:
+            cls._plot_train_val(train_phi, val_phi, 'episode',
+                                'phi value', f'plot_{start_episode}-{end_episode}.png')
+        if train_pen or val_pen:
+            cls._plot_train_val(train_pen, val_pen, 'episode',
+                                'penalty', f'penalty_{start_episode}-{end_episode}.png')
+
+        cls._last_plot_episode = end_episode
 
     @classmethod
     def plot_full(cls, all_iterations: bool) -> None:
@@ -294,6 +368,9 @@ class PhiCalculator:
         :return: None
         """
         plot_period = cls._plot_period
+        if not cls._episodes_phi_values or not cls._episodes_penalties:
+            # Nothing to plot yet.
+            return
         cls._plot_number += 1
         episode_phi_values = [phi for phi, _ in cls._episodes_phi_values]
         episode_penalties = [pen for pen, _ in cls._episodes_penalties]

@@ -10,21 +10,7 @@ from cfn_stand.logger import init_logger
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.controller import ExperimentController
 from cfn_stand.resource_manager import ResourceManager
-
-
-def dynamic_import_function(object_path):
-    module, object, function_name = object_path.rsplit('.', 2)
-    imported_module = importlib.import_module(module)
-    obj_class = getattr(imported_module, object)
-    return getattr(obj_class, function_name)
-
-
-def dynamic_import(object_path: str, **module_kwargs):
-    module, object = object_path.rsplit('.', 1)
-    imported_module = importlib.import_module(module)
-    obj_class = getattr(imported_module, object)
-    return obj_class(**module_kwargs)
-
+from cfn_stand.import_utils import dynamic_import, dynamic_import_function
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -39,14 +25,29 @@ if __name__ == '__main__':
                         help='Run sequential evaluation on full dataset every N episodes. 0 to disable.')
     parser.add_argument('--episodes', type=int, default=0,
                         help='Number of episodes to run')
+    parser.add_argument('--detailed', action='store_true',
+                        help='Detailed mode: force strict_test_period=1 and plot train+validation each episode.')
+    parser.add_argument('--device', type=str, default=None,
+                        choices=['auto', 'cpu', 'cuda', 'mps'],
+                        help='Training device preference: auto/cpu/cuda/mps')
+    parser.add_argument('--num-envs', type=str, default=None,
+                        help='Number of parallel envs. Use "none" to keep config/default.')
     args = parser.parse_args()
 
     Config.load_config(args.experiment_folder)
     config = Config.config()
     # Inject runtime argument into config
     config.mate.strict_test_period = args.strict_test
+    config.mate.detailed_mode = bool(args.detailed)
     if args.episodes >0:
         config.mate.episodes = args.episodes
+    if args.device is not None:
+        config.mate.device_preference = args.device
+    if args.num_envs is not None:
+        if str(args.num_envs).lower() in ('none', 'null', 'default'):
+            config.mate.num_envs = None
+        else:
+            config.mate.num_envs = int(args.num_envs)
 
     folder_name = datetime.now().strftime('%Y-%m-%d,%H-%M-%S')
     result_path = os.path.join(args.experiment_folder, args.name + '_' + folder_name)

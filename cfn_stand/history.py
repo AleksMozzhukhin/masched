@@ -46,6 +46,9 @@ class HistoryTracker:
         self._history = defaultdict(list)
         self._enabled = True
 
+    def set_plot_period(self, plot_period: int):
+        self._plot_period = int(plot_period) if plot_period is not None else 0
+
     def disable(self):
         self._enabled = False
 

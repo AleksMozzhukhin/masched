@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import csv
 import itertools
 import os
@@ -59,8 +61,8 @@ class BaseDomainPPOAgent(object):
                  epsilon_decrease_period=5,
                  epsilon_decrease_value=0,
                  hg_use_greedy=False,
-                 batch_size=256,  # было 25
-                 partial_history_size=2048,  # было 0
+                 batch_size=256,  # was 25
+                 partial_history_size=2048,  # was 0
                  device_preference='cpu',
                  num_envs=None,
                  ):
@@ -69,9 +71,9 @@ class BaseDomainPPOAgent(object):
 
         if self.num_envs < 1:
             raise ValueError(f"num_envs must be >= 1, got {self.num_envs}")
-
-        # Если num_envs=1, можно было бы не создавать SubprocVecEnv, но для унификации кода оставим.
-        # Оверхед на 1 процесс минимален по сравнению с вычислениями внутри среды.
+        print(num_envs)
+        # If num_envs=1, we could skip SubprocVecEnv, but keep it for code uniformity.
+        # Single-process overhead is small compared to env computation.
 
         def make_silent_env(env_orig):
             new_env = copy.deepcopy(env_orig)
@@ -81,26 +83,28 @@ class BaseDomainPPOAgent(object):
                 new_env.logging_enabled = False
             return new_env
 
+        vec_init_start = time.perf_counter()
         self.vec_env = CustomSubprocVecEnv([lambda: make_silent_env(env) for _ in range(self.num_envs)])
-        print(f"Start time{time.time()}")
+        self.vec_env_init_seconds = time.perf_counter() - vec_init_start
+        LOG.info("VEC_ENV_INIT_SEC=%.6f", float(self.vec_env_init_seconds))
         self.number_of_domains = self.env.number_of_domains()
         self.message_iterations = message_iterations
         self._get_actor_critic_functions()
 
-        # 1. Определяем лучшее устройство для ОБУЧЕНИЯ (GPU/MPS/CPU) один раз
+        # 1. Choose the best training device (GPU/MPS/CPU) once
         self.train_device = self._select_device(device_preference)
         LOG.info(f"Training device selected: {self.train_device}")
 
-        # 2. Инициализируем текущее устройство как CPU (модели создаются там)
+        # 2. Initialize current device as CPU (models are created there)
         self.device = torch.device('cpu')
 
-        # 3. Переносим модели на устройство обучения для начала (инициализация весов и т.д.)
+        # 3. Move models to the training device at start (weight init, etc.)
         self._move_models_to(self.train_device)
 
-        # В TensorFlow здесь использовался tf.keras.optimizers.Adam.
-        # В PyTorch используем torch.optim.Adam.
-        # Все акторы/критики (гиперграф + по доменам) оптимизируются одним оптимизатором,
-        # как и раньше: один оптимизатор на все trainable_variables.
+        # TensorFlow used tf.keras.optimizers.Adam here.
+        # PyTorch uses torch.optim.Adam.
+        # All actors/critics (hypergraph + per-domain) are optimized with one optimizer,
+        # as before: one optimizer for all trainable_variables.
         if optimizer is None:
             params = []
             params += list(self.hg_actor.parameters())
@@ -169,7 +173,15 @@ class BaseDomainPPOAgent(object):
         self.clip_param = clip_param
 
         # Load strict test period from config
-        self.strict_test_period = Config.config().mate.strict_test_period
+        cfg_mate = Config.config().mate
+        self.detailed_mode = bool(getattr(cfg_mate, "detailed_mode", False))
+        self.strict_test_period = int(getattr(cfg_mate, "strict_test_period", 0) or 0)
+        if self.detailed_mode:
+            # Detailed mode forces strict evaluation each episode (ignore flag)
+            self.strict_test_period = 1
+
+        # Keep plot_period from config; batching handled by HistoryTracker.
+        self.tracker.set_plot_period(self.plot_period)
 
         self.set_experiment_identifier(False)
 
@@ -178,18 +190,18 @@ class BaseDomainPPOAgent(object):
 
     def _move_models_to(self, target_device_input):
         """
-        Перемещает все модели агента на указанное устройство.
+        Moves all agent models to the specified device.
         """
         target_device = torch.device(target_device_input)
         self.device = target_device
 
-        # 1. Переносим гиперграфовые модели (если они есть)
+        # 1. Move hypergraph models (if any)
         if hasattr(self, 'hg_actor') and self.hg_actor:
             self.hg_actor.to(target_device)
         if hasattr(self, 'hg_critic') and self.hg_critic:
             self.hg_critic.to(target_device)
 
-        # 2. Переносим доменные модели
+        # 2. Move domain models
         if hasattr(self, 'domain_actors') and self.domain_actors:
             for actor in self.domain_actors.values():
                 actor.to(target_device)
@@ -197,9 +209,9 @@ class BaseDomainPPOAgent(object):
             for critic in self.domain_critics.values():
                 critic.to(target_device)
 
-            # --- ПЕРЕНОС СОСТОЯНИЯ ОПТИМИЗАТОРА ---
-            # Если оптимизатор уже создан, переносим его внутренние буферы (momentum, variance)
-            # на целевое устройство, иначе обучение сломается.
+            # --- OPTIMIZER STATE TRANSFER ---
+            # If the optimizer already exists, move its internal buffers (momentum, variance)
+            # to the target device, otherwise training will break.
         if hasattr(self, 'optimizer') and self.optimizer:
             for state in self.optimizer.state.values():
                 for k, v in state.items():
@@ -207,10 +219,10 @@ class BaseDomainPPOAgent(object):
                         state[k] = v.to(target_device)
 
     def _select_device(self, preference):
-        """Выбирает и возвращает torch.device для обучения."""
+        """Selects and returns a torch.device for training."""
         pref = (preference or 'auto').lower()
 
-        # 1. Явный запрос
+        # 1. Explicit request
         if pref == 'cuda':
             if torch.cuda.is_available():
                 return torch.device("cuda")
@@ -222,7 +234,7 @@ class BaseDomainPPOAgent(object):
         elif pref == 'cpu':
             return torch.device("cpu")
 
-        # 2. Автоматический выбор
+        # 2. Automatic selection
         if torch.cuda.is_available():
             return torch.device("cuda")
         if self._mps_is_available():
@@ -313,7 +325,7 @@ class BaseDomainPPOAgent(object):
                 end = start + self.batch_size
                 minibatch_ind = inds[start:end]
 
-                # Переносим минибатч на GPU один раз
+                # Move the minibatch to GPU once
                 states_batch = self._batch_to_device(states[minibatch_ind], torch.float32)
                 actions_batch = self._batch_to_device(actions[minibatch_ind], torch.int64)
                 returns_batch = self._batch_to_device(returns[minibatch_ind], torch.float32)
@@ -362,175 +374,275 @@ class BaseDomainPPOAgent(object):
                 d_states, d_actions, d_returns, d_advantages, d_log_probs
             )
 
-    def evaluate_on_env(self, env):
+    def evaluate_on_env(self, env, *, eps: float = 0.0, device: str | None = None):
         """
-        Runs one episode on the specific environment instance (env) using current policy.
-        This populates the ResourceManager associated with this env.
-        Returns metrics tuple similarly to get_episode_metrics.
+        Strict evaluation on a single environment.
+        - eps=0.0 => deterministic (no epsilon-greedy)
+        - device defaults to the current one (to avoid extra transfers),
+          but you can pass "cpu" if needed.
+        Returns dict from env.get_episode_metrics() (phi computed as in plotter.py).
         """
-        env.reset()
-        # Ensure models are in eval mode and on CPU for sequential simulation
-        self._move_models_to('cpu')
+        prev_eps = self.eps
+        prev_device = getattr(self, "device", "cpu")
+        prev_logging = getattr(env, "logging_enabled", None)
+        prev_env_tracker_enabled = None
+        prev_fail_tracker_enabled = None
 
-        # Logic adapted from run_episode/vec_env for a single environment
-        # We assume env.current_tasks are already set
+        if device is None:
+            device = prev_device
 
-        # Initial task
-        task = env.get_next_task()
+        # Switch to strict mode
+        self.eps = float(eps)
 
-        while task:
-            # 1. Domain Phase
-            chosen_nodes = {}
-            max_fractions = {}
-            available_bw = {}
+        # Disable env logging (JSON is written manually from strict metrics)
+        if prev_logging is not None:
+            env.logging_enabled = False
+        if hasattr(env, "tracker") and hasattr(env.tracker, "_enabled"):
+            prev_env_tracker_enabled = env.tracker._enabled
+            env.tracker._enabled = False
+        if hasattr(env, "_resource_manager") and hasattr(env._resource_manager, "fail_tracker"):
+            ft = env._resource_manager.fail_tracker
+            if hasattr(ft, "_enabled"):
+                prev_fail_tracker_enabled = ft._enabled
+                ft._enabled = False
 
-            for domain_id in env.domain_ids:
-                d_state = env.get_domain_state(task, domain_id)
-                # Inference
-                d_action, _, _, d_logits = self.act(self.domain_actors[domain_id], d_state)
+        # Important: do not leave models on a different device after evaluate
+        self._move_models_to(device)
+        self.device = device
 
-                # Selection logic (using numpy version inside env)
-                logits_np = d_logits.detach().cpu().numpy()
-                chosen_node, _, max_frac, avail_b = env.select_valid_node(
-                    task, logits_np, domain_id, self.eps
-                )
+        try:
+            env.reset()
+            task = env.get_next_task()
 
-                chosen_nodes[domain_id] = chosen_node
-                max_fractions[domain_id] = max_frac if max_frac is not None else 0.0
-                available_bw[domain_id] = avail_b if avail_b is not None else 0.0
+            while task:
+                chosen_nodes = {}
+                max_fractions = {}
+                available_bw = {}
 
-            # 2. Hypergraph Phase
-            hg_state = env.get_hg_state(task, chosen_nodes, max_fractions)
-            hg_action, _, _, hg_logits = self.act(self.hg_actor, hg_state)
+                for domain_id in env.domain_ids:
+                    d_state = env.get_domain_state(task, domain_id)
+                    _, _, _, d_logits = self.act(self.domain_actors[domain_id], d_state)
 
-            # 3. Step Phase
-            action_idx = hg_action.item()
+                    logits_np = d_logits.detach().cpu().numpy()
+                    chosen_node, _, max_frac, avail_b = env.select_valid_node(
+                        task, logits_np, domain_id, self.eps  # self.eps is already = eps
+                    )
 
-            if not task.splittable:
-                reward, next_task = env.step(action_idx, chosen_nodes, task, last=False)
-            else:
-                # Splitting logic
-                raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_logits])
-                exps = np.exp(raw_p - np.max(raw_p))
-                probs = exps / np.sum(exps)
+                    chosen_nodes[domain_id] = chosen_node
+                    max_fractions[domain_id] = float(max_frac) if max_frac is not None else 0.0
+                    available_bw[domain_id] = float(avail_b) if avail_b is not None else 0.0
 
-                fracs = env.weights_to_fractions(probs, max_fractions)
-                actions_to_split = list(range(len(env.domain_ids)))
+                hg_state = env.get_hg_state(task, chosen_nodes, max_fractions)
+                hg_action, _, _, hg_logits = self.act(self.hg_actor, hg_state)
 
-                # Align available_bw order
-                avail_bw_list = [available_bw[d] for d in env.domain_ids]
+                action_idx = int(hg_action.item())
 
-                reward, next_task = env.step_split(
-                    actions_to_split, chosen_nodes, task, fracs,
-                    available_bandwidths=available_bw, last=False
-                )
+                if not task.splittable:
+                    _, next_task = env.step(action_idx, chosen_nodes, task, last=False)
+                else:
+                    raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_logits], dtype=np.float64)
+                    exps = np.exp(raw_p - np.max(raw_p))
+                    probs = exps / np.sum(exps)
 
-            task = next_task
+                    fracs = env.weights_to_fractions(probs, max_fractions)
+                    actions_to_split = list(range(len(env.domain_ids)))
 
-        metrics = env.get_episode_metrics()
-        env.end_episode()
-        return metrics
+                    _, next_task = env.step_split(
+                        actions_to_split, chosen_nodes, task, fracs,
+                        available_bandwidths=available_bw, last=False
+                    )
 
+                task = next_task
+
+            metrics = env.get_episode_metrics()
+            return metrics
+
+        finally:
+            # Always clear this env history
+            env.end_episode()
+
+            # Restore agent parameters
+            self.eps = prev_eps
+            self._move_models_to(prev_device)
+            self.device = prev_device
+            if prev_logging is not None:
+                env.logging_enabled = prev_logging
+            if prev_env_tracker_enabled is not None and hasattr(env, "tracker"):
+                env.tracker._enabled = prev_env_tracker_enabled
+            if prev_fail_tracker_enabled is not None and hasattr(env, "_resource_manager"):
+                ft = env._resource_manager.fail_tracker
+                ft._enabled = prev_fail_tracker_enabled
 
     def train_and_evaluate(self):
+        if self.plot_period and self.plot_period > 0:
+            PhiCalculator.set_plot_period(self.plot_period)
         is_accelerator = self.train_device.type != 'cpu'
 
         for training_episode in range(self.eval_period):
-            LOG.info(f"Episode {training_episode}...")
-            simulation_start_time = time.time()
-            # 1. ROLLOUT -> CPU
-            self._move_models_to('cpu')
+            LOG.info(f"Train Episode {training_episode}/{self.eval_period}")
 
-            # Запускаем симуляцию
-            states, domain_ids, actions, rewards, log_probs, values, last_value, domain_history = self.run_episode()
-            simulation_end_time = time.time()
-
-            # 2. UPDATE -> Accelerator (GPU/MPS), если он выбран
             if is_accelerator:
                 self._move_models_to(self.train_device)
 
-            # Запускаем обновление весов
-            if self.partial_history_size > 0:
-                self.run_update_partial(rewards, values, last_value, states, actions, log_probs, domain_history)
-            else:
-                self.run_update_full(rewards, values, last_value, states, actions, log_probs, domain_history)
-            update_time = time.time()
+            # ====== rollout (parallel) + PPO update ======
+            env_buffers = self.run_episode()
+            env_buffers = [b for b in env_buffers if b is not None]
+            if not env_buffers:
+                continue
 
-            LOG.info(
-                f"TIME for ep.: collect_data={simulation_end_time - simulation_start_time:.2f}, update_weights={update_time - simulation_end_time:.2f}")
+            # HG aggregate
+            hg_states = np.concatenate([b['hg']['states'][:b['ptr']] for b in env_buffers], axis=0)
+            hg_actions = np.concatenate([b['hg']['actions'][:b['ptr']] for b in env_buffers], axis=0)
+            hg_log_probs = np.concatenate([b['hg']['log_probs'][:b['ptr']] for b in env_buffers], axis=0)
+            hg_adv = np.concatenate([b['hg']['advantages'][:b['ptr']] for b in env_buffers], axis=0)
+            hg_returns = np.concatenate([b['hg']['returns'][:b['ptr']] for b in env_buffers], axis=0)
 
-            # --- LOGGING & VALIDATION LOGIC ---
+            actor_losses_hg, critic_losses_hg, losses_hg = self.run_update(
+                self.hg_actor, self.hg_critic,
+                hg_states, hg_actions, hg_returns, hg_adv, hg_log_probs
+            )
+            actor_loss_hg = float(np.mean(actor_losses_hg)) if actor_losses_hg else 0.0
+            critic_loss_hg = float(np.mean(critic_losses_hg)) if critic_losses_hg else 0.0
+            loss_hg = float(np.mean(losses_hg)) if losses_hg else 0.0
 
-            # Check if we need to run Strict Test (Sequential on full dataset)
-            do_strict_test = (self.strict_test_period > 0) and ((training_episode + 1) % self.strict_test_period == 0)
+            # Domain updates
+            actor_losses_dom = {}
+            critic_losses_dom = {}
+            for domain_id in self.env.domain_ids:
+                d_states = np.concatenate([b['domains'][domain_id]['states'][:b['ptr']] for b in env_buffers], axis=0)
+                d_actions = np.concatenate([b['domains'][domain_id]['actions'][:b['ptr']] for b in env_buffers], axis=0)
+                d_log_probs = np.concatenate([b['domains'][domain_id]['log_probs'][:b['ptr']] for b in env_buffers], axis=0)
+                d_adv = np.concatenate([b['domains'][domain_id]['advantages'][:b['ptr']] for b in env_buffers], axis=0)
+                d_returns = np.concatenate([b['domains'][domain_id]['returns'][:b['ptr']] for b in env_buffers], axis=0)
 
-            if do_strict_test:
+                a_losses, c_losses, _ = self.run_update(
+                    self.domain_actors[domain_id], self.domain_critics[domain_id],
+                    d_states, d_actions, d_returns, d_adv, d_log_probs
+                )
+
+                actor_losses_dom[domain_id] = float(np.mean(a_losses)) if a_losses else 0.0
+                critic_losses_dom[domain_id] = float(np.mean(c_losses)) if c_losses else 0.0
+
+            # ====== train metrics (by workers) - write under train_* ======
+            metrics_list = self.vec_env.call_all('get_episode_metrics')
+            metrics_list = [m for m in metrics_list if m is not None]
+            self.vec_env.call_all('end_episode')
+
+            def _avg_hist(hists):
+                hists = [h for h in hists if isinstance(h, list) and len(h) > 0]
+                if not hists:
+                    return []
+                min_len = min(len(h) for h in hists)
+                arr = np.array([h[:min_len] for h in hists], dtype=np.float64)
+                return np.mean(arr, axis=0).tolist()
+
+            def _sum_rewards(m):
+                rewards = m.get('rewards', [])
+                if isinstance(rewards, list):
+                    return float(np.sum(rewards))
+                return float(rewards or 0.0)
+
+            def _sum_failures(m):
+                failures = m.get('failures_deadline_mem_transfer', [0, 0, 0])
+                if isinstance(failures, (list, tuple, np.ndarray)):
+                    return int(np.sum(failures))
+                return int(failures or 0)
+
+            if metrics_list:
+                train_phi = float(np.mean([float(m.get('phi', 0.0)) for m in metrics_list]))
+
+                pen_terms = []
+                for m in metrics_list:
+                    ph = m.get('penalties', [])
+                    if isinstance(ph, list) and ph:
+                        pen_terms.append(float(ph[-1]))
+                avg_pen = float(np.mean(pen_terms)) if pen_terms else 0.0
+
+                # Training point: average over all workers for this episode
+                PhiCalculator.add_train_point(training_episode, train_phi, avg_pen)
+
+            # ====== STRICT TEST (correctness evaluation) ======
+            strict_enabled = self.strict_test_period > 0
+            did_strict_test = strict_enabled and (training_episode % self.strict_test_period == 0)
+            strict_metrics = None
+            if did_strict_test:
+                saved_eps = self.eps
+                self.eps = 0.0
+                strict_metrics = self.evaluate_on_env(self.env)
+                self.eps = saved_eps
+
+            # Write "correctness" series ONLY on strict episodes
+            logged_strict = False
+            if strict_metrics is not None:
+                strict_phi = float(strict_metrics.get('phi', 0.0))
+                strict_reward = _sum_rewards(strict_metrics)
+                strict_tasks_placed = int(strict_metrics.get('tasks_placed', 0))
+                strict_failures = strict_metrics.get('failures_deadline_mem_transfer', [0, 0, 0])
+                strict_failures_sum = int(np.sum(strict_failures)) if isinstance(
+                    strict_failures, (list, tuple, np.ndarray)
+                ) else int(strict_failures or 0)
+
+                # IMPORTANT: phi_values are strict-only
+                strict_phi_hist = strict_metrics.get('phi_history', [])
+                if not strict_phi_hist:
+                    strict_phi_hist = [strict_phi]
+                self.tracker.add_value('phi_values', strict_phi_hist)
+                self.tracker.add_value('average_reward', strict_reward)
+                self.tracker.add_value('tasks_placed', strict_tasks_placed)
+                self.tracker.add_value('failures', strict_failures_sum)
+                self.tracker.add_value('failures_deadline_mem_transfer', strict_failures)
+                self.tracker.add_value('phi_load_cpu', strict_metrics.get('phi_load_cpu', []))
+                self.tracker.add_value('phi_load_memory', strict_metrics.get('phi_load_memory', []))
+                self.tracker.add_value('phi_deviation_cpu', strict_metrics.get('phi_deviation_cpu', []))
+                self.tracker.add_value('phi_deviation_memory', strict_metrics.get('phi_deviation_memory', []))
+
+                strict_pen_hist = strict_metrics.get('penalties', [])
+                if strict_pen_hist:
+                    self.tracker.add_value('penalties', strict_pen_hist)
+
+                # for plot.py / PhiCalculator - strict-only as well
+                strict_pen = float(strict_pen_hist[-1]) if isinstance(
+                    strict_pen_hist, list
+                ) and strict_pen_hist else 0.0
+                PhiCalculator.add_external_episode_data(
+                    strict_phi,
+                    strict_phi_hist,
+                    strict_pen,
+                    strict_pen_hist,
+                )
+                PhiCalculator.add_validation_point(training_episode, strict_phi, strict_pen)
+                logged_strict = True
                 LOG.info(
-                    f"Strict testing enabled (every {self.strict_test_period} ep). Running sequential evaluation...")
-                avg_phi, sample_phi_hist, avg_pen, sample_pen_hist, avg_phi_vec = self.evaluate_on_env(self.env)
+                    "STRICT_TEST episode=%d phi=%.6f penalty=%.6f tasks_placed=%d failures=%s",
+                    training_episode, strict_phi, strict_pen, strict_tasks_placed, strict_failures
+                )
 
-                LOG.info(
-                    f"STRICT RESULT - Phi: {avg_phi:.4f} (cpu={avg_phi_vec[0]:.4f}, mem={avg_phi_vec[1]:.4f}) | Pen: {avg_pen:.4f}")
+            if logged_strict:
+                self.tracker.end_iteration()
 
-                # Add to PhiCalculator (draws plots .png)
-                PhiCalculator.add_external_episode_data(avg_phi, sample_phi_hist, avg_pen, sample_pen_hist)
-                # Add to HistoryTracker (saves .json)
-                self.tracker.add_value('phi_values', sample_phi_hist)
-                self.tracker.add_value('penalties', sample_pen_hist)
-            else:
-                # Use averaged metrics from vectorized environments
-                metrics_list = self.vec_env.call_all('get_episode_metrics')
-
-                # Теперь безопасно очищаем память воркеров. Файлы они писать не будут.
-                self.vec_env.call_all('end_episode')
-
-                # 1. Average Scalar values (Final Phi/Pen)
-                avg_phi = np.mean([m[0] for m in metrics_list])
-                avg_pen = np.mean([m[2] for m in metrics_list])
-
-                # 2. Average Histories (Element-wise mean of lists)
-                # This creates a smooth "average trajectory" for the JSON/Plots.
-                all_phi_hists = [m[1] for m in metrics_list]
-                # axis=0 averages across environments for each time step
-                # We use min length to avoid mismatch if envs drifted slightly
-                min_len = min(len(h) for h in all_phi_hists)
-                truncated_phi_hists = [h[:min_len] for h in all_phi_hists]
-                avg_phi_hist = np.mean(truncated_phi_hists, axis=0).tolist()
-
-                all_pen_hists = [m[3] for m in metrics_list]
-                min_len_pen = min(len(h) for h in all_pen_hists)
-                truncated_pen_hists = [h[:min_len_pen] for h in all_pen_hists]
-                avg_pen_hist = np.mean(truncated_pen_hists, axis=0).tolist()
-
-                LOG.info(f"Mean Phi (parallel): {avg_phi:.4f} | Mean Pen: {avg_pen:.4f}")
-
-                # Add to PhiCalculator (draws plots .png)
-                PhiCalculator.add_external_episode_data(avg_phi, avg_phi_hist, avg_pen, avg_pen_hist)
-                # Add to HistoryTracker (saves .json)
-                self.tracker.add_value('phi_values', avg_phi_hist)
-                self.tracker.add_value('penalties', avg_pen_hist)
-
-            if training_episode == self.eval_period - 1:
-                if self.save_checkpoints:
-                    # TODO save domain models too
-                    self.hg_actor._set_inputs(states[0])
-                    self.hg_critic._set_inputs(states[0])
-                    self.save_model(self.checkpoint_dir)
-
-            # Save JSONs via Agent's tracker
-            self.tracker.end_iteration()
-
-            # Update Plots via PhiCalculator
-            PhiCalculator.end_episode()
-
-            if (training_episode + 1) % self.plot_period == 0:
-                PhiCalculator.plot_result()
+            # Plot on plot_period boundaries (skip episode 0).
+            should_plot = (
+                self.plot_period > 0
+                and (training_episode + 1) % self.plot_period == 0
+                and training_episode > 0
+            )
+            if should_plot:
+                PhiCalculator.plot_train_validation()
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
-                self.eps -= self.epsilon_decrease_value
+                self.eps = max(0, self.eps - self.epsilon_decrease_value)
 
-        # Force save any remaining data in tracker even if plot_period not reached
+            if training_episode == self.eval_period - 1 and self.save_checkpoints:
+                # take sample_state safely
+                sample_task = (self.env.current_tasks[0] if self.env.current_tasks else None)
+                if sample_task is not None:
+                    sample_state = self.env.get_hg_state(sample_task, {}, {})
+                    self.hg_actor.set_input_shape(sample_state.shape)
+                    self.hg_critic.set_input_shape(sample_state.shape)
+                self.save_model(self.checkpoint_dir)
+
         self.tracker.flush()
+
 
     def compute_actor_loss(self, new_log_probs, old_log_probs, advantages):
         ratio = torch.exp(new_log_probs - old_log_probs)
@@ -540,7 +652,7 @@ class BaseDomainPPOAgent(object):
         return actor_loss
 
     def get_new_log_prob_and_entropy(self, actor, state, action):
-        # режим обучения: включаем dropout
+        # training mode: enable dropout
         actor.train()
         if not isinstance(state, torch.Tensor):
             state_t = torch.as_tensor(state, dtype=torch.float32, device=self.device)
@@ -556,7 +668,7 @@ class BaseDomainPPOAgent(object):
         return log_prob, entropy
 
     def compute_losses_and_grads(self, actor, critic, states, actions, returns, advantages, old_log_probs):
-        # Мягкое приведение к тензорам на нужном device
+        # Soft cast to tensors on the target device
         if not isinstance(states, torch.Tensor):
             states = torch.as_tensor(states, dtype=torch.float32, device=self.device)
         if not isinstance(actions, torch.Tensor):
@@ -596,26 +708,40 @@ class BaseDomainPPOAgent(object):
         self.optimizer.step()
 
     def act(self, actor, state):
-        # inference mode: Dropout выключен
+        """
+        Works correctly for state.shape == (D,) and for state.shape == (B, D).
+        Epsilon-greedy is applied independently for each batch element.
+        """
         actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
+            state_t = state_t.to(device=self.device, dtype=torch.float32)
+
+            squeeze_out = False
+            if state_t.ndim == 1:
+                state_t = state_t.unsqueeze(0)
+                squeeze_out = True
 
             logits = actor(state_t)
             logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
 
             dist = Categorical(logits=logits)
-            probabilities = [dist.probs[x] for x in range(len(logits))]
 
-            if random.uniform(0, 1) > self.eps:
-                action = torch.argmax(logits).to(torch.int64)
-            else:
-                action = dist.sample().to(torch.int64)
+            # per-sample epsilon-greedy
+            batch = logits.shape[0]
+            greedy_actions = torch.argmax(logits, dim=-1).to(torch.int64)
+            sample_actions = dist.sample().to(torch.int64)
 
-            log_prob = dist.log_prob(action)
+            explore_mask = (torch.rand(batch, device=logits.device) <= float(self.eps))
+            actions = torch.where(explore_mask, sample_actions, greedy_actions)
 
-        return action, log_prob, probabilities, logits
+            log_probs = dist.log_prob(actions)
+            probs = dist.probs  # (B, A)
+
+            if squeeze_out:
+                return actions[0], log_probs[0], probs[0], logits[0]
+            return actions, log_probs, probs, logits
+
 
     def run_critic(self, critic, state):
         critic.eval()
@@ -630,7 +756,7 @@ class BaseDomainPPOAgent(object):
         torch.save(self.hg_critic.state_dict(), checkpoint_dir + '/critic.pt')
 
     def load_model(self, actor_model, critic_model):
-        # В новой версии ожидаем state_dict (PyTorch)
+        # In the new version we expect a state_dict (PyTorch)
         if isinstance(actor_model, dict):
             self.hg_actor.load_state_dict(actor_model)
         if isinstance(critic_model, dict):
@@ -704,17 +830,17 @@ class BaseDomainPPOAgent(object):
 
     def _batch_to_device(self, x, dtype):
         """
-        Безопасно и быстро переносит батч в self.device.
-        Поддерживает CUDA pinned memory и MPS.
+        Safely and quickly moves a batch to self.device.
+        Supports CUDA pinned memory and MPS.
         """
         target_dev = torch.device(self.device)
 
         if isinstance(x, torch.Tensor):
-            # Если тензор уже на нужном устройстве - просто кастим тип
+            # If tensor is already on target device, just cast dtype
             if x.device == target_dev:
                 return x.to(dtype=dtype)
 
-            # Логика переноса
+            # Transfer logic
             if target_dev.type == 'cuda':
                 if x.device.type == 'cpu':
                     return x.pin_memory().to(target_dev, dtype=dtype, non_blocking=True)
@@ -725,7 +851,7 @@ class BaseDomainPPOAgent(object):
             else:
                 return x.to(target_dev, dtype=dtype)
         else:
-            # Если это список или numpy array
+            # If this is a list or numpy array
             t = torch.as_tensor(x)
             if target_dev.type == 'cuda':
                 return t.pin_memory().to(target_dev, dtype=dtype, non_blocking=True)
@@ -766,9 +892,9 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         while task:
             # choosing domain
             action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            # В оригинале log_prob приходит из TF. В версии на torch гарантируем эквивалент:
-            # пересчёт log_prob по (logits, action) — это не функциональное изменение,
-            # а точная замена backend-а.
+            # Originally log_prob comes from TF. In the torch version we keep it equivalent:
+            # recomputing log_prob from (logits, action) is not a functional change,
+            # but a direct backend substitution.
             if log_prob is None:
                 dist = Categorical(logits=logits)
                 log_prob = dist.log_prob(action)
@@ -794,8 +920,8 @@ class GNNPPOAgent(BaseDomainPPOAgent):
                 d_log_prob = d_dist.log_prob(d_action)
 
             d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            # В исходнике здесь используется именно переменная `action` (а не d_action);
-            # оставляем как есть, чтобы не менять поведение.
+            # The original uses the variable `action` here (not d_action);
+            # keep it as is to avoid behavior changes.
             action_numpy = action.detach().cpu().numpy()  # chosen node index
             hg_state, task, d_reward = self.env.step_domain(
                 domain_id, action_numpy, task, last=(horizon_number == n_tasks - 1)
@@ -847,7 +973,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return states, actions, rewards, log_probs, values, probabilities
 
     def _get_actor_critic_functions(self):
-        # Гиперграфовые (междоменные) политики и критики
+        # Hypergraph (cross-domain) policies and critics
         self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
         self.hg_actor.build()
         self.domain_actors = {}
@@ -866,9 +992,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
     def _check_domain_candidates(self, task, action, log_prob, logits_t, chosen_nodes):
         """
-        logits_t: torch.Tensor на self.device, форма [n_domains]
+        logits_t: torch.Tensor on self.device, shape [n_domains]
         """
-        # рабочая копия для маскирования (без градиентов)
+        # working copy for masking (no gradients)
         logits_work = logits_t.detach().clone()
 
         new_action = action
@@ -888,8 +1014,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
     def _check_node_candidates(self, task, action, log_prob, logits_t, domain_id):
         """
-        logits_t: torch.Tensor на self.device, форма [n_nodes_in_domain]
-        Возвращает: (new_action, new_log_prob, max_frac, avail_bw)
+        logits_t: torch.Tensor on self.device, shape [n_nodes_in_domain]
+        Returns: (new_action, new_log_prob, max_frac, avail_bw)
         """
         logits_work = logits_t.detach().clone()
 
@@ -943,7 +1069,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return new_action, new_log_prob, max_frac, avail_bw
 
     def run_episode(self):
-        # 1. Сброс сред и распределение задач
+        # 1. Reset envs and distribute tasks
         self.vec_env.call_all('reset')
 
         all_tasks = self.env.current_tasks
@@ -951,17 +1077,18 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         if n_total_tasks == 0:
             return []
 
-        chunk_size = int(np.ceil(n_total_tasks / self.num_envs))
-        tasks_chunks = [all_tasks[i * chunk_size: min((i + 1) * chunk_size, n_total_tasks)]
-                        for i in range(self.num_envs)]
+        # IMPORTANT: each worker gets the FULL task list.
+        # This keeps the original formulation (global competition/penalties/transfer),
+        # while parallelism yields more on-policy data and batched GPU inference.
+        tasks_per_env = [all_tasks for _ in range(self.num_envs)]
 
-        self.vec_env.call('set_current_tasks', [[t] for t in tasks_chunks])
+        self.vec_env.call('set_current_tasks', [[t] for t in tasks_per_env])
         current_tasks = self.vec_env.call_all('get_next_task')
 
-        # 2. Инициализация буферов истории
+        # 2. Initialize history buffers
         env_buffers = []
         for i in range(self.num_envs):
-            n_env_tasks = len(tasks_chunks[i])
+            n_env_tasks = len(all_tasks)
             if n_env_tasks == 0:
                 env_buffers.append(None)
                 continue
@@ -989,29 +1116,29 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         active_envs = [t is not None for t in current_tasks]
 
-        # 3. Основной цикл симуляции
+        # 3. Main simulation loop
         while any(active_envs):
             active_idx = [i for i, active in enumerate(active_envs) if active]
-            # Безопасная заглушка для неактивных сред
+            # Safe placeholder for inactive envs
             safe_task_idx = active_idx[0]
 
             chosen_nodes_per_env = [{} for _ in range(self.num_envs)]
             max_fractions_per_env = [{} for _ in range(self.num_envs)]
             available_bw_per_env = [{} for _ in range(self.num_envs)]
 
-            # --- Фаза Доменов ---
+            # --- Domain phase ---
             for domain_id in self.env.domain_ids:
-                # Получение состояний
+                # Get states
                 args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx], domain_id)
                              for i in range(self.num_envs)]
                 d_states_all = self.vec_env.call('get_domain_state', args_list)
                 active_d_states = np.array([d_states_all[i] for i in active_idx])
 
-                # Инференс (GPU)
+                # Inference (GPU)
                 d_actions, d_log_probs, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
                 d_values = self.run_critic(self.domain_critics[domain_id], active_d_states)
 
-                # Выбор валидного узла (параллельно в воркерах)
+                # Select a valid node (parallel in workers)
                 sel_args = []
                 for idx_in_batch, env_i in enumerate(active_idx):
                     sel_args.append((
@@ -1025,7 +1152,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                                  for i in range(self.num_envs)]
                 selection_results = self.vec_env.call('select_valid_node', safe_sel_args)
 
-                # Запись результатов
+                # Record results
                 for idx_in_batch, env_i in enumerate(active_idx):
                     res = selection_results[env_i]
                     chosen_node, chosen_lp, max_frac, avail_bw = res
@@ -1042,7 +1169,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     db['values'][ptr] = d_values[idx_in_batch].detach().cpu().item()
                     db['probs'].append(d_raw_probs[idx_in_batch])
 
-            # --- Фаза Гиперграфа ---
+            # --- Hypergraph phase ---
             hg_args_list = []
             for i in range(self.num_envs):
                 if active_envs[i]:
@@ -1054,11 +1181,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_states_all = self.vec_env.call('get_hg_state', hg_args_list)
             active_hg_states = np.array([hg_states_all[i] for i in active_idx])
 
-            # Инференс HG (GPU)
+            # HG inference (GPU)
             hg_actions, hg_log_probs, hg_raw_probs, hg_logits = self.act(self.hg_actor, active_hg_states)
             hg_values = self.run_critic(self.hg_critic, active_hg_states)
 
-            # --- Фаза Шага (Step) ---
+            # --- Step phase ---
             for i in range(self.num_envs):
                 if active_envs[i]:
                     idx_in_batch = active_idx.index(i)
@@ -1071,7 +1198,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     else:
                         fname = 'step_split'
                         raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_raw_probs[idx_in_batch]])
-                        # Конвертация весов локально, т.к. знаем домены
+                        # Convert weights locally since domains are known
                         dom_seq = self.env.domain_ids
                         max_fracs = [max_fractions_per_env[i][d] for d in dom_seq]
                         fracs = self.env.weights_to_fractions(raw_p, max_fractions_per_env[i])
@@ -1080,10 +1207,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
                     self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
 
-            # Получение результатов шага
+            # Receive step results
             for i in range(self.num_envs):
                 if active_envs[i]:
-                    reward, next_task = self.vec_env.remotes[i].recv()
+                    result = self.vec_env.remotes[i].recv()
+                    self.vec_env._raise_if_worker_error(result)
+                    reward, next_task = result
                     idx_in_batch = active_idx.index(i)
 
                     ptr = env_buffers[i]['ptr']
@@ -1103,98 +1232,112 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     if next_task is None:
                         active_envs[i] = False
 
-        # 4. Bootstrapping последнего значения
+        # 4. Bootstrap last value
         for i in range(self.num_envs):
             if env_buffers[i] is None: continue
             ptr = env_buffers[i]['ptr']
             if ptr > 0:
-                last_hg_state = env_buffers[i]['hg']['states'][ptr - 1]
-                last_hg_val = self.run_critic(self.hg_critic, last_hg_state).item()
-                env_buffers[i]['hg']['values'][ptr] = last_hg_val
-
+                # Terminal state => bootstrap value = 0
+                env_buffers[i]['hg']['values'][ptr] = 0.0
                 for d_id in self.env.domain_ids:
-                    last_d_state = env_buffers[i]['domains'][d_id]['states'][ptr - 1]
-                    last_d_val = self.run_critic(self.domain_critics[d_id], last_d_state).item()
-                    env_buffers[i]['domains'][d_id]['values'][ptr] = last_d_val
+                    env_buffers[i]['domains'][d_id]['values'][ptr] = 0.0
 
         return env_buffers
 
     def train_and_evaluate(self):
-        is_accelerator = self.train_device.type != 'cpu'
-        last_strict_phi = None
+        """
+        Important invariants:
+        1) Rollout + update run on train_device (if it is an accelerator), without constant CPU transfers.
+        2) train_* are metrics by workers/chunks (anything is allowed).
+        3) Unprefixed keys (phi_values, penalties, ...) are STRICT full-eval only.
+           This is needed for a fair comparison in plotter.py: RL(full) vs Greedy(full).
+        """
+        if self.plot_period and self.plot_period > 0:
+            PhiCalculator.set_plot_period(self.plot_period)
+        is_accelerator = self.train_device.type != "cpu"
+
+        # Keep models on train_device permanently (key for effective GPU usage)
+        self._move_models_to(self.train_device if is_accelerator else "cpu")
+        self.device = self.train_device if is_accelerator else "cpu"
 
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
 
-            # Для векторизации лучше держать модели на GPU (батчевый инференс)
-            # Если ресурсы позволяют, не переносим на CPU
-            if is_accelerator:
-                self._move_models_to(self.train_device)
-
-            # Симуляция
+            # ---------- rollout (vec env) ----------
             env_buffers = self.run_episode()
             env_buffers = [b for b in env_buffers if b is not None]
-            if not env_buffers: continue
+            if not env_buffers:
+                continue
 
-            # Агрегация данных
+            # ---------- aggregate + PPO update ----------
             all_hg = defaultdict(list)
             domain_collections = {d_id: defaultdict(list) for d_id in self.env.domain_ids}
 
             for buf in env_buffers:
-                ptr = buf['ptr']
-                # HG GAE
-                hg = buf['hg']
+                ptr = int(buf["ptr"])
+                if ptr <= 0:
+                    continue
+
+                hg = buf["hg"]
                 returns, advantages = self.gae_estimation_full(
-                    hg['rewards'][:ptr], hg['values'][:ptr], hg['values'][ptr]
+                    hg["rewards"][:ptr], hg["values"][:ptr], hg["values"][ptr]
                 )
-                all_hg['states'].append(hg['states'][:ptr])
-                all_hg['actions'].append(hg['actions'][:ptr])
-                all_hg['log_probs'].append(hg['log_probs'][:ptr])
-                all_hg['returns'].append(returns)
-                all_hg['advantages'].append(advantages)
+                all_hg["states"].append(hg["states"][:ptr])
+                all_hg["actions"].append(hg["actions"][:ptr])
+                all_hg["log_probs"].append(hg["log_probs"][:ptr])
+                all_hg["returns"].append(returns)
+                all_hg["advantages"].append(advantages)
 
-                # Domains GAE
                 for d_id in self.env.domain_ids:
-                    db = buf['domains'][d_id]
+                    db = buf["domains"][d_id]
                     d_ret, d_adv = self.gae_estimation_full(
-                        db['rewards'][:ptr], db['values'][:ptr], db['values'][ptr]
+                        db["rewards"][:ptr], db["values"][:ptr], db["values"][ptr]
                     )
-                    domain_collections[d_id]['states'].append(db['states'][:ptr])
-                    domain_collections[d_id]['actions'].append(db['actions'][:ptr])
-                    domain_collections[d_id]['log_probs'].append(db['log_probs'][:ptr])
-                    domain_collections[d_id]['returns'].append(d_ret)
-                    domain_collections[d_id]['advantages'].append(d_adv)
+                    domain_collections[d_id]["states"].append(db["states"][:ptr])
+                    domain_collections[d_id]["actions"].append(db["actions"][:ptr])
+                    domain_collections[d_id]["log_probs"].append(db["log_probs"][:ptr])
+                    domain_collections[d_id]["returns"].append(d_ret)
+                    domain_collections[d_id]["advantages"].append(d_adv)
 
-            # Обновление HG
-            self.run_update(
+            if not all_hg["states"]:
+                continue
+
+            hg_states = np.concatenate(all_hg["states"], axis=0)
+            hg_actions = np.concatenate(all_hg["actions"], axis=0).astype(np.int64, copy=False)
+            hg_returns = np.concatenate(all_hg["returns"], axis=0)
+            hg_adv = np.concatenate(all_hg["advantages"], axis=0)
+            hg_log_probs = np.concatenate(all_hg["log_probs"], axis=0)
+
+            # run_update can return 3 or 4 values; unpack defensively
+            _, _, _, *_ = self.run_update(
                 self.hg_actor, self.hg_critic,
-                np.concatenate(all_hg['states']), np.concatenate(all_hg['actions']),
-                np.concatenate(all_hg['returns']), np.concatenate(all_hg['advantages']),
-                np.concatenate(all_hg['log_probs'])
+                hg_states, hg_actions,
+                hg_returns, hg_adv,
+                hg_log_probs
             )
 
-            # Обновление Domains
             for d_id in self.env.domain_ids:
                 col = domain_collections[d_id]
-                self.run_update(
+                if not col["states"]:
+                    continue
+
+                d_states = np.concatenate(col["states"], axis=0)
+                d_actions = np.concatenate(col["actions"], axis=0).astype(np.int64, copy=False)
+                d_returns = np.concatenate(col["returns"], axis=0)
+                d_adv = np.concatenate(col["advantages"], axis=0)
+                d_log_probs = np.concatenate(col["log_probs"], axis=0)
+
+                _, _, _, *_ = self.run_update(
                     self.domain_actors[d_id], self.domain_critics[d_id],
-                    np.concatenate(col['states']), np.concatenate(col['actions']),
-                    np.concatenate(col['returns']), np.concatenate(col['advantages']),
-                    np.concatenate(col['log_probs'])
+                    d_states, d_actions,
+                    d_returns, d_adv,
+                    d_log_probs
                 )
 
-            # === СБОР СТАТИСТИКИ И ЛОГИРОВАНИЕ ===
-            # 1) Всегда собираем тренировочные метрики по воркерам.
-            # 2) Если включён strict-test — раз в N эпизодов дополнительно считаем строгую валидацию
-            #    на полной задаче (self.env) и ТОЛЬКО её пишем в ключи без префикса.
-            metrics_list = self.vec_env.call_all('get_episode_metrics')
-            metrics_list = [m for m in metrics_list if m is not None]
-
-            # ВАЖНО: очищаем историю в воркерах после сбора метрик, иначе данные будут дублироваться
-            self.vec_env.call_all('end_episode')
-
-            if not metrics_list:
-                continue
+            # ---------- training metrics from workers ----------
+            metrics_list = self.vec_env.call_all("get_episode_metrics")
+            metrics_list = [m for m in metrics_list if isinstance(m, dict)]
+            self.vec_env.call_all("end_episode")  # clear workers after reading metrics
 
             def _avg_hist(hists):
                 hists = [h for h in hists if isinstance(h, list) and len(h) > 0]
@@ -1204,130 +1347,87 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 arr = np.array([h[:min_len] for h in hists], dtype=np.float64)
                 return np.mean(arr, axis=0).tolist()
 
-            # --------- training metrics (по чанкам/воркерам) ---------
-            avg_phi = float(np.mean([m["phi"] for m in metrics_list]))
-            _pen_terms = [m["penalties"][-1] for m in metrics_list if m.get("penalties")]
-            avg_pen = float(np.mean(_pen_terms)) if _pen_terms else 0.0
+            if metrics_list:
+                avg_phi = float(np.mean([float(m.get("phi", 0.0)) for m in metrics_list]))
 
-            avg_phi_hist = _avg_hist([m["phi_history"] for m in metrics_list])
-            avg_pen_hist = _avg_hist([m["penalties"] for m in metrics_list])
-            avg_pen_unscaled_hist = _avg_hist([m["penalties_unscaled"] for m in metrics_list])
+                pen_terms = []
+                for m in metrics_list:
+                    ph = m.get("penalties", [])
+                    if isinstance(ph, list) and ph:
+                        pen_terms.append(float(ph[-1]))
+                avg_pen = float(np.mean(pen_terms)) if pen_terms else 0.0
 
-            avg_phi_load_cpu = _avg_hist([m["phi_load_cpu"] for m in metrics_list])
-            avg_phi_load_mem = _avg_hist([m["phi_load_memory"] for m in metrics_list])
-            avg_phi_dev_cpu = _avg_hist([m["phi_deviation_cpu"] for m in metrics_list])
-            avg_phi_dev_mem = _avg_hist([m["phi_deviation_memory"] for m in metrics_list])
+                # Training point: average over all workers for this episode
+                PhiCalculator.add_train_point(training_episode, avg_phi, avg_pen)
 
-            tasks_placed_total = int(np.sum([m["tasks_placed"] for m in metrics_list]))
-            fail_sum = [
-                int(np.sum([m["failures_deadline_mem_transfer"][0] for m in metrics_list])),
-                int(np.sum([m["failures_deadline_mem_transfer"][1] for m in metrics_list])),
-                int(np.sum([m["failures_deadline_mem_transfer"][2] for m in metrics_list])),
-            ]
-
-            chosen_nodes = list(itertools.chain.from_iterable(m["chosen_nodes"] for m in metrics_list))
-            constraints = list(itertools.chain.from_iterable(m["constraints"] for m in metrics_list))
-            rewards = list(itertools.chain.from_iterable(m["rewards"] for m in metrics_list))
-
-            # Пишем тренировочные метрики ТОЛЬКО в ключи с префиксом train_
-            self.tracker.add_value("train_phi_mean", avg_phi)
-            self.tracker.add_value("train_phi_history", avg_phi_hist)
-            self.tracker.add_value("train_penalties_mean", avg_pen)
-            self.tracker.add_value("train_penalties", avg_pen_hist)
-            self.tracker.add_value("train_penalties_unscaled", avg_pen_unscaled_hist)
-            self.tracker.add_value("train_phi_load_cpu", avg_phi_load_cpu)
-            self.tracker.add_value("train_phi_load_memory", avg_phi_load_mem)
-            self.tracker.add_value("train_phi_deviation_cpu", avg_phi_dev_cpu)
-            self.tracker.add_value("train_phi_deviation_memory", avg_phi_dev_mem)
-            self.tracker.add_value("train_tasks_placed", tasks_placed_total)
-            self.tracker.add_value("train_failures_deadline_mem_transfer", fail_sum)
-            self.tracker.add_value("train_rewards", rewards)
-            self.tracker.add_value("train_chosen_nodes", chosen_nodes)
-            self.tracker.add_value("train_constraints", constraints)
-
-            # --------- strict test (полная детерминированная оценка) ---------
-            strict_metrics = None
+            # ---------- strict test (full deterministic eval) ----------
             strict_enabled = self.strict_test_period > 0
-            # Строгая валидация на эпизодах 0, N, 2N, ... (0-индексация).
-            do_strict_test = strict_enabled and (training_episode % self.strict_test_period == 0)
-            if strict_enabled and (last_strict_phi is None or do_strict_test):
-                old_eps = self.eps
-                self.eps = 0.0
-                strict_metrics = self.evaluate_on_env(self.env)
-                self.eps = old_eps
-                if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
-                    last_strict_phi = float(strict_metrics["phi"])
+            did_strict_test = strict_enabled and (training_episode % self.strict_test_period == 0)
 
-            # Важное правило:
-            # * ключи без префикса — ТОЛЬКО strict (full-eval)
-            # * ничего не «дотягиваем»/не повторяем между строгими проверками
-            if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
-                strict_phi = float(strict_metrics.get("phi", 0.0))
+            strict_metrics = None
+            if did_strict_test:
+                # Important: eps=0.0 (deterministic). Prefer keeping current device (usually GPU),
+                # but you can pass device="cpu" if that is more stable.
+                strict_metrics = self.evaluate_on_env(self.env, eps=0.0, device=str(self.device))
+
+            # Unprefixed keys are strict-only
+            logged_strict = False
+            if isinstance(strict_metrics, dict) and ("phi" in strict_metrics):
+                strict_phi = float(strict_metrics["phi"])
                 strict_phi_hist = strict_metrics.get("phi_history", [])
+                if not strict_phi_hist:
+                    strict_phi_hist = [strict_phi]
                 strict_pen_hist = strict_metrics.get("penalties", [])
                 strict_pen = float(strict_pen_hist[-1]) if isinstance(strict_pen_hist,
                                                                       list) and strict_pen_hist else 0.0
 
                 PhiCalculator.add_external_episode_data(strict_phi, strict_phi_hist, strict_pen, strict_pen_hist)
+                PhiCalculator.add_validation_point(training_episode, strict_phi, strict_pen)
 
-                self.tracker.add_value("phi_values", strict_phi)
+                self.tracker.add_value("phi_values", strict_phi_hist)
                 self.tracker.add_value("phi_load_cpu", strict_metrics.get("phi_load_cpu", []))
                 self.tracker.add_value("phi_load_memory", strict_metrics.get("phi_load_memory", []))
                 self.tracker.add_value("phi_deviation_cpu", strict_metrics.get("phi_deviation_cpu", []))
                 self.tracker.add_value("phi_deviation_memory", strict_metrics.get("phi_deviation_memory", []))
-
                 self.tracker.add_value("tasks_placed", int(strict_metrics.get("tasks_placed", 0)))
                 self.tracker.add_value("failures_deadline_mem_transfer",
                                        strict_metrics.get("failures_deadline_mem_transfer", [0, 0, 0]))
-
                 self.tracker.add_value("rewards", strict_metrics.get("rewards", []))
                 self.tracker.add_value("chosen_nodes", strict_metrics.get("chosen_nodes", []))
                 self.tracker.add_value("constraints", strict_metrics.get("constraints", []))
-
                 self.tracker.add_value("penalties_unscaled", strict_metrics.get("penalties_unscaled", []))
                 self.tracker.add_value("penalties", strict_pen_hist)
+                logged_strict = True
+                LOG.info(
+                    "STRICT_TEST episode=%d phi=%.6f penalty=%.6f tasks_placed=%d failures=%s",
+                    training_episode, strict_phi, strict_pen,
+                    int(strict_metrics.get("tasks_placed", 0)),
+                    strict_metrics.get("failures_deadline_mem_transfer", [0, 0, 0])
+                )
 
-            # Сохранение и логирование
+            # ---------- checkpoint + persist + plots ----------
             if training_episode == self.eval_period - 1 and self.save_checkpoints:
-                sample_state = all_hg['states'][0][0]
+                sample_state = hg_states[0]
                 self.hg_actor._set_inputs(sample_state)
                 self.hg_critic._set_inputs(sample_state)
                 self.save_model(self.checkpoint_dir)
 
-            self.tracker.end_iteration()
-            # Чтобы не было "пилы" и периодических артефактов на графиках,
-            # при включённом strict-test обновляем промежуточные графики
-            # только в эпизодах, где посчитан strict.
-            if self.plot_period > 0 and (training_episode + 1) % self.plot_period == 0:
-                if self.strict_test_period > 0:
-                    if isinstance(strict_metrics, dict) and "phi" in strict_metrics:
-                        PhiCalculator.plot_result()
-                else:
-                    PhiCalculator.plot_result()
+            if logged_strict:
+                self.tracker.end_iteration()
+
+            # Plot on plot_period boundaries (skip episode 0).
+            should_plot = (
+                self.plot_period > 0
+                and (training_episode + 1) % self.plot_period == 0
+                and training_episode > 0
+            )
+            if should_plot:
+                PhiCalculator.plot_train_validation()
+
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps -= self.epsilon_decrease_value
 
-    def act(self, actor, state):
-        # выбор действия актором (доменным или гиперграфовым)
-        actor.eval()
-        with torch.no_grad():
-            state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
-
-            logits = actor(state_t)
-            logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
-
-            dist = Categorical(logits=logits)
-            probabilities = [dist.probs[x] for x in range(len(logits))]
-
-            if random.uniform(0, 1) > self.eps:
-                action = torch.argmax(logits).to(torch.int64)
-            else:
-                action = dist.sample().to(torch.int64)
-
-            log_prob = dist.log_prob(action)
-
-        return action, log_prob, probabilities, logits
+        self.tracker.flush()
 
     def choose_action(self, logits_in):
         if isinstance(logits_in, torch.Tensor):
@@ -1387,184 +1487,221 @@ class MockPPOAgent(BaseDomainPPOAgent):
             self.domain_critics[domain_id] = domain_critic
 
     def run_episode(self):
-        self.env.reset()
-        n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
-        task = self.env.get_next_task()
+        # 1) Reset envs
+        self.vec_env.call_all('reset')
 
-        hg_states = np.zeros((n_tasks, self.hg_actor.input_size), dtype=np.float32)
-        hg_domain_ids = np.zeros(n_tasks, dtype=np.float32)
-        hg_actions = np.zeros(n_tasks, dtype=np.float32)
-        hg_rewards = np.zeros(n_tasks, dtype=np.float32)
-        hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
-        hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
-        hg_probabilities = []
+        # 2) Send the SAME full task list to all envs (formulation unchanged)
+        tasks = self.env.current_tasks or []
+        max_tasks = len(tasks)
+        if max_tasks == 0:
+            return [None] * self.num_envs
 
-        domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
-                          for domain_id in self.env.domain_ids}
+        self.vec_env.call('set_current_tasks', [[tasks] for _ in range(self.num_envs)])
+        current_tasks = self.vec_env.call_all('get_next_task')
 
-        horizon_number = 0
-        while task:
-            # Modify task so that its start_time now means not its spawn timestamp,
-            # but its spawn timestamp + decision duration (decision_time).
-            # As a result, state extraction / constraint checks / deployment
-            # are evaluated at (spawn_time + decision_time).
-            task = copy.deepcopy(task)
-            task.start_time += decision_time
-            task.max_response -= decision_time
+        # In this formulation, envs must advance in sync on the same task stream
+        if any(t is None for t in current_tasks):
+            # If this happens, it's either empty tasks or generator desync.
+            return [None] * self.num_envs
 
-            # each domain chooses a node
-            chosen_nodes = {}
-            max_fractions = {}
-            available_bandwidths = {}
+        # 3) Buffers
+        env_buffers = []
+        for _ in range(self.num_envs):
+            hb = {
+                'states': np.zeros((max_tasks, self.hg_input_size), dtype=np.float32),
+                'actions': np.zeros((max_tasks,), dtype=np.int64),
+                'log_probs': np.zeros((max_tasks,), dtype=np.float32),
+                'rewards': np.zeros((max_tasks,), dtype=np.float32),
+                'values': np.zeros((max_tasks + 1,), dtype=np.float32),
+                'dones': np.zeros((max_tasks,), dtype=np.float32),
+                'advantages': np.zeros((max_tasks,), dtype=np.float32),
+                'returns': np.zeros((max_tasks,), dtype=np.float32),
+                'probs': []
+            }
+            domain_buffers = {}
+            for domain_id in self.env.domain_ids:
+                domain_buffers[domain_id] = {
+                    'states': np.zeros((max_tasks, self.domain_input_sizes[domain_id]), dtype=np.float32),
+                    'actions': np.zeros((max_tasks,), dtype=np.int64),
+                    'log_probs': np.zeros((max_tasks,), dtype=np.float32),
+                    'rewards': np.zeros((max_tasks,), dtype=np.float32),
+                    'values': np.zeros((max_tasks + 1,), dtype=np.float32),
+                    'dones': np.zeros((max_tasks,), dtype=np.float32),
+                    'advantages': np.zeros((max_tasks,), dtype=np.float32),
+                    'returns': np.zeros((max_tasks,), dtype=np.float32),
+                    'probs': []
+                }
 
-            forced_domain_id = None
-            forced_node = None
-            forced_chosen_nodes: dict[int, int] = {}
-            forced_split: dict[int, float] = {}
+            env_buffers.append({
+                'hg': hb,
+                'domains': domain_buffers,
+                'ptr': 0,
+                'last_task': None
+            })
 
-            if not task.splittable:
-                assert (task.forced_dst_node != '')
-                forced_node = task.forced_dst_node
-                forced_domain_id = self.env.get_node_domain_id(forced_node)
-            else:
-                assert (task.forced_dst_node_split != {})
-                for node, fraction in task.forced_dst_node_split.items():
-                    _forced_domain_id = self.env.get_node_domain_id(node)
-                    forced_split[_forced_domain_id] = float(fraction)
-                    forced_chosen_nodes[_forced_domain_id] = int(node)
+        active = True
+        while active:
+            # All envs must be at the same task index
+            if any(t is None for t in current_tasks):
+                raise RuntimeError("Vector env desync: один из env закончил задачи раньше других. Это нарушает постановку.")
 
-            drop_splittable_task = False  # оставляем как есть; используется для отладки/аналитики
+            ptr0 = env_buffers[0]['ptr']
+            if ptr0 >= max_tasks:
+                break
+
+            last_flags = [{'last': (env_buffers[i]['ptr'] == max_tasks - 1)} for i in range(self.num_envs)]
+
+            # ---------- DOMAIN PHASE ----------
+            chosen_nodes_per_env = [dict() for _ in range(self.num_envs)]
+            max_fractions_per_env = [dict() for _ in range(self.num_envs)]
+            available_bw_per_env = [dict() for _ in range(self.num_envs)]
 
             for domain_id in self.env.domain_ids:
-                d_state = self.env.get_domain_state(task, domain_id)
-                LOG.debug(f"STATE (domain)    : {list(d_state)}")
-                d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-                d_action, d_log_prob, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], d_state)
-                d_action_numpy = d_action.detach().cpu().numpy()
+                # domain states (parallel in workers)
+                d_states_all = self.vec_env.call(
+                    'get_domain_state',
+                    [(current_tasks[i], domain_id) for i in range(self.num_envs)]
+                )
+                d_states = np.asarray(d_states_all, dtype=np.float32)
 
-                # logits_numpy = d_logits.detach().cpu().numpy()
-                forced_node_idx = None
-                max_fractions[domain_id] = 1.
-                if (not task.splittable) and (domain_id == forced_domain_id):
-                    forced_node_idx = self.env.get_node_idx_in_domain(forced_node, domain_id)
-                elif task.splittable and (domain_id in forced_chosen_nodes):
-                    forced_node_idx = self.env.get_node_idx_in_domain(forced_chosen_nodes[domain_id], domain_id)
+                # logits / probs (batch on GPU/CPU)
+                _, _, d_probs, d_logits = self.act(self.domain_actors[domain_id], d_states)
 
-                if forced_node_idx is not None:
-                    # Маскирование logits: оставляем только разрешённый узел
-                    mask = torch.zeros_like(d_logits, dtype=torch.bool, device=self.device)
-                    mask[forced_node_idx] = True
-                    masked_logits = d_logits.masked_fill(~mask, float('-inf'))
-                    d_action, d_log_prob = self.choose_action(masked_logits)
+                # critic values (batch)
+                with torch.no_grad():
+                    d_vals_t = self.domain_critics[domain_id](
+                        torch.as_tensor(d_states, dtype=torch.float32, device=self.device)
+                    ).squeeze(-1)
+                d_vals = d_vals_t.detach().cpu().numpy()
 
-                    d_action_numpy = d_action.detach().cpu().numpy()
-                    if task.splittable:
-                        _, _, max_frac, avail_bw, _ = self.env.check_node_candidate_constraints(
-                            task, d_action_numpy, domain_id
-                        )
-                        max_fractions[domain_id] = max_frac
-                        available_bandwidths[domain_id] = avail_bw
+                # select a valid node INSIDE env (constraints checked there)
+                logits_np = d_logits.detach().cpu().numpy()
+                sel_res = self.vec_env.call(
+                    'select_valid_node',
+                    [(current_tasks[i], logits_np[i], domain_id, float(self.eps)) for i in range(self.num_envs)]
+                )
 
-                chosen_nodes[domain_id] = d_action_numpy
+                for i in range(self.num_envs):
+                    ptr = env_buffers[i]['ptr']
+                    b = env_buffers[i]['domains'][domain_id]
 
-                # save data about this action in domain history
-                states, actions, _, log_probs, values, probabilities = domain_history[domain_id]
-                probabilities.append(d_raw_probs)
-                states[horizon_number] = d_state
-                actions[horizon_number] = d_action
-                log_probs[horizon_number] = d_log_prob
-                values[horizon_number] = d_value.detach().cpu().numpy()[0]
+                    chosen_node, chosen_lp, max_frac, avail_bw = sel_res[i]
 
-            hg_state = self.env.get_hg_state(task, chosen_nodes, max_fractions)
-            LOG.debug(f"STATE (hypergraph): {list(hg_state)}")
+                    chosen_nodes_per_env[i][domain_id] = int(chosen_node)
+                    max_fractions_per_env[i][domain_id] = float(max_frac)
+                    available_bw_per_env[i][domain_id] = int(avail_bw)
 
-            action, log_prob, raw_probs, logits = self.act(self.hg_actor, hg_state)
-            # logits: torch.Tensor на self.device
-            if not task.splittable and (forced_domain_id is not None):
-                forced_domain_idx = self.env.get_domain_idx(forced_domain_id)
-                mask = torch.zeros_like(logits, dtype=torch.bool, device=self.device)
-                mask[forced_domain_idx] = True
-                masked_logits = logits.masked_fill(~mask, float('-inf'))
-                action, log_prob = self.choose_action(masked_logits)
-            elif task.splittable and forced_chosen_nodes:
-                mask = torch.zeros_like(logits, dtype=torch.bool, device=self.device)
-                for dom_id in forced_chosen_nodes.keys():
-                    mask[self.env.get_domain_idx(dom_id)] = True
-                masked_logits = logits.masked_fill(~mask, float('-inf'))
-                action, log_prob = self.choose_action(masked_logits)
-            else:
-                # нет принудительных ограничений — используем исходные logits
-                action, log_prob, _, _ = self.act(self.hg_actor, hg_state)
+                    b['states'][ptr] = d_states[i]
+                    b['actions'][ptr] = int(chosen_node)
+                    b['log_probs'][ptr] = float(chosen_lp)
+                    b['values'][ptr] = float(d_vals[i])
+                    b['probs'].append(d_probs[i].detach().cpu().numpy().astype(float).tolist())
 
-            value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.detach().cpu().numpy()  # chosen candidate index
+            # ---------- HG PHASE ----------
+            hg_states_all = self.vec_env.call(
+                'get_hg_state',
+                [(current_tasks[i], chosen_nodes_per_env[i], max_fractions_per_env[i]) for i in range(self.num_envs)]
+            )
+            hg_states = np.asarray(hg_states_all, dtype=np.float32)
 
-            if not task.splittable:
-                reward, task = self.env.step(
-                    action_numpy,
-                    chosen_nodes,
-                    task,
-                    last=(horizon_number == n_tasks - 1)
+            hg_actions, hg_log_probs, hg_probs, hg_logits = self.act(self.hg_actor, hg_states)
+
+            with torch.no_grad():
+                hg_vals_t = self.hg_critic(torch.as_tensor(hg_states, dtype=torch.float32, device=self.device)).squeeze(-1)
+            hg_vals = hg_vals_t.detach().cpu().numpy()
+
+            hg_actions_np = hg_actions.detach().cpu().numpy().astype(np.int64)
+            hg_log_probs_np = hg_log_probs.detach().cpu().numpy().astype(np.float32)
+            hg_probs_np = hg_probs.detach().cpu().numpy().astype(np.float32)
+
+            for i in range(self.num_envs):
+                ptr = env_buffers[i]['ptr']
+                hb = env_buffers[i]['hg']
+                env_buffers[i]['last_task'] = current_tasks[i]
+
+                hb['states'][ptr] = hg_states[i]
+                hb['actions'][ptr] = int(hg_actions_np[i])
+                hb['log_probs'][ptr] = float(hg_log_probs_np[i])
+                hb['values'][ptr] = float(hg_vals[i])
+                hb['probs'].append(hg_probs_np[i].astype(float).tolist())
+
+            # ---------- STEP ----------
+            # In this formulation tasks are synced, so splittable is the same for all
+            is_splittable = bool(getattr(current_tasks[0], 'splittable', False))
+            if any(bool(getattr(t, 'splittable', False)) != is_splittable for t in current_tasks):
+                raise RuntimeError("Vector env desync: разные типы задач (splittable) на одном шаге.")
+
+            if not is_splittable:
+                step_res = self.vec_env.call(
+                    'step',
+                    [(int(hg_actions_np[i]), chosen_nodes_per_env[i], current_tasks[i]) for i in range(self.num_envs)],
+                    kwargs_list=last_flags
                 )
             else:
-                actions_to_split = list(range(len(logits)))
-                fractions = np.zeros(len(logits), dtype='float')
+                dom_seq = self.env.domain_ids
+                act_vals = list(range(len(dom_seq)))
+
+                step_args = []
+                for i in range(self.num_envs):
+                    fracs = self.env.weights_to_fractions(hg_probs_np[i], max_fractions_per_env[i])
+                    step_args.append((act_vals, chosen_nodes_per_env[i], current_tasks[i], fracs, available_bw_per_env[i]))
+
+                step_res = self.vec_env.call('step_split', step_args, kwargs_list=last_flags)
+
+            # apply step results
+            for i in range(self.num_envs):
+                reward, next_task = step_res[i]
+                ptr = env_buffers[i]['ptr']
+                hb = env_buffers[i]['hg']
+
+                hb['rewards'][ptr] = float(reward)
+                done = 1.0 if (next_task is None) else 0.0
+                hb['dones'][ptr] = done
+
                 for domain_id in self.env.domain_ids:
-                    domain_idx = self.env.get_domain_idx(domain_id)
-                    fractions[domain_idx] = forced_split.get(domain_id, 0.)
-                # fractions = fractions / fractions.sum()
-                reward, task = self.env.step_split(
-                    actions_to_split,
-                    chosen_nodes,
-                    task,
-                    fractions,
-                    available_bandwidths=available_bandwidths,
-                    last=(horizon_number == n_tasks - 1)
+                    db = env_buffers[i]['domains'][domain_id]
+                    db['rewards'][ptr] = float(reward)
+                    db['dones'][ptr] = done
+
+                env_buffers[i]['ptr'] += 1
+                current_tasks[i] = next_task
+
+            active = (current_tasks[0] is not None)
+
+        # 4) Bootstrap value at terminal = 0 (correct for terminal state)
+        for i in range(self.num_envs):
+            ptr = env_buffers[i]['ptr']
+            if ptr == 0:
+                continue
+
+            env_buffers[i]['hg']['values'][ptr] = 0.0
+            for domain_id in self.env.domain_ids:
+                env_buffers[i]['domains'][domain_id]['values'][ptr] = 0.0
+
+            hb = env_buffers[i]['hg']
+            hb_returns, hb_advantages = self.gae_estimation_full(
+                hb['rewards'][:ptr], hb['values'][:ptr], hb['values'][ptr]
+            )
+            hb['advantages'][:ptr] = hb_advantages
+            hb['returns'][:ptr] = hb_returns
+
+            for domain_id in self.env.domain_ids:
+                db = env_buffers[i]['domains'][domain_id]
+                db_returns, db_advantages = self.gae_estimation_full(
+                    db['rewards'][:ptr], db['values'][:ptr], db['values'][ptr]
                 )
+                db['advantages'][:ptr] = db_advantages
+                db['returns'][:ptr] = db_returns
 
-            # save data about this action in hyper graph
-            hg_probabilities.append(raw_probs)
-            hg_states[horizon_number] = hg_state
-            hg_actions[horizon_number] = action
-            hg_log_probs[horizon_number] = log_prob
-            hg_values[horizon_number] = value.detach().cpu().numpy()[0]
+        return env_buffers
 
-            hg_rewards[horizon_number] = reward  # TODO different reward for domain action? unknown what it should be
-            for hist in domain_history.values():
-                _, _, rewards, _, _, _ = hist
-                rewards[horizon_number] = reward
-
-            horizon_number += 1
-
-        value = self.run_critic(self.hg_critic, hg_states[-1])
-        last_value = value.detach().cpu().numpy()[0]
-
-        for domain_id, history in domain_history.items():
-            d_states, _, _, _, d_values, _ = history
-            d_state = d_states[-1]
-            d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            d_values[-1] = d_last_value.detach().cpu().numpy()[0]
-
-        # self.tracker.add_value('actions', hg_actions)
-        # self.tracker.add_value('rewards', hg_rewards)
-        # self.tracker.add_value('probabilities', hg_probabilities)
-        return (
-            hg_states,
-            hg_domain_ids,
-            hg_actions,
-            hg_rewards,
-            hg_log_probs,
-            hg_values,
-            last_value,
-            domain_history
-        )
 
     def act(self, actor, state):
-        # выбираем действие согласно политике `actor`
+        # choose action according to the `actor` policy
         actor.eval()
         with torch.no_grad():
             state_t = state if isinstance(state, torch.Tensor) else torch.as_tensor(state, dtype=torch.float32)
-            state_t = state_t.to(device=self.device, dtype=torch.float32)  # <- перенос на self.device
+            state_t = state_t.to(device=self.device, dtype=torch.float32)  # move to self.device
 
             logits = actor(state_t)
             logits = torch.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)

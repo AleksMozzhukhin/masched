@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Строит график целевой функции φ (нормированной) по эпизодам и сравнивает её с жадным алгоритмом."""
 
 import argparse
@@ -18,7 +17,7 @@ from cfn_stand.logger import init_logger
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures.inputs import InputData
-from main import dynamic_import, dynamic_import_function
+from cfn_stand.import_utils import dynamic_import, dynamic_import_function
 
 GREEDY_CLASS = "cfn_stand.algorithm.greedy_run.GreedyAlgorithm"
 METRIC = "phi"
@@ -26,8 +25,19 @@ METRIC_PATTERNS = {METRIC: "phi_values"}
 
 
 def _is_strict_eval_series(iteration_dir: str) -> bool:
-    """Heuristic: if training metrics are stored separately (train_*), then phi_values
-    most likely contains only strict/full-eval points."""
+    """Detect if RL series comes from strict/full-eval checkpoints."""
+    run_dir = os.path.abspath(os.path.join(iteration_dir, os.pardir))
+    cfg_path = os.path.join(run_dir, "config.yaml")
+    if os.path.exists(cfg_path):
+        try:
+            Config.load_config(run_dir)
+            cfg = Config.config()
+            if cfg and getattr(cfg, "mate", None) and int(getattr(cfg.mate, "strict_test_period", 0) or 0) > 0:
+                return True
+        except Exception:
+            pass
+
+    # Fallback heuristic (legacy)
     return bool(glob(os.path.join(iteration_dir, "train_phi_mean_*-*.json")))
 
 
@@ -143,9 +153,21 @@ def prepare_result_folder(base_dir: str, suffix: str) -> str:
     return folder
 
 
+def _resolve_input_dir(experiment_folder: str, baseline_dir: str) -> str:
+    """Prefer the run folder (parent of baseline_dir) if it contains copied inputs.
+    This keeps greedy baseline consistent with the exact config/data used in training.
+    """
+    run_dir = os.path.abspath(os.path.join(baseline_dir, os.pardir))
+    required = ("config.yaml", "tasks.json", "topology.gml")
+    if all(os.path.exists(os.path.join(run_dir, name)) for name in required):
+        return run_dir
+    return experiment_folder
+
+
 def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
     """Запускаем жадный алгоритм и сохраняем метрики для сравнения по φ."""
-    Config.load_config(experiment_folder)
+    input_dir = _resolve_input_dir(experiment_folder, baseline_dir)
+    Config.load_config(input_dir)
     config = Config.config()
 
     log_path = os.path.join(baseline_dir, os.path.basename(config.log_path))
@@ -157,7 +179,7 @@ def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, 
         max_part_estimation_steps=config.mate.max_part_estimation_steps,
     )
 
-    input_data = InputData(experiment_folder)
+    input_data = InputData(input_dir)
     topology = input_data.topology.get()
     tasks = input_data.tasks.get_all()
 

@@ -27,4 +27,4 @@ python plotter.py `
     $EXPERIMENT_DIR `
     --results-dir $LATEST_RUN.FullName `
     --window 1 `
-    --ymax 25.0
+    --ymax 20.0

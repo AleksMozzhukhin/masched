@@ -111,8 +111,8 @@ class Runner(object):
                 hg_use_greedy=False,
                 batch_size=256,
                 partial_history_size=0,
-                device_preference='auto',
-                num_envs=None,
+                device_preference=getattr(mate_config, "device_preference", "auto"),
+                num_envs=getattr(mate_config, "num_envs", None),
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
@@ -134,7 +134,13 @@ class Runner(object):
                 os.makedirs(checkpoint_dir)
 
     def run_experiment(self) -> None:
+        import time
+        train_start = time.perf_counter()
         self.agent.train_and_evaluate()
+        train_time = time.perf_counter() - train_start
+        LOG.info("TRAIN_TIME_SEC=%.6f", train_time)
+        if hasattr(self.agent, "vec_env_init_seconds"):
+            LOG.info("VEC_ENV_INIT_SEC=%.6f", float(self.agent.vec_env_init_seconds))
 
         # Final evaluation on the main environment to populate the main ResourceManager
         # This ensures that ExperimentController gets the correct final statistics
