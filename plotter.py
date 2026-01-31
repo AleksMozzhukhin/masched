@@ -20,8 +20,14 @@ from cfn_stand.data_structures.inputs import InputData
 from cfn_stand.import_utils import dynamic_import, dynamic_import_function
 
 GREEDY_CLASS = "cfn_stand.algorithm.greedy_run.GreedyAlgorithm"
-METRIC = "phi"
-METRIC_PATTERNS = {METRIC: "phi_values"}
+METRIC_PHI = "phi"
+METRIC_PENALTY = "penalty"
+METRIC_PENALTY_UNSCALED = "penalty_unscaled"
+METRIC_PATTERNS = {
+    METRIC_PHI: "phi_values",
+    METRIC_PENALTY: "penalties",
+    METRIC_PENALTY_UNSCALED: "penalties_unscaled",
+}
 
 
 def _is_strict_eval_series(iteration_dir: str) -> bool:
@@ -32,8 +38,12 @@ def _is_strict_eval_series(iteration_dir: str) -> bool:
         try:
             Config.load_config(run_dir)
             cfg = Config.config()
-            if cfg and getattr(cfg, "mate", None) and int(getattr(cfg.mate, "strict_test_period", 0) or 0) > 0:
-                return True
+            if cfg and getattr(cfg, "mate", None):
+                mate_cfg = cfg.mate
+                if bool(getattr(mate_cfg, "detailed_mode", False)):
+                    return True
+                if int(getattr(mate_cfg, "strict_test_period", 0) or 0) > 0:
+                    return True
         except Exception:
             pass
 
@@ -47,8 +57,12 @@ def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
     if not os.path.exists(cached_path):
         return None
 
-    with open(cached_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(cached_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, ValueError):
+        print(f"[WARN] Corrupted cache file, ignoring: {cached_path}")
+        return None
 
     if isinstance(data, dict):
         values = data.get("rl_phi")
@@ -57,7 +71,7 @@ def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
     return None
 
 
-def _extract_phi(value) -> float:
+def _extract_last(value) -> float:
     if isinstance(value, list) and value:
         return float(value[-1])
     if isinstance(value, (int, float)):
@@ -65,7 +79,11 @@ def _extract_phi(value) -> float:
     return 0.0
 
 
-EXTRACTORS = {METRIC: _extract_phi}
+EXTRACTORS = {
+    METRIC_PHI: _extract_last,
+    METRIC_PENALTY: _extract_last,
+    METRIC_PENALTY_UNSCALED: _extract_last,
+}
 
 
 def _extract_episode_start(path: str) -> int:
@@ -77,32 +95,48 @@ def _extract_episode_start(path: str) -> int:
         return 0
 
 
-def collect_rl_metric(iteration_dir: str) -> List[float]:
-    cached_values = _collect_from_cached(iteration_dir)
-    if cached_values is not None:
-        return cached_values
+def collect_rl_series(iteration_dir: str, metric_key: str) -> List[float]:
+    if metric_key == METRIC_PHI:
+        cached_values = _collect_from_cached(iteration_dir)
+        if cached_values is not None:
+            return cached_values
 
-    pattern = METRIC_PATTERNS.get(METRIC)
-    extractor = EXTRACTORS.get(METRIC)
+    pattern = METRIC_PATTERNS.get(metric_key)
+    extractor = EXTRACTORS.get(metric_key)
     if not pattern or not extractor:
-        raise RuntimeError("Не найден шаблон метрики φ")
+        raise RuntimeError(f"Unknown metric key: {metric_key}")
 
     metric_files = sorted(
         glob(os.path.join(iteration_dir, f"{pattern}_*-*.json")),
         key=_extract_episode_start,
     )
+    if not metric_files:
+        raise RuntimeError(f"No files found for metric '{metric_key}' in {iteration_dir}.")
 
     values: List[float] = []
+    skipped = 0
     for file_path in metric_files:
-        with open(file_path, "r", encoding="utf-8") as f:
-            block = json.load(f)
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                block = json.load(f)
+        except (json.JSONDecodeError, OSError, ValueError):
+            print(f"[WARN] Corrupted metric file, skipping: {file_path}")
+            skipped += 1
+            continue
         for episode_value in block:
             values.append(extractor(episode_value))
 
     if values:
         return values
 
-    raise RuntimeError(f"Не удалось собрать значения φ в папке {iteration_dir}.")
+    raise RuntimeError(
+        f"Failed to collect metric '{metric_key}' in folder: {iteration_dir}. "
+        f"Skipped {skipped} corrupted files."
+    )
+
+
+def collect_rl_metric(iteration_dir: str) -> List[float]:
+    return collect_rl_series(iteration_dir, METRIC_PHI)
 
 
 def block_average(values: List[float], window: int) -> tuple[List[float], List[int]]:
@@ -147,6 +181,41 @@ def compute_ylim(values: List[float], baseline: Optional[float], upper_override:
     return lower, upper
 
 
+def load_plot_config(experiment_folder: str, results_dir: str) -> Config:
+    run_dir = os.path.abspath(results_dir)
+    if os.path.exists(os.path.join(run_dir, "config.yaml")):
+        Config.load_config(run_dir)
+    else:
+        Config.load_config(experiment_folder)
+    return Config.config()
+
+
+def compute_cost_series(phi_series: List[float], penalty_scaled: List[float], config: Config) -> List[float]:
+    if config is None:
+        return list(phi_series)
+    penalty_mode = getattr(config.phi_calculator, "penalty_calculation", "")
+    if str(penalty_mode) != "phi":
+        return list(phi_series)
+    return [phi - pen for phi, pen in zip(phi_series, penalty_scaled)]
+
+
+def trim_to_min_length(*series: List[float]) -> List[List[float]]:
+    min_len = min(len(s) for s in series if s is not None)
+    return [s[:min_len] for s in series]
+
+
+def warn_length_mismatch(label_a: str, series_a: List[float],
+                         label_b: str, series_b: List[float],
+                         context: str) -> None:
+    if series_a is None or series_b is None:
+        return
+    if len(series_a) != len(series_b):
+        print(
+            f"[WARN] {context}: {label_a} length {len(series_a)} != {label_b} length {len(series_b)}. "
+            f"Will use the minimum length."
+        )
+
+
 def prepare_result_folder(base_dir: str, suffix: str) -> str:
     folder = os.path.join(base_dir, suffix)
     os.makedirs(folder, exist_ok=True)
@@ -167,21 +236,31 @@ def _resolve_input_dir(experiment_folder: str, baseline_dir: str) -> str:
 def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
     """Запускаем жадный алгоритм и сохраняем метрики для сравнения по φ."""
     input_dir = _resolve_input_dir(experiment_folder, baseline_dir)
-    Config.load_config(input_dir)
-    config = Config.config()
 
-    log_path = os.path.join(baseline_dir, os.path.basename(config.log_path))
+    def _init_from_dir(selected_dir: str):
+        Config.load_config(selected_dir)
+        cfg = Config.config()
+        log_path_local = os.path.join(baseline_dir, os.path.basename(cfg.log_path))
+        phi_func_local = dynamic_import_function(cfg.phi)
+        path_calculator_local = dynamic_import(cfg.path_calculator)
+        resource_manager_local = ResourceManager(
+            path_calculator_local,
+            max_part_estimation_steps=cfg.mate.max_part_estimation_steps,
+        )
+        input_data_local = InputData(selected_dir)
+        topology_local = input_data_local.topology.get()
+        tasks_local = input_data_local.tasks.get_all()
+        return cfg, log_path_local, phi_func_local, path_calculator_local, resource_manager_local, topology_local, tasks_local
 
-    phi_func = dynamic_import_function(config.phi)
-    path_calculator = dynamic_import(config.path_calculator)
-    resource_manager = ResourceManager(
-        path_calculator,
-        max_part_estimation_steps=config.mate.max_part_estimation_steps,
-    )
-
-    input_data = InputData(input_dir)
-    topology = input_data.topology.get()
-    tasks = input_data.tasks.get_all()
+    try:
+        config, log_path, phi_func, path_calculator, resource_manager, topology, tasks = _init_from_dir(input_dir)
+    except Exception:
+        if os.path.abspath(input_dir) != os.path.abspath(experiment_folder):
+            config, log_path, phi_func, path_calculator, resource_manager, topology, tasks = _init_from_dir(
+                experiment_folder
+            )
+        else:
+            raise
 
     resource_manager.initialize_topology(topology)
     PhiCalculator.init_from_config()
@@ -233,14 +312,18 @@ def load_or_run_greedy(experiment_folder: str, baseline_dir: str) -> dict[str, f
     """Читаем сохранённые метрики Greedy или пересчитываем их."""
     metrics_path = os.path.join(baseline_dir, "baseline_metrics.json")
     if os.path.exists(metrics_path):
-        with open(metrics_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if "greedy_phi" in data:
-            data["phi"] = float(data.get("phi", data["greedy_phi"]))
-            data["greedy_phi"] = float(data["greedy_phi"])
-            data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
-            data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
-            return data
+        try:
+            with open(metrics_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "greedy_phi" in data:
+                data["phi"] = float(data.get("phi", data["greedy_phi"]))
+                data["greedy_phi"] = float(data["greedy_phi"])
+                data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
+                data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
+                return data
+        except (json.JSONDecodeError, OSError, ValueError):
+            # Corrupted/empty file, recompute baseline.
+            pass
     return run_greedy_baseline(experiment_folder, baseline_dir)
 
 
@@ -315,6 +398,101 @@ def build_plot(
 
     plt.savefig(output_path)
     legacy_output = os.path.join(results_dir, "phi_vs_greedy.png")
+    if os.path.abspath(output_path) != os.path.abspath(legacy_output):
+        plt.savefig(legacy_output)
+    return output_path
+
+
+def build_cost_penalty_plot(
+    experiment_folder: str,
+    results_dir: str,
+    iteration: str,
+    output_path: str,
+    average_window: int,
+) -> str:
+    config = load_plot_config(experiment_folder, results_dir)
+    scaling = float(getattr(config.mate, "penalty_scaling", 1.0)) if config else 1.0
+
+    phi_series = collect_rl_series(iteration, METRIC_PHI)
+    penalty_scaled_series = None
+    penalty_label = "Penalty (scaled)"
+
+    try:
+        penalty_unscaled = collect_rl_series(iteration, METRIC_PENALTY_UNSCALED)
+        penalty_scaled_series = [p * scaling for p in penalty_unscaled]
+        # Compare with scaled series (if exists) to detect mixed/legacy logs.
+        try:
+            penalty_scaled_raw = collect_rl_series(iteration, METRIC_PENALTY)
+            warn_length_mismatch(
+                "penalties", penalty_scaled_raw,
+                "penalties_unscaled", penalty_unscaled,
+                "Penalty series mismatch (legacy logs?)"
+            )
+        except Exception:
+            pass
+    except Exception:
+        penalty_scaled_series = collect_rl_series(iteration, METRIC_PENALTY)
+
+    warn_length_mismatch("phi_values", phi_series, "penalties_scaled", penalty_scaled_series,
+                         "Cost/penalty plot")
+    phi_series, penalty_scaled_series = trim_to_min_length(phi_series, penalty_scaled_series)
+    if not phi_series:
+        raise RuntimeError("Empty RL series for cost/penalty plot.")
+
+    cost_series = compute_cost_series(phi_series, penalty_scaled_series, config)
+
+    averaged_cost, averaged_episodes = block_average(cost_series, average_window)
+    averaged_penalty, _ = block_average(penalty_scaled_series, average_window)
+    raw_episodes = list(range(1, len(cost_series) + 1))
+
+    baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
+    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir)
+    baseline_phi = float(baseline_metrics.get("phi", baseline_metrics.get("greedy_phi", 0.0)))
+    baseline_penalty = float(baseline_metrics.get("penalty", baseline_metrics.get("greedy_penalty", 0.0)))
+    baseline_penalty_scaled = baseline_penalty * scaling
+    baseline_cost = compute_cost_series([baseline_phi], [baseline_penalty_scaled], config)[0]
+    baseline_penalty_plot = baseline_penalty_scaled
+
+    fig, ax_cost = plt.subplots(figsize=(10, 6))
+    ax_pen = ax_cost.twinx()
+
+    strict_mode = _is_strict_eval_series(iteration)
+    x_label = "Strict evaluation index" if strict_mode else "Training episode"
+
+    ax_cost.plot(averaged_episodes, averaged_cost, label="Cost RL", color="tab:blue", linewidth=2)
+    ax_cost.plot([1, raw_episodes[-1]], [baseline_cost, baseline_cost],
+                 label="Cost Greedy", color="tab:orange", linestyle="--")
+
+    ax_pen.plot(averaged_episodes, averaged_penalty, label=f"{penalty_label} RL",
+                color="tab:red", linewidth=2)
+    ax_pen.plot([1, raw_episodes[-1]], [baseline_penalty_plot, baseline_penalty_plot],
+                label=f"{penalty_label} Greedy", color="tab:purple", linestyle="--")
+
+    ax_cost.set_xlabel(x_label, fontsize=16)
+    ax_cost.set_ylabel("Cost", fontsize=16)
+    ax_pen.set_ylabel("Penalty", fontsize=16)
+    ax_cost.grid(True, alpha=0.3)
+
+    if raw_episodes:
+        if len(raw_episodes) == 1:
+            ax_cost.set_xlim(0.5, 1.5)
+        else:
+            ax_cost.set_xlim(1, raw_episodes[-1])
+
+    y_cost_min, y_cost_max = compute_ylim(cost_series, baseline_cost, None)
+    ax_cost.set_ylim(y_cost_min, y_cost_max)
+    y_pen_min, y_pen_max = compute_ylim(penalty_scaled_series, baseline_penalty_plot, None)
+    ax_pen.set_ylim(y_pen_min, y_pen_max)
+
+    lines1, labels1 = ax_cost.get_legend_handles_labels()
+    lines2, labels2 = ax_pen.get_legend_handles_labels()
+    ax_cost.legend(lines1 + lines2, labels1 + labels2, fontsize=12, loc="best")
+    ax_cost.tick_params(axis="both", labelsize=12)
+    ax_pen.tick_params(axis="y", labelsize=12)
+
+    plt.tight_layout()
+    plt.savefig(output_path)
+    legacy_output = os.path.join(results_dir, "cost_penalty_vs_greedy.png")
     if os.path.abspath(output_path) != os.path.abspath(legacy_output):
         plt.savefig(legacy_output)
     return output_path
@@ -395,7 +573,17 @@ def main() -> None:
         average_window,
         args.ymax,
     )
+    cost_penalty_path = os.path.join(results_dir, "cost_penalty_vs_greedy.png")
+    cost_penalty_path = os.path.abspath(cost_penalty_path)
+    cost_penalty_path = build_cost_penalty_plot(
+        experiment_folder,
+        results_dir,
+        iteration_path,
+        cost_penalty_path,
+        average_window,
+    )
     print(f"График сохранён в {plot_path}")
+    print(f"Cost/penalty график сохранён в {cost_penalty_path}")
 
 
 if __name__ == "__main__":
