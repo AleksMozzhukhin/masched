@@ -32,6 +32,8 @@ if __name__ == '__main__':
                         help='Training device preference: auto/cpu/cuda/mps')
     parser.add_argument('--num-envs', type=str, default=None,
                         help='Number of parallel envs. Use "none" to keep config/default.')
+    parser.add_argument('--telemetry', action='store_true',
+                        help='Enable runtime telemetry logging for performance analysis.')
     args = parser.parse_args()
 
     Config.load_config(args.experiment_folder)
@@ -48,6 +50,8 @@ if __name__ == '__main__':
             config.mate.num_envs = None
         else:
             config.mate.num_envs = int(args.num_envs)
+    if args.telemetry:
+        config.mate.telemetry_enabled = True
 
     folder_name = datetime.now().strftime('%Y-%m-%d,%H-%M-%S')
     result_path = os.path.join(args.experiment_folder, args.name + '_' + folder_name)

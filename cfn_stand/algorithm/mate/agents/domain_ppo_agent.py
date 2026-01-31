@@ -185,6 +185,9 @@ class BaseDomainPPOAgent(object):
         # Keep plot_period from config; batching handled by HistoryTracker.
         self.tracker.set_plot_period(self.plot_period)
 
+        cfg = Config.config()
+        self.telemetry_enabled = bool(getattr(getattr(cfg, "mate", None), "telemetry_enabled", False)) if cfg else False
+
         self.set_experiment_identifier(False)
 
     def _mps_is_available(self):
@@ -681,7 +684,11 @@ class BaseDomainPPOAgent(object):
                 and training_episode > 0
             )
             if should_plot:
+                if tele:
+                    t0 = time.perf_counter()
                 PhiCalculator.plot_train_validation()
+                if tele:
+                    plot_sec = time.perf_counter() - t0
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps = max(0, self.eps - self.epsilon_decrease_value)
@@ -1130,8 +1137,27 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         return new_action, new_log_prob, max_frac, avail_bw
 
     def run_episode(self):
+        tele = bool(getattr(self, "telemetry_enabled", False))
+        if tele:
+            t_reset = 0.0
+            t_set_tasks = 0.0
+            t_domain_state = 0.0
+            t_domain_infer = 0.0
+            t_select_valid = 0.0
+            t_hg_state = 0.0
+            t_hg_infer = 0.0
+            t_step_send = 0.0
+            t_step_recv = 0.0
+            t_bootstrap = 0.0
+            loop_steps = 0
+            active_env_steps = 0
+
         # 1. Reset envs and distribute tasks
+        if tele:
+            t0 = time.perf_counter()
         self.vec_env.call_all('reset')
+        if tele:
+            t_reset += time.perf_counter() - t0
 
         all_tasks = self.env.current_tasks
         n_total_tasks = len(all_tasks)
@@ -1143,7 +1169,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         # while parallelism yields more on-policy data and batched GPU inference.
         tasks_per_env = [all_tasks for _ in range(self.num_envs)]
 
+        if tele:
+            t0 = time.perf_counter()
         self.vec_env.call('set_current_tasks', [[t] for t in tasks_per_env])
+        if tele:
+            t_set_tasks += time.perf_counter() - t0
         current_tasks = self.vec_env.call_all('get_next_task')
 
         # 2. Initialize history buffers
@@ -1182,6 +1212,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             active_idx = [i for i, active in enumerate(active_envs) if active]
             # Safe placeholder for inactive envs
             safe_task_idx = active_idx[0]
+            if tele:
+                loop_steps += 1
+                active_env_steps += len(active_idx)
 
             chosen_nodes_per_env = [{} for _ in range(self.num_envs)]
             max_fractions_per_env = [{} for _ in range(self.num_envs)]
@@ -1192,12 +1225,20 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 # Get states
                 args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx], domain_id)
                              for i in range(self.num_envs)]
+                if tele:
+                    t0 = time.perf_counter()
                 d_states_all = self.vec_env.call('get_domain_state', args_list)
+                if tele:
+                    t_domain_state += time.perf_counter() - t0
                 active_d_states = np.array([d_states_all[i] for i in active_idx])
 
                 # Inference (GPU)
+                if tele:
+                    t0 = time.perf_counter()
                 d_actions, d_log_probs, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
                 d_values = self.run_critic(self.domain_critics[domain_id], active_d_states)
+                if tele:
+                    t_domain_infer += time.perf_counter() - t0
 
                 # Select a valid node (parallel in workers)
                 sel_args = []
@@ -1211,7 +1252,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
                 safe_sel_args = [sel_args[active_idx.index(i)] if active_envs[i] else sel_args[0]
                                  for i in range(self.num_envs)]
+                if tele:
+                    t0 = time.perf_counter()
                 selection_results = self.vec_env.call('select_valid_node', safe_sel_args)
+                if tele:
+                    t_select_valid += time.perf_counter() - t0
 
                 # Record results
                 for idx_in_batch, env_i in enumerate(active_idx):
@@ -1239,14 +1284,24 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     hg_args_list.append((current_tasks[safe_task_idx], chosen_nodes_per_env[safe_task_idx],
                                          max_fractions_per_env[safe_task_idx]))
 
+            if tele:
+                t0 = time.perf_counter()
             hg_states_all = self.vec_env.call('get_hg_state', hg_args_list)
+            if tele:
+                t_hg_state += time.perf_counter() - t0
             active_hg_states = np.array([hg_states_all[i] for i in active_idx])
 
             # HG inference (GPU)
+            if tele:
+                t0 = time.perf_counter()
             hg_actions, hg_log_probs, hg_raw_probs, hg_logits = self.act(self.hg_actor, active_hg_states)
             hg_values = self.run_critic(self.hg_critic, active_hg_states)
+            if tele:
+                t_hg_infer += time.perf_counter() - t0
 
             # --- Step phase ---
+            if tele:
+                t0 = time.perf_counter()
             for i in range(self.num_envs):
                 if active_envs[i]:
                     idx_in_batch = active_idx.index(i)
@@ -1267,8 +1322,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         fargs = (act_vals, chosen_nodes_per_env[i], task, fracs, available_bw_per_env[i])
 
                     self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
+            if tele:
+                t_step_send += time.perf_counter() - t0
 
             # Receive step results
+            if tele:
+                t0 = time.perf_counter()
             for i in range(self.num_envs):
                 if active_envs[i]:
                     result = self.vec_env.remotes[i].recv()
@@ -1292,8 +1351,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     current_tasks[i] = next_task
                     if next_task is None:
                         active_envs[i] = False
+            if tele:
+                t_step_recv += time.perf_counter() - t0
 
         # 4. Bootstrap last value
+        if tele:
+            t0 = time.perf_counter()
         for i in range(self.num_envs):
             if env_buffers[i] is None: continue
             ptr = env_buffers[i]['ptr']
@@ -1302,6 +1365,26 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 env_buffers[i]['hg']['values'][ptr] = 0.0
                 for d_id in self.env.domain_ids:
                     env_buffers[i]['domains'][d_id]['values'][ptr] = 0.0
+        if tele:
+            t_bootstrap += time.perf_counter() - t0
+
+        if tele:
+            self._last_rollout_telemetry = {
+                "reset_sec": t_reset,
+                "set_tasks_sec": t_set_tasks,
+                "domain_state_sec": t_domain_state,
+                "domain_infer_sec": t_domain_infer,
+                "select_valid_sec": t_select_valid,
+                "hg_state_sec": t_hg_state,
+                "hg_infer_sec": t_hg_infer,
+                "step_send_sec": t_step_send,
+                "step_recv_sec": t_step_recv,
+                "bootstrap_sec": t_bootstrap,
+                "loop_steps": loop_steps,
+                "active_env_steps": active_env_steps,
+                "num_envs": int(self.num_envs),
+                "num_domains": int(len(self.env.domain_ids)),
+            }
 
         return env_buffers
 
@@ -1323,16 +1406,31 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         pre_ok = self._run_penalty_consistency_check("pre")
 
+        tele = bool(getattr(self, "telemetry_enabled", False))
+
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
+            if tele:
+                ep_start = time.perf_counter()
+                rollout_sec = 0.0
+                update_sec = 0.0
+                metrics_sec = 0.0
+                strict_sec = 0.0
+                plot_sec = 0.0
 
             # ---------- rollout (vec env) ----------
+            if tele:
+                t0 = time.perf_counter()
             env_buffers = self.run_episode()
+            if tele:
+                rollout_sec = time.perf_counter() - t0
             env_buffers = [b for b in env_buffers if b is not None]
             if not env_buffers:
                 continue
 
             # ---------- aggregate + PPO update ----------
+            if tele:
+                t0 = time.perf_counter()
             all_hg = defaultdict(list)
             domain_collections = {d_id: defaultdict(list) for d_id in self.env.domain_ids}
 
@@ -1396,11 +1494,17 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     d_returns, d_adv,
                     d_log_probs
                 )
+            if tele:
+                update_sec = time.perf_counter() - t0
 
             # ---------- training metrics from workers ----------
+            if tele:
+                t0 = time.perf_counter()
             metrics_list = self.vec_env.call_all("get_episode_metrics")
             metrics_list = [m for m in metrics_list if isinstance(m, dict)]
             self.vec_env.call_all("end_episode")  # clear workers after reading metrics
+            if tele:
+                metrics_sec = time.perf_counter() - t0
 
             def _avg_hist(hists):
                 hists = [h for h in hists if isinstance(h, list) and len(h) > 0]
@@ -1431,7 +1535,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             if did_strict_test:
                 # Important: eps=0.0 (deterministic). Prefer keeping current device (usually GPU),
                 # but you can pass device="cpu" if that is more stable.
+                if tele:
+                    t0 = time.perf_counter()
                 strict_metrics = self.evaluate_on_env(self.env, eps=0.0, device=str(self.device))
+                if tele:
+                    strict_sec = time.perf_counter() - t0
 
             # Unprefixed keys are strict-only
             logged_strict = False
@@ -1485,7 +1593,40 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 and training_episode > 0
             )
             if should_plot:
+                if tele:
+                    t0 = time.perf_counter()
                 PhiCalculator.plot_train_validation()
+                if tele:
+                    plot_sec = time.perf_counter() - t0
+
+            if tele:
+                total_sec = time.perf_counter() - ep_start
+                LOG.info(
+                    "TELEMETRY episode=%d total=%.6f rollout=%.6f update=%.6f metrics=%.6f strict=%.6f plot=%.6f",
+                    training_episode, total_sec, rollout_sec, update_sec, metrics_sec, strict_sec, plot_sec
+                )
+                roll = getattr(self, "_last_rollout_telemetry", None)
+                if isinstance(roll, dict):
+                    LOG.info(
+                        "TELEMETRY_ROLLOUT episode=%d reset=%.6f set_tasks=%.6f domain_state=%.6f domain_infer=%.6f "
+                        "select_valid=%.6f hg_state=%.6f hg_infer=%.6f step_send=%.6f step_recv=%.6f bootstrap=%.6f "
+                        "loop_steps=%d active_env_steps=%d num_envs=%d num_domains=%d",
+                        training_episode,
+                        float(roll.get("reset_sec", 0.0)),
+                        float(roll.get("set_tasks_sec", 0.0)),
+                        float(roll.get("domain_state_sec", 0.0)),
+                        float(roll.get("domain_infer_sec", 0.0)),
+                        float(roll.get("select_valid_sec", 0.0)),
+                        float(roll.get("hg_state_sec", 0.0)),
+                        float(roll.get("hg_infer_sec", 0.0)),
+                        float(roll.get("step_send_sec", 0.0)),
+                        float(roll.get("step_recv_sec", 0.0)),
+                        float(roll.get("bootstrap_sec", 0.0)),
+                        int(roll.get("loop_steps", 0)),
+                        int(roll.get("active_env_steps", 0)),
+                        int(roll.get("num_envs", 0)),
+                        int(roll.get("num_domains", 0)),
+                    )
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps -= self.epsilon_decrease_value
