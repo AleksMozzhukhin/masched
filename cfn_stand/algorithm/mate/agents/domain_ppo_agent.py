@@ -95,13 +95,33 @@ class BaseDomainPPOAgent(object):
 
         # 1. Choose the best training device (GPU/MPS/CPU) once
         self.train_device = self._select_device(device_preference)
-        LOG.info(f"Training device selected: {self.train_device}")
+        LOG.info("Training device selected: %s", self.train_device)
 
-        # 2. Initialize current device as CPU (models are created there)
-        self.device = torch.device('cpu')
+        # 2. Rollout always runs on CPU models; training may use a separate accelerator copy.
+        self.rollout_device = torch.device("cpu")
+        self.device = self.rollout_device
+        self._separate_train_models = self.train_device.type != "cpu"
 
-        # 3. Move models to the training device at start (weight init, etc.)
-        self._move_models_to(self.train_device)
+        if self._separate_train_models:
+            # Create a separate training copy of the models on the accelerator.
+            self.train_hg_actor = copy.deepcopy(self.hg_actor)
+            self.train_hg_critic = copy.deepcopy(self.hg_critic)
+            self.train_domain_actors = {k: copy.deepcopy(v) for k, v in self.domain_actors.items()}
+            self.train_domain_critics = {k: copy.deepcopy(v) for k, v in self.domain_critics.items()}
+            self._move_model_set_to(
+                self.train_device,
+                self.train_hg_actor,
+                self.train_hg_critic,
+                self.train_domain_actors,
+                self.train_domain_critics,
+                optimizer=None,
+            )
+        else:
+            # Shared models (CPU-only training)
+            self.train_hg_actor = self.hg_actor
+            self.train_hg_critic = self.hg_critic
+            self.train_domain_actors = self.domain_actors
+            self.train_domain_critics = self.domain_critics
 
         # TensorFlow used tf.keras.optimizers.Adam here.
         # PyTorch uses torch.optim.Adam.
@@ -109,11 +129,11 @@ class BaseDomainPPOAgent(object):
         # as before: one optimizer for all trainable_variables.
         if optimizer is None:
             params = []
-            params += list(self.hg_actor.parameters())
-            params += list(self.hg_critic.parameters())
-            for _domain_id, domain_actor in self.domain_actors.items():
+            params += list(self.train_hg_actor.parameters())
+            params += list(self.train_hg_critic.parameters())
+            for _domain_id, domain_actor in self.train_domain_actors.items():
                 params += list(domain_actor.parameters())
-            for _domain_id, domain_critic in self.domain_critics.items():
+            for _domain_id, domain_critic in self.train_domain_critics.items():
                 params += list(domain_critic.parameters())
 
             self.optimizer = optim.Adam(
@@ -193,35 +213,45 @@ class BaseDomainPPOAgent(object):
     def _mps_is_available(self):
         return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
 
-    def _move_models_to(self, target_device_input):
+    def _move_model_set_to(self, target_device_input, hg_actor, hg_critic, domain_actors, domain_critics, optimizer=None):
         """
-        Moves all agent models to the specified device.
+        Move a specific model set to the target device.
         """
         target_device = torch.device(target_device_input)
-        self.device = target_device
 
-        # 1. Move hypergraph models (if any)
-        if hasattr(self, 'hg_actor') and self.hg_actor:
-            self.hg_actor.to(target_device)
-        if hasattr(self, 'hg_critic') and self.hg_critic:
-            self.hg_critic.to(target_device)
-
-        # 2. Move domain models
-        if hasattr(self, 'domain_actors') and self.domain_actors:
-            for actor in self.domain_actors.values():
+        if hg_actor is not None:
+            hg_actor.to(target_device)
+        if hg_critic is not None:
+            hg_critic.to(target_device)
+        if domain_actors:
+            for actor in domain_actors.values():
                 actor.to(target_device)
-        if hasattr(self, 'domain_critics') and self.domain_critics:
-            for critic in self.domain_critics.values():
+        if domain_critics:
+            for critic in domain_critics.values():
                 critic.to(target_device)
 
-            # --- OPTIMIZER STATE TRANSFER ---
-            # If the optimizer already exists, move its internal buffers (momentum, variance)
-            # to the target device, otherwise training will break.
-        if hasattr(self, 'optimizer') and self.optimizer:
-            for state in self.optimizer.state.values():
+        # Move optimizer state if provided
+        if optimizer is not None:
+            for state in optimizer.state.values():
                 for k, v in state.items():
                     if isinstance(v, torch.Tensor):
                         state[k] = v.to(target_device)
+
+    def _move_models_to(self, target_device_input):
+        """
+        Moves rollout models to the specified device (legacy helper).
+        """
+        target_device = torch.device(target_device_input)
+        self.device = target_device
+        opt = self.optimizer if not getattr(self, "_separate_train_models", False) else None
+        self._move_model_set_to(
+            target_device,
+            self.hg_actor,
+            self.hg_critic,
+            self.domain_actors,
+            self.domain_critics,
+            optimizer=opt,
+        )
 
     def _select_device(self, preference):
         """Selects and returns a torch.device for training."""
@@ -246,6 +276,20 @@ class BaseDomainPPOAgent(object):
             return torch.device("mps")
 
         return torch.device("cpu")
+
+    @staticmethod
+    def _state_dict_to_cpu(src_model):
+        return {k: v.detach().cpu() for k, v in src_model.state_dict().items()}
+
+    def _sync_train_to_rollout(self):
+        if not getattr(self, "_separate_train_models", False):
+            return
+        self.hg_actor.load_state_dict(self._state_dict_to_cpu(self.train_hg_actor))
+        self.hg_critic.load_state_dict(self._state_dict_to_cpu(self.train_hg_critic))
+        for k, actor in self.domain_actors.items():
+            actor.load_state_dict(self._state_dict_to_cpu(self.train_domain_actors[k]))
+        for k, critic in self.domain_critics.items():
+            critic.load_state_dict(self._state_dict_to_cpu(self.train_domain_critics[k]))
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
@@ -352,7 +396,7 @@ class BaseDomainPPOAgent(object):
         returns, advantages = self.gae_estimation_partial(rewards, values, last_value)
         for start in range(0, len(states), self.partial_history_size):
             end = min(start + self.partial_history_size, len(states))
-            self.run_update(self.hg_actor, self.hg_critic,
+            self.run_update(self.train_hg_actor, self.train_hg_critic,
                             states[start:end], actions[start:end], returns[start:end],
                             advantages[start:end], log_probs[start:end])
 
@@ -363,28 +407,27 @@ class BaseDomainPPOAgent(object):
             for start in range(0, len(d_states), self.partial_history_size):
                 end = min(start + self.partial_history_size, len(d_states))
                 self.run_update(
-                    self.domain_actors[domain_id], self.domain_critics[domain_id],
+                    self.train_domain_actors[domain_id], self.train_domain_critics[domain_id],
                     d_states[start:end], d_actions[start:end], d_returns[start:end],
                     d_advantages[start:end], d_log_probs[start:end])
 
     def run_update_full(self, rewards, values, last_value, states, actions, log_probs, domain_history):
         returns, advantages = self.gae_estimation_full(rewards, values, last_value)
-        self.run_update(self.hg_actor, self.hg_critic, states, actions, returns, advantages, log_probs)
+        self.run_update(self.train_hg_actor, self.train_hg_critic, states, actions, returns, advantages, log_probs)
         for domain_id, history in domain_history.items():
             d_states, d_actions, d_rewards, d_log_probs, d_values, _ = history
             d_values, d_last_value = d_values[:-1], d_values[-1]
             d_returns, d_advantages = self.gae_estimation_full(d_rewards, d_values, d_last_value)
             self.run_update(
-                self.domain_actors[domain_id], self.domain_critics[domain_id],
+                self.train_domain_actors[domain_id], self.train_domain_critics[domain_id],
                 d_states, d_actions, d_returns, d_advantages, d_log_probs
             )
 
-    def evaluate_on_env(self, env, *, eps: float = 0.0, device: str | None = None):
+    def evaluate_on_env(self, env, *, eps: float = 0.0, device: str | None = None, model_set: str = "rollout"):
         """
         Strict evaluation on a single environment.
         - eps=0.0 => deterministic (no epsilon-greedy)
-        - device defaults to the current one (to avoid extra transfers),
-          but you can pass "cpu" if needed.
+        - device defaults to rollout/train device based on model_set.
         Returns dict from env.get_episode_metrics() (phi computed as in plotter.py).
         """
         prev_eps = self.eps
@@ -393,8 +436,21 @@ class BaseDomainPPOAgent(object):
         prev_env_tracker_enabled = None
         prev_fail_tracker_enabled = None
 
+        if model_set == "train":
+            hg_actor = self.train_hg_actor
+            hg_critic = self.train_hg_critic
+            domain_actors = self.train_domain_actors
+            domain_critics = self.train_domain_critics
+            default_device = str(self.train_device)
+        else:
+            hg_actor = self.hg_actor
+            hg_critic = self.hg_critic
+            domain_actors = self.domain_actors
+            domain_critics = self.domain_critics
+            default_device = str(self.rollout_device)
+
         if device is None:
-            device = prev_device
+            device = default_device
 
         # Switch to strict mode
         self.eps = float(eps)
@@ -411,9 +467,8 @@ class BaseDomainPPOAgent(object):
                 prev_fail_tracker_enabled = ft._enabled
                 ft._enabled = False
 
-        # Important: do not leave models on a different device after evaluate
-        self._move_models_to(device)
-        self.device = device
+        # Use selected device for tensor placement (models are already on it)
+        self.device = torch.device(device)
 
         try:
             env.reset()
@@ -426,7 +481,7 @@ class BaseDomainPPOAgent(object):
 
                 for domain_id in env.domain_ids:
                     d_state = env.get_domain_state(task, domain_id)
-                    _, _, _, d_logits = self.act(self.domain_actors[domain_id], d_state)
+                    _, _, _, d_logits = self.act(domain_actors[domain_id], d_state)
 
                     logits_np = d_logits.detach().cpu().numpy()
                     chosen_node, _, max_frac, avail_b = env.select_valid_node(
@@ -438,7 +493,7 @@ class BaseDomainPPOAgent(object):
                     available_bw[domain_id] = float(avail_b) if avail_b is not None else 0.0
 
                 hg_state = env.get_hg_state(task, chosen_nodes, max_fractions)
-                hg_action, _, _, hg_logits = self.act(self.hg_actor, hg_state)
+                hg_action, _, _, hg_logits = self.act(hg_actor, hg_state)
 
                 action_idx = int(hg_action.item())
 
@@ -468,7 +523,6 @@ class BaseDomainPPOAgent(object):
 
             # Restore agent parameters
             self.eps = prev_eps
-            self._move_models_to(prev_device)
             self.device = prev_device
             if prev_logging is not None:
                 env.logging_enabled = prev_logging
@@ -486,7 +540,12 @@ class BaseDomainPPOAgent(object):
                 LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: no tasks available !!!", label)
                 return False
 
-            metrics = self.evaluate_on_env(self.env, eps=0.0, device=str(self.device))
+            metrics = self.evaluate_on_env(
+                self.env,
+                eps=0.0,
+                device=str(self.rollout_device),
+                model_set="rollout",
+            )
             penalties_unscaled = metrics.get("penalties_unscaled", [])
             if not penalties_unscaled:
                 LOG.warning("!!! PENALTY CONSISTENCY CHECK [%s] FAILED: penalties_unscaled missing !!!", label)
@@ -625,7 +684,12 @@ class BaseDomainPPOAgent(object):
             if did_strict_test:
                 saved_eps = self.eps
                 self.eps = 0.0
-                strict_metrics = self.evaluate_on_env(self.env)
+                strict_metrics = self.evaluate_on_env(
+                    self.env,
+                    eps=0.0,
+                    device=str(self.rollout_device),
+                    model_set="rollout",
+                )
                 self.eps = saved_eps
 
             # Write "correctness" series ONLY on strict episodes
@@ -820,19 +884,21 @@ class BaseDomainPPOAgent(object):
 
     def save_model(self, checkpoint_dir):
         # TODO save domain models too (сохраняем как и раньше только гиперграф)
-        torch.save(self.hg_actor.state_dict(), checkpoint_dir + '/actor.pt')
-        torch.save(self.hg_critic.state_dict(), checkpoint_dir + '/critic.pt')
+        torch.save(self.train_hg_actor.state_dict(), checkpoint_dir + '/actor.pt')
+        torch.save(self.train_hg_critic.state_dict(), checkpoint_dir + '/critic.pt')
 
     def load_model(self, actor_model, critic_model):
         # In the new version we expect a state_dict (PyTorch)
         if isinstance(actor_model, dict):
-            self.hg_actor.load_state_dict(actor_model)
+            self.train_hg_actor.load_state_dict(actor_model)
         if isinstance(critic_model, dict):
-            self.hg_critic.load_state_dict(critic_model)
+            self.train_hg_critic.load_state_dict(critic_model)
+        self._sync_train_to_rollout()
 
     def load_saved_model(self, model_dir):
-        self.hg_actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
-        self.hg_critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
+        self.train_hg_actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
+        self.train_hg_critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
+        self._sync_train_to_rollout()
         self.model_dir = model_dir
         self.reload_model = True
 
@@ -1391,18 +1457,20 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
     def train_and_evaluate(self):
         """
         Important invariants:
-        1) Rollout + update run on train_device (if it is an accelerator), without constant CPU transfers.
+        1) Rollout runs on CPU models; update runs on train_device (GPU/MPS/CPU).
         2) train_* are metrics by workers/chunks (anything is allowed).
         3) Unprefixed keys (phi_values, penalties, ...) are STRICT full-eval only.
            This is needed for a fair comparison in plotter.py: RL(full) vs Greedy(full).
         """
         if self.plot_period and self.plot_period > 0:
             PhiCalculator.set_plot_period(self.plot_period)
-        is_accelerator = self.train_device.type != "cpu"
-
-        # Keep models on train_device permanently (key for effective GPU usage)
-        self._move_models_to(self.train_device if is_accelerator else "cpu")
-        self.device = self.train_device if is_accelerator else "cpu"
+        LOG.info(
+            "Devices: rollout=%s train=%s separate_models=%s",
+            self.rollout_device,
+            self.train_device,
+            bool(getattr(self, "_separate_train_models", False)),
+        )
+        self.device = self.rollout_device
 
         pre_ok = self._run_penalty_consistency_check("pre")
 
@@ -1421,6 +1489,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             # ---------- rollout (vec env) ----------
             if tele:
                 t0 = time.perf_counter()
+            self.device = self.rollout_device
             env_buffers = self.run_episode()
             if tele:
                 rollout_sec = time.perf_counter() - t0
@@ -1469,9 +1538,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             hg_adv = np.concatenate(all_hg["advantages"], axis=0)
             hg_log_probs = np.concatenate(all_hg["log_probs"], axis=0)
 
+            self.device = self.train_device
             # run_update can return 3 or 4 values; unpack defensively
             _, _, _, *_ = self.run_update(
-                self.hg_actor, self.hg_critic,
+                self.train_hg_actor, self.train_hg_critic,
                 hg_states, hg_actions,
                 hg_returns, hg_adv,
                 hg_log_probs
@@ -1489,13 +1559,16 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 d_log_probs = np.concatenate(col["log_probs"], axis=0)
 
                 _, _, _, *_ = self.run_update(
-                    self.domain_actors[d_id], self.domain_critics[d_id],
+                    self.train_domain_actors[d_id], self.train_domain_critics[d_id],
                     d_states, d_actions,
                     d_returns, d_adv,
                     d_log_probs
                 )
             if tele:
                 update_sec = time.perf_counter() - t0
+
+            # Sync updated weights to rollout (CPU) models for next rollout/strict eval
+            self._sync_train_to_rollout()
 
             # ---------- training metrics from workers ----------
             if tele:
@@ -1537,7 +1610,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 # but you can pass device="cpu" if that is more stable.
                 if tele:
                     t0 = time.perf_counter()
-                strict_metrics = self.evaluate_on_env(self.env, eps=0.0, device=str(self.device))
+                strict_metrics = self.evaluate_on_env(
+                    self.env,
+                    eps=0.0,
+                    device=str(self.rollout_device),
+                    model_set="rollout",
+                )
                 if tele:
                     strict_sec = time.perf_counter() - t0
 
@@ -1579,8 +1657,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             # ---------- checkpoint + persist + plots ----------
             if training_episode == self.eval_period - 1 and self.save_checkpoints:
                 sample_state = hg_states[0]
-                self.hg_actor._set_inputs(sample_state)
-                self.hg_critic._set_inputs(sample_state)
+                self.train_hg_actor._set_inputs(sample_state)
+                self.train_hg_critic._set_inputs(sample_state)
                 self.save_model(self.checkpoint_dir)
 
             if logged_strict:
