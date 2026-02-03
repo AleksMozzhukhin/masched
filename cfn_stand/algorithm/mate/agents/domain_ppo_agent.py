@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import itertools
+import json
 import os
 import random
 import copy
@@ -280,6 +281,27 @@ class BaseDomainPPOAgent(object):
     @staticmethod
     def _state_dict_to_cpu(src_model):
         return {k: v.detach().cpu() for k, v in src_model.state_dict().items()}
+
+    def _telemetry_time_path(self) -> str:
+        folder = getattr(HistoryTracker, "_result_folder", ".")
+        return os.path.join(folder, "episode_time_sec.jsonl")
+
+    def _append_episode_time(self, episode: int, elapsed_sec: float, duration_sec: float) -> None:
+        path = self._telemetry_time_path()
+        payload = {
+            "episode": int(episode),
+            "elapsed_sec": float(elapsed_sec),
+            "duration_sec": float(duration_sec),
+            "wall_time": float(time.time()),
+        }
+        try:
+            base_dir = os.path.dirname(path)
+            if base_dir:
+                os.makedirs(base_dir, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except OSError:
+            LOG.warning("Failed to write telemetry time to %s", path, exc_info=True)
 
     def _sync_train_to_rollout(self):
         if not getattr(self, "_separate_train_models", False):
@@ -593,9 +615,14 @@ class BaseDomainPPOAgent(object):
         is_accelerator = self.train_device.type != 'cpu'
 
         pre_ok = self._run_penalty_consistency_check("pre")
+        tele = bool(getattr(self, "telemetry_enabled", False))
+        if tele:
+            self._telemetry_start_time = time.perf_counter()
 
         for training_episode in range(self.eval_period):
             LOG.info(f"Train Episode {training_episode}/{self.eval_period}")
+            if tele:
+                ep_start = time.perf_counter()
 
             if is_accelerator:
                 self._move_models_to(self.train_device)
@@ -753,6 +780,12 @@ class BaseDomainPPOAgent(object):
                 PhiCalculator.plot_train_validation()
                 if tele:
                     plot_sec = time.perf_counter() - t0
+
+            if tele:
+                now = time.perf_counter()
+                total_sec = now - ep_start
+                elapsed_sec = now - self._telemetry_start_time
+                self._append_episode_time(training_episode, elapsed_sec, total_sec)
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:
                 self.eps = max(0, self.eps - self.epsilon_decrease_value)
@@ -1475,6 +1508,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         pre_ok = self._run_penalty_consistency_check("pre")
 
         tele = bool(getattr(self, "telemetry_enabled", False))
+        if tele:
+            self._telemetry_start_time = time.perf_counter()
 
         for training_episode in range(self.eval_period):
             LOG.info(f"Episode {training_episode}...")
@@ -1678,11 +1713,14 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     plot_sec = time.perf_counter() - t0
 
             if tele:
-                total_sec = time.perf_counter() - ep_start
+                now = time.perf_counter()
+                total_sec = now - ep_start
+                elapsed_sec = now - self._telemetry_start_time
                 LOG.info(
                     "TELEMETRY episode=%d total=%.6f rollout=%.6f update=%.6f metrics=%.6f strict=%.6f plot=%.6f",
                     training_episode, total_sec, rollout_sec, update_sec, metrics_sec, strict_sec, plot_sec
                 )
+                self._append_episode_time(training_episode, elapsed_sec, total_sec)
                 roll = getattr(self, "_last_rollout_telemetry", None)
                 if isinstance(roll, dict):
                     LOG.info(

@@ -28,8 +28,6 @@ METRIC_PATTERNS = {
     METRIC_PENALTY: "penalties",
     METRIC_PENALTY_UNSCALED: "penalties_unscaled",
 }
-
-
 def _is_strict_eval_series(iteration_dir: str) -> bool:
     """Detect if RL series comes from strict/full-eval checkpoints."""
     run_dir = os.path.abspath(os.path.join(iteration_dir, os.pardir))
@@ -106,8 +104,14 @@ def collect_rl_series(iteration_dir: str, metric_key: str) -> List[float]:
     if not pattern or not extractor:
         raise RuntimeError(f"Unknown metric key: {metric_key}")
 
+    if metric_key == METRIC_PENALTY:
+        # Avoid matching penalties_unscaled_* when collecting scaled penalties.
+        glob_pattern = "penalties_[0-9]*-*.json"
+    else:
+        glob_pattern = f"{pattern}_*-*.json"
+
     metric_files = sorted(
-        glob(os.path.join(iteration_dir, f"{pattern}_*-*.json")),
+        glob(os.path.join(iteration_dir, glob_pattern)),
         key=_extract_episode_start,
     )
     if not metric_files:
@@ -374,7 +378,7 @@ def build_plot(
         rl_label = "φ RL (strict)" if strict_mode else "φ RL"
     ax.plot(averaged_episodes, averaged_values, label=rl_label, color="tab:blue", linewidth=2)
 
-    ax.plot([1, raw_episodes[-1]], [baseline_value, baseline_value],
+    ax.plot([raw_episodes[0], raw_episodes[-1]], [baseline_value, baseline_value],
             label="φ Greedy", color="tab:orange", linestyle="--")
 
     if _is_strict_eval_series(iteration):
@@ -460,12 +464,12 @@ def build_cost_penalty_plot(
     x_label = "Strict evaluation index" if strict_mode else "Training episode"
 
     ax_cost.plot(averaged_episodes, averaged_cost, label="Cost RL", color="tab:blue", linewidth=2)
-    ax_cost.plot([1, raw_episodes[-1]], [baseline_cost, baseline_cost],
+    ax_cost.plot([raw_episodes[0], raw_episodes[-1]], [baseline_cost, baseline_cost],
                  label="Cost Greedy", color="tab:orange", linestyle="--")
 
     ax_pen.plot(averaged_episodes, averaged_penalty, label=f"{penalty_label} RL",
                 color="tab:red", linewidth=2)
-    ax_pen.plot([1, raw_episodes[-1]], [baseline_penalty_plot, baseline_penalty_plot],
+    ax_pen.plot([raw_episodes[0], raw_episodes[-1]], [baseline_penalty_plot, baseline_penalty_plot],
                 label=f"{penalty_label} Greedy", color="tab:purple", linestyle="--")
 
     ax_cost.set_xlabel(x_label, fontsize=16)
@@ -535,6 +539,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Принудительное верхнее значение оси Oy",
     )
+
     return parser.parse_args()
 
 
