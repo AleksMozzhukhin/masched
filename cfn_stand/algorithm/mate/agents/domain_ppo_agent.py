@@ -1320,59 +1320,68 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             available_bw_per_env = [{} for _ in range(self.num_envs)]
 
             # --- Domain phase ---
-            for domain_id in self.env.domain_ids:
-                # Get states
-                args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx], domain_id)
-                             for i in range(self.num_envs)]
-                if tele:
-                    t0 = time.perf_counter()
-                d_states_all = self.vec_env.call('get_domain_state', args_list)
-                if tele:
-                    t_domain_state += time.perf_counter() - t0
-                active_d_states = np.array([d_states_all[i] for i in active_idx])
+            # Get states for all domains in a single IPC call
+            args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx],)
+                         for i in range(self.num_envs)]
+            if tele:
+                t0 = time.perf_counter()
+            d_states_all = self.vec_env.call('get_domain_states', args_list)
+            if tele:
+                t_domain_state += time.perf_counter() - t0
+
+            env_to_batch = {env_i: idx for idx, env_i in enumerate(active_idx)}
+            safe_batch = 0
+            logits_by_env = [[] for _ in range(self.num_envs)]
+
+            for d_idx, domain_id in enumerate(self.env.domain_ids):
+                active_d_states = np.array([d_states_all[i][d_idx] for i in active_idx])
 
                 # Inference (GPU)
                 if tele:
                     t0 = time.perf_counter()
-                d_actions, d_log_probs, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
+                _, _, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
                 d_values = self.run_critic(self.domain_critics[domain_id], active_d_states)
                 if tele:
                     t_domain_infer += time.perf_counter() - t0
 
-                # Select a valid node (parallel in workers)
-                sel_args = []
+                # Record states/values/probs for active envs
                 for idx_in_batch, env_i in enumerate(active_idx):
-                    sel_args.append((
-                        current_tasks[env_i],
-                        d_logits[idx_in_batch].detach().cpu().numpy(),
-                        domain_id,
-                        self.eps
-                    ))
+                    ptr = env_buffers[env_i]['ptr']
+                    db = env_buffers[env_i]['domains'][domain_id]
+                    db['states'][ptr] = active_d_states[idx_in_batch]
+                    db['values'][ptr] = d_values[idx_in_batch].detach().cpu().item()
+                    db['probs'].append(d_raw_probs[idx_in_batch])
 
-                safe_sel_args = [sel_args[active_idx.index(i)] if active_envs[i] else sel_args[0]
-                                 for i in range(self.num_envs)]
-                if tele:
-                    t0 = time.perf_counter()
-                selection_results = self.vec_env.call('select_valid_node', safe_sel_args)
-                if tele:
-                    t_select_valid += time.perf_counter() - t0
+                # Prepare logits for batched selection (use a safe placeholder for inactive envs)
+                for env_i in range(self.num_envs):
+                    idx_in_batch = env_to_batch.get(env_i, safe_batch)
+                    logits_by_env[env_i].append(d_logits[idx_in_batch].detach().cpu().numpy())
 
-                # Record results
-                for idx_in_batch, env_i in enumerate(active_idx):
-                    res = selection_results[env_i]
-                    chosen_node, chosen_lp, max_frac, avail_bw = res
+            # Select valid nodes for all domains in a single IPC call
+            sel_args = []
+            for i in range(self.num_envs):
+                task = current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx]
+                sel_args.append((task, logits_by_env[i], self.eps))
+            if tele:
+                t0 = time.perf_counter()
+            selection_results = self.vec_env.call('select_valid_nodes', sel_args)
+            if tele:
+                t_select_valid += time.perf_counter() - t0
+
+            # Record results
+            for env_i in active_idx:
+                res_list = selection_results[env_i]
+                ptr = env_buffers[env_i]['ptr']
+                for d_idx, domain_id in enumerate(self.env.domain_ids):
+                    chosen_node, chosen_lp, max_frac, avail_bw = res_list[d_idx]
 
                     chosen_nodes_per_env[env_i][domain_id] = chosen_node
                     max_fractions_per_env[env_i][domain_id] = max_frac if max_frac is not None else 0.0
                     available_bw_per_env[env_i][domain_id] = avail_bw if avail_bw is not None else 0.0
 
-                    ptr = env_buffers[env_i]['ptr']
                     db = env_buffers[env_i]['domains'][domain_id]
-                    db['states'][ptr] = active_d_states[idx_in_batch]
                     db['actions'][ptr] = chosen_node
                     db['log_probs'][ptr] = chosen_lp
-                    db['values'][ptr] = d_values[idx_in_batch].detach().cpu().item()
-                    db['probs'].append(d_raw_probs[idx_in_batch])
 
             # --- Hypergraph phase ---
             hg_args_list = []

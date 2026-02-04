@@ -1128,6 +1128,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         # print(f'{self.domain_state_to_sequence}\n\n\n')
         # return b
 
+    def get_domain_states(self, task: Task):
+        """Return domain states for all domains in a fixed order (self.domain_ids)."""
+        return [self.get_domain_state(task, domain_id) for domain_id in self.domain_ids]
+
     def _get_domain_state_sorted(self, task: Task, domain_id: str):
         domain_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
         domain_graph = self._resource_manager.get_domain_graph(domain_id)
@@ -1258,6 +1262,22 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         # Вычисляем log_prob для выбранного действия (добавляем epsilon для стабильности)
         log_prob = np.log(probs[action] + 1e-10)
         return action, log_prob, probs
+
+    def select_valid_nodes(self, task: Task, logits_by_domain, eps: float):
+        """
+        Batch version of select_valid_node for all domains in a fixed order (self.domain_ids).
+        logits_by_domain must be a sequence aligned with self.domain_ids.
+        """
+        if logits_by_domain is None:
+            raise ValueError("logits_by_domain is None")
+        if len(logits_by_domain) != len(self.domain_ids):
+            raise ValueError(
+                f"logits_by_domain size mismatch: {len(logits_by_domain)} vs domains {len(self.domain_ids)}"
+            )
+        results = []
+        for domain_id, logits in zip(self.domain_ids, logits_by_domain):
+            results.append(self.select_valid_node(task, logits, domain_id, eps))
+        return results
 
     def _prefilter_candidate_mask(self, task: Task, domain_id: str, n_logits: int):
         """
