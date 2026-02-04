@@ -1468,6 +1468,26 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             t_bootstrap += time.perf_counter() - t0
 
         if tele:
+            pre_calls = 0
+            pre_skipped = 0
+            pre_empty = 0
+            pre_candidates = 0
+            pre_masked = 0
+            try:
+                stats_list = self.vec_env.call_all('get_prefilter_stats')
+                for st in stats_list:
+                    if not isinstance(st, dict):
+                        continue
+                    pre_calls += int(st.get("calls", 0))
+                    pre_skipped += int(st.get("skipped", 0))
+                    pre_empty += int(st.get("empty", 0))
+                    pre_candidates += int(st.get("candidates", 0))
+                    pre_masked += int(st.get("masked", 0))
+            except Exception:
+                # Telemetry must not break training
+                pre_calls = pre_skipped = pre_empty = pre_candidates = pre_masked = 0
+
+            pre_mask_ratio = (pre_masked / pre_candidates) if pre_candidates > 0 else 0.0
             self._last_rollout_telemetry = {
                 "reset_sec": t_reset,
                 "set_tasks_sec": t_set_tasks,
@@ -1483,6 +1503,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 "active_env_steps": active_env_steps,
                 "num_envs": int(self.num_envs),
                 "num_domains": int(len(self.env.domain_ids)),
+                "prefilter_calls": int(pre_calls),
+                "prefilter_skipped": int(pre_skipped),
+                "prefilter_empty": int(pre_empty),
+                "prefilter_candidates": int(pre_candidates),
+                "prefilter_masked": int(pre_masked),
+                "prefilter_mask_ratio": float(pre_mask_ratio),
             }
 
         return env_buffers
@@ -1726,7 +1752,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     LOG.info(
                         "TELEMETRY_ROLLOUT episode=%d reset=%.6f set_tasks=%.6f domain_state=%.6f domain_infer=%.6f "
                         "select_valid=%.6f hg_state=%.6f hg_infer=%.6f step_send=%.6f step_recv=%.6f bootstrap=%.6f "
-                        "loop_steps=%d active_env_steps=%d num_envs=%d num_domains=%d",
+                        "loop_steps=%d active_env_steps=%d num_envs=%d num_domains=%d "
+                        "prefilter_calls=%d prefilter_skipped=%d prefilter_empty=%d "
+                        "prefilter_candidates=%d prefilter_masked=%d prefilter_mask_ratio=%.6f",
                         training_episode,
                         float(roll.get("reset_sec", 0.0)),
                         float(roll.get("set_tasks_sec", 0.0)),
@@ -1742,6 +1770,12 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         int(roll.get("active_env_steps", 0)),
                         int(roll.get("num_envs", 0)),
                         int(roll.get("num_domains", 0)),
+                        int(roll.get("prefilter_calls", 0)),
+                        int(roll.get("prefilter_skipped", 0)),
+                        int(roll.get("prefilter_empty", 0)),
+                        int(roll.get("prefilter_candidates", 0)),
+                        int(roll.get("prefilter_masked", 0)),
+                        float(roll.get("prefilter_mask_ratio", 0.0)),
                     )
 
             if (training_episode + 1) % self.epsilon_decrease_period == 0:

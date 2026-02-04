@@ -623,6 +623,24 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         for domain_id, domain_graph in self._resource_manager._domain_graphs.items():
             n_nodes = len([i for i in domain_graph.nodes if i != 'graph_data'])
             self.domain_state_normalizers[domain_id] = WelfordStateNormalizer(4 + self.num_features * n_nodes)
+        self._reset_prefilter_stats()
+
+    def _reset_prefilter_stats(self):
+        # Prefilter telemetry counters (per-episode)
+        self._prefilter_calls = 0
+        self._prefilter_skipped = 0
+        self._prefilter_empty = 0
+        self._prefilter_candidates = 0
+        self._prefilter_masked = 0
+
+    def get_prefilter_stats(self):
+        return {
+            "calls": int(getattr(self, "_prefilter_calls", 0)),
+            "skipped": int(getattr(self, "_prefilter_skipped", 0)),
+            "empty": int(getattr(self, "_prefilter_empty", 0)),
+            "candidates": int(getattr(self, "_prefilter_candidates", 0)),
+            "masked": int(getattr(self, "_prefilter_masked", 0)),
+        }
 
     def choose_domain_candidate_greedy(self, chosen_nodes: dict[str, int]):
         if self.hg_greedy_heuristic == 'min_load':
@@ -1216,6 +1234,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self.hg_state_normalizer.reset()
             for d_norm in self.domain_state_normalizers.values():
                 d_norm.reset()
+        self._reset_prefilter_stats()
 
     # === НОВЫЕ МЕТОДЫ ДЛЯ ПОДДЕРЖКИ ВЕКТОРИЗАЦИИ ===
 
@@ -1240,12 +1259,65 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         log_prob = np.log(probs[action] + 1e-10)
         return action, log_prob, probs
 
+    def _prefilter_candidate_mask(self, task: Task, domain_id: str, n_logits: int):
+        """
+        Быстрый (без deploy_task) фильтр очевидно невозможных узлов:
+        - нет пути (all_paths[node] отсутствует или transfer_time=None)
+        - нехватка памяти (max_memory - (used_memory + task.memory) < 0)
+        Возвращает маску длины n_logits или None, если фильтрация невозможна.
+        """
+        if not self.all_paths:
+            return None
+        try:
+            domain_nodes = self._resource_manager.domain_node_sequence(domain_id)
+            if self.state_mode == 'sequence':
+                seq_indices = list(range(n_logits))
+            else:
+                mapping = self.domain_state_to_sequence.get(domain_id)
+                if not mapping or len(mapping) < n_logits:
+                    return None
+                seq_indices = [mapping[i] for i in range(n_logits)]
+
+            nodes = [domain_nodes[i] for i in seq_indices]
+            g = self._resource_manager.get_global_graph()
+
+            max_mem = np.fromiter((g.nodes[node]['max_memory'] for node in nodes),
+                                  dtype=np.float64, count=n_logits)
+            used_mem = np.fromiter((g.nodes[node].get('memory', 0) for node in nodes),
+                                   dtype=np.float64, count=n_logits)
+            mem_ok = (max_mem - (used_mem + task.memory)) >= 0
+
+            def _path_ok(node):
+                entry = self.all_paths.get(node)
+                if not entry:
+                    return False
+                transfer_time, _ = entry
+                return transfer_time is not None
+
+            path_ok = np.fromiter((_path_ok(node) for node in nodes),
+                                  dtype=bool, count=n_logits)
+            return mem_ok & path_ok
+        except Exception:
+            return None
+
     def select_valid_node(self, task: Task, logits: np.ndarray, domain_id: str, eps: float):
         """
         Запускает цикл выбора кандидата локально в процессе среды.
         Повторяет логику IndependentPPOAgent._check_node_candidates используя NumPy.
         """
         logits_work = logits.copy()
+
+        # Быстрый prefilter: маскируем явно невозможные узлы
+        self._prefilter_calls += 1
+        mask = self._prefilter_candidate_mask(task, domain_id, len(logits_work))
+        if mask is None:
+            self._prefilter_skipped += 1
+        elif not np.any(mask):
+            self._prefilter_empty += 1
+        else:
+            self._prefilter_candidates += int(mask.size)
+            self._prefilter_masked += int((~mask).sum())
+            logits_work[~mask] = -1e9
 
         # Первоначальный выбор
         action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
