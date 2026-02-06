@@ -149,6 +149,8 @@ class ResourceManager:
         self.transfer_fail = 0
         self.deadline_fail = 0
         self.fail_tracker = HistoryTracker()
+        self._last_schedule_cache = None
+        self._last_schedule_cache_key = None
 
     @property
     def number_of_domains(self):
@@ -193,6 +195,24 @@ class ResourceManager:
 
     def get_domain_graph(self, domain_id):
         return self._domain_graphs[domain_id]
+
+    @staticmethod
+    def _make_task_cache_key(task: Task):
+        return (
+            task.task_id,
+            task.start_time,
+            task.cpu,
+            task.memory,
+            task.size,
+            task.max_response,
+            bool(getattr(task, "splittable", False)),
+        )
+
+    def get_schedule_cache(self, task: Task):
+        key = self._make_task_cache_key(task)
+        if key != self._last_schedule_cache_key:
+            return None
+        return self._last_schedule_cache
 
     def get_hyper_graph(self):
         self._calculate_hyper_graph_resources()
@@ -387,6 +407,8 @@ class ResourceManager:
         self.transfer_fail = 0
         self.deadline_fail = 0
         self.fail_tracker.end_iteration()
+        self._last_schedule_cache = None
+        self._last_schedule_cache_key = None
 
     def _calculate_transit_maximum_occupied_bandwidth(self, edge_path):
         max_bw = None
@@ -847,14 +869,22 @@ class ResourceManager:
     def calculate_all_end_times(
             self, task: Task, all_paths: dict[str, tuple[int, list[GraphPathElement]]]) -> dict[str, int]:
         end_times = {}
+        schedule_cache = {}
         for node in self._global_node_sequence:
             _, path = all_paths[node]
-            _, end_time, _, _, _, _ = self.schedule_transfer_and_execution(
+            arrival_time, end_time, _, _, _, constraints_details = self.schedule_transfer_and_execution(
                 task, node, path, task.start_time, calculate_penalty=False)
             if end_time is None:
                 end_times[node] = task.start_time + task.max_response + 1  # TODO something better?
             else:
                 end_times[node] = end_time
+            schedule_cache[node] = {
+                "arrival_time": arrival_time,
+                "end_time": end_time,
+                "constraints": constraints_details,
+            }
+        self._last_schedule_cache = schedule_cache
+        self._last_schedule_cache_key = self._make_task_cache_key(task)
         return end_times
 
     def update_time_bounds(self, spawned_task: Task):

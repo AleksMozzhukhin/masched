@@ -608,6 +608,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.state_mode = state_mode
         self.domain_state_to_sequence = {}
         self.hg_state_to_sequence = {}
+        self._schedule_cache = None
+        self._schedule_cache_key = None
 
         # integer indicating the reason why task failed to place:
         # 0 - task placed successfully
@@ -722,10 +724,54 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             node = self._resource_manager.domain_node_sequence(domain_id)[
                 self.domain_state_to_sequence[domain_id][node_index]]
         transfer_time, path = self.all_paths[node]
+
+        if (
+                not getattr(task, "splittable", False)
+                and bandwidth_fraction == 1.0
+                and bandwidth_to_take is None
+                and isinstance(self._schedule_cache, dict)
+        ):
+            task_key = self._resource_manager._make_task_cache_key(task)
+            if task_key == self._schedule_cache_key:
+                cached = self._schedule_cache.get(node)
+                if cached is not None:
+                    return self._check_node_candidate_cached(task, node, path, cached)
+
         return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
                                                   bandwidth_fraction=bandwidth_fraction,
                                                   bandwidth_to_take=bandwidth_to_take,
                                                   calculate_penalty=False, deploy=False)
+
+    def _check_node_candidate_cached(self, task: Task, node: str, path: Optional[Path], cached: dict):
+        rm = self._resource_manager
+        graph = rm.get_global_graph()
+        avail_bw = rm.calculate_available_bandwidth(path)
+
+        max_memory = graph.nodes[node]['max_memory']
+        memory_left = max_memory - (graph.nodes[node]['memory'] + task.memory)
+        constraints_details = {
+            "placed": False,
+            "memory_overload": max(0, -memory_left),
+            "memory_overload_ratio": max(0, -memory_left) / max_memory,
+        }
+        if memory_left < 0:
+            rm.memory_fail += 1
+            return False, constraints_details, 0.0, avail_bw, None
+
+        constraints = cached.get("constraints") or {}
+        constraints_details.update(constraints)
+        arrival_time = cached.get("arrival_time")
+        end_time = cached.get("end_time")
+
+        if constraints.get("path_not_found"):
+            rm.transfer_fail += 1
+        elif constraints.get("arrival_not_schedulable"):
+            rm.transfer_fail += 1
+        elif constraints.get("not_schedulable"):
+            rm.deadline_fail += 1
+
+        constraints_met = (arrival_time is not None) and (end_time is not None)
+        return constraints_met, constraints_details, 0.0, avail_bw, end_time
 
     def calculate_penalty(self, task: Task, constraints_details: dict) -> float:
         penalty = None
@@ -1095,6 +1141,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self._resource_manager.update_time_bounds(task)
             self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
             self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
+            self._schedule_cache = self._resource_manager.get_schedule_cache(task)
+            if self._schedule_cache is not None:
+                self._schedule_cache_key = self._resource_manager._make_task_cache_key(task)
+            else:
+                self._schedule_cache_key = None
 
             cur_time = task.start_time
             if cur_time > self.state_time_diff:
@@ -1239,6 +1290,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             for d_norm in self.domain_state_normalizers.values():
                 d_norm.reset()
         self._reset_prefilter_stats()
+        self._schedule_cache = None
+        self._schedule_cache_key = None
 
     # === НОВЫЕ МЕТОДЫ ДЛЯ ПОДДЕРЖКИ ВЕКТОРИЗАЦИИ ===
 
