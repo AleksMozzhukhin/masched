@@ -702,8 +702,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        schedulable, _, _, _, _ = self._resource_manager.deploy_task(
-            cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
+        schedulable, _, _, _, _ = self._resource_manager._deploy_task_fast(
+            cur_time, task, destination_node, path=path)
         return schedulable
 
     def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
@@ -737,10 +737,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 if cached is not None:
                     return self._check_node_candidate_cached(task, node, path, cached)
 
-        return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
-                                                  bandwidth_fraction=bandwidth_fraction,
-                                                  bandwidth_to_take=bandwidth_to_take,
-                                                  calculate_penalty=False, deploy=False)
+        return self._resource_manager._deploy_task_fast(task.start_time, task, node, path=path,
+                                                        bandwidth_fraction=bandwidth_fraction,
+                                                        bandwidth_to_take=bandwidth_to_take)
 
     def _check_node_candidate_cached(self, task: Task, node: str, path: Optional[Path], cached: dict):
         rm = self._resource_manager

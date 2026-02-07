@@ -1,6 +1,13 @@
 from collections import defaultdict
 from typing import Optional
 
+try:
+    import numba as nb
+    _NUMBA_AVAILABLE = True
+except Exception:
+    nb = None
+    _NUMBA_AVAILABLE = False
+
 
 def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int, int]], lazy: bool = False)\
         -> tuple[Optional[dict[str, list[tuple[int, int]]]], bool]:
@@ -64,3 +71,104 @@ def make_schedule(schedule_start_time: int, tasks_data: list[tuple[str, int, int
             t = non_ready_until
 
     return dict(tasks_intervals), schedulable
+
+
+def _edf_is_schedulable_py(arrivals, exec_durs, deadlines, schedule_start_time: int) -> bool:
+    exec_rem = list(exec_durs)
+    n = len(exec_rem)
+    t = schedule_start_time
+    k = 0
+
+    while k < n:
+        non_ready_until = None
+        for j in range(k, n):
+            arrival = arrivals[j]
+            rem = exec_rem[j]
+            deadline = deadlines[j]
+
+            if arrival <= t:
+                if rem > 0:
+                    if non_ready_until is not None:
+                        interval_dur = min(rem, non_ready_until - t)
+                    else:
+                        interval_dur = rem
+
+                    t += interval_dur
+                    rem -= interval_dur
+                    exec_rem[j] = rem
+
+                    if rem <= 0 and t > deadline:
+                        return False
+
+                    if non_ready_until is not None and t >= non_ready_until:
+                        break
+                else:
+                    if j == k:
+                        k = j + 1
+            else:
+                if rem > 0 and (non_ready_until is None or arrival < non_ready_until):
+                    non_ready_until = arrival
+
+        if non_ready_until is not None and t < non_ready_until:
+            t = non_ready_until
+
+        while k < n and exec_rem[k] <= 0:
+            k += 1
+
+    return True
+
+
+if _NUMBA_AVAILABLE:
+    @nb.njit(cache=True)
+    def _edf_is_schedulable_nb(arrivals, exec_durs, deadlines, schedule_start_time: int) -> bool:
+        exec_rem = exec_durs.copy()
+        n = len(exec_rem)
+        t = schedule_start_time
+        k = 0
+
+        while k < n:
+            non_ready_until = -1
+            for j in range(k, n):
+                arrival = arrivals[j]
+                rem = exec_rem[j]
+                deadline = deadlines[j]
+
+                if arrival <= t:
+                    if rem > 0:
+                        if non_ready_until >= 0:
+                            interval_dur = rem
+                            gap = non_ready_until - t
+                            if gap < interval_dur:
+                                interval_dur = gap
+                        else:
+                            interval_dur = rem
+
+                        t += interval_dur
+                        rem -= interval_dur
+                        exec_rem[j] = rem
+
+                        if rem <= 0 and t > deadline:
+                            return False
+
+                        if non_ready_until >= 0 and t >= non_ready_until:
+                            break
+                    else:
+                        if j == k:
+                            k = j + 1
+                else:
+                    if rem > 0 and (non_ready_until < 0 or arrival < non_ready_until):
+                        non_ready_until = arrival
+
+            if non_ready_until >= 0 and t < non_ready_until:
+                t = non_ready_until
+
+            while k < n and exec_rem[k] <= 0:
+                k += 1
+
+        return True
+
+
+def edf_is_schedulable(arrivals, exec_durs, deadlines, schedule_start_time: int) -> bool:
+    if _NUMBA_AVAILABLE:
+        return _edf_is_schedulable_nb(arrivals, exec_durs, deadlines, schedule_start_time)
+    return _edf_is_schedulable_py(arrivals, exec_durs, deadlines, schedule_start_time)
