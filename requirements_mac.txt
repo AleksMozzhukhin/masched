@@ -3,7 +3,7 @@ gin-config<1
 
 # Основной фреймворк обучения (macOS/MPS). Подтягиваем CPU/MPS-сборки PyTorch.
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch>=2.6,<2.8
+torch
 
 # Логирование
 tensorboard<3

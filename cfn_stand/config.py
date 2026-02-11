@@ -14,6 +14,11 @@ class PhiConfig(BaseModel):
 
 
 class MateConfig(BaseModel):
+    strict_test_period: int = 0  # 0 means disabled
+    detailed_mode: bool = False
+    telemetry_enabled: bool = False
+    num_envs: Optional[int] = None
+    device_preference: str = 'auto'  # 'auto', 'cpu', 'cuda', 'mps'
     episode_duration: int
     episodes: int
     gamma: float

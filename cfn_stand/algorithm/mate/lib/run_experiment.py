@@ -29,15 +29,23 @@ class Runner(object):
                  save_checkpoints=True):
 
         # Uncomment these to make the experiment deterministic
-        # seed = 1437
-        # os.environ['PYTHONHASHSEED'] = str(seed)
-        # random.seed(seed)
-        # tf.random.set_seed(seed)
-        # np.random.seed(seed)
-        # os.environ['TF_DETERMINISTIC_OPS'] = '1'
-        # os.environ['TF_CUDNN_DETERMINISTIC'] = '1'
-        # tf.config.threading.set_inter_op_parallelism_threads(1)
-        # tf.config.threading.set_intra_op_parallelism_threads(1)
+        seed = 1437
+        os.environ['PYTHONHASHSEED'] = str(seed)
+        random.seed(seed)
+        np.random.seed(seed)
+
+        # PyTorch seeding
+        import torch
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed(seed)
+            torch.cuda.manual_seed_all(seed)
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
+
+        # Для MPS (Mac M1/M2/M3)
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            torch.manual_seed(seed)
 
         config = Config.config()
         mate_config = config.mate
@@ -111,7 +119,8 @@ class Runner(object):
                 # profiler flags are not defined in the PyTorch port yet
                 # use_profiler = False,
                 # profiler_logdir="./tb_logs/ppo_agent"
-                device_preference=mate_config.device_preference,
+                device_preference=getattr(mate_config, "device_preference", "auto"),
+                num_envs=getattr(mate_config, "num_envs", None),
             )
         else:
             assert False, 'RL Algorithm %s is not implemented' % algorithm
@@ -148,4 +157,16 @@ class Runner(object):
                 LOG.warning("Failed to set greedy_phi_reference on agent", exc_info=True)
 
     def run_experiment(self) -> None:
+        import time
+        train_start = time.perf_counter()
         self.agent.train_and_evaluate()
+        train_time = time.perf_counter() - train_start
+        LOG.info("TRAIN_TIME_SEC=%.6f", train_time)
+        if hasattr(self.agent, "vec_env_init_seconds"):
+            LOG.info("VEC_ENV_INIT_SEC=%.6f", float(self.agent.vec_env_init_seconds))
+
+        # Final evaluation on the main environment to populate the main ResourceManager
+        # This ensures that ExperimentController gets the correct final statistics
+        # regardless of strict-test mode.
+        LOG.info("Finalizing experiment: Running full schedule on main environment...")
+        self.agent.evaluate_on_env(self.env)

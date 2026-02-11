@@ -10,7 +10,7 @@ from cfn_stand.paths.base import BasePathCalculator
 from cfn_stand.data_structures.tasks import Task
 from cfn_stand.data_structures.paths import GraphPathElement
 from cfn_stand.resource_history import ResourceHistory, PenaltyHistory
-from cfn_stand.edf_scheduler import make_schedule
+from cfn_stand.edf_scheduler import make_schedule, edf_is_schedulable
 from cfn_stand.utils import get_task_fraction
 from logging import getLogger
 
@@ -149,6 +149,8 @@ class ResourceManager:
         self.transfer_fail = 0
         self.deadline_fail = 0
         self.fail_tracker = HistoryTracker()
+        self._last_schedule_cache = None
+        self._last_schedule_cache_key = None
 
     @property
     def number_of_domains(self):
@@ -193,6 +195,24 @@ class ResourceManager:
 
     def get_domain_graph(self, domain_id):
         return self._domain_graphs[domain_id]
+
+    @staticmethod
+    def _make_task_cache_key(task: Task):
+        return (
+            task.task_id,
+            task.start_time,
+            task.cpu,
+            task.memory,
+            task.size,
+            task.max_response,
+            bool(getattr(task, "splittable", False)),
+        )
+
+    def get_schedule_cache(self, task: Task):
+        key = self._make_task_cache_key(task)
+        if key != self._last_schedule_cache_key:
+            return None
+        return self._last_schedule_cache
 
     def get_hyper_graph(self):
         self._calculate_hyper_graph_resources()
@@ -387,6 +407,8 @@ class ResourceManager:
         self.transfer_fail = 0
         self.deadline_fail = 0
         self.fail_tracker.end_iteration()
+        self._last_schedule_cache = None
+        self._last_schedule_cache_key = None
 
     def _calculate_transit_maximum_occupied_bandwidth(self, edge_path):
         max_bw = None
@@ -541,6 +563,105 @@ class ResourceManager:
             tasks_data.append((task.task_id, task_execution.arrival_time, execution_duration, deadline_time))
         return tasks_data
 
+    def _prepare_scheduler_arrays(self, schedule_start_time: int,
+                                  task_remainders: list[TaskExecution]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        n = len(task_remainders)
+        arrivals = np.empty(n, dtype=np.int64)
+        exec_durs = np.empty(n, dtype=np.int64)
+        deadlines = np.empty(n, dtype=np.int64)
+        for i, task_execution in enumerate(task_remainders):
+            task = task_execution.task
+            cpu_remained = task_execution.cpu_remained_at(schedule_start_time)
+            exec_dur = ceil(cpu_remained / task_execution.node_cpu_ms)
+            arrivals[i] = int(task_execution.arrival_time)
+            exec_durs[i] = int(exec_dur)
+            deadlines[i] = int(task.start_time + task.max_response)
+        return arrivals, exec_durs, deadlines
+
+    def _edf_schedulable_fast(self, schedule_start_time: int, task_remainders: list[TaskExecution]) -> bool:
+        arrivals, exec_durs, deadlines = self._prepare_scheduler_arrays(schedule_start_time, task_remainders)
+        order = np.argsort(deadlines)
+        return bool(edf_is_schedulable(arrivals[order], exec_durs[order], deadlines[order], schedule_start_time))
+
+    def _schedule_transfer_and_execution_fast(self, task: Task, task_dst: str, path: Optional[Path], cur_time: int,
+                                              bandwidth_fraction: float = 1.0,
+                                              bandwidth_to_take: Optional[int] = None) \
+            -> tuple[Optional[int], Optional[int], dict]:
+        constraints_details = {}
+
+        available_bandwidth = self.calculate_available_bandwidth(path)
+        if bandwidth_to_take is None:
+            taken_bandwidth = available_bandwidth * bandwidth_fraction
+        else:
+            taken_bandwidth = bandwidth_to_take
+        transfer_time = self.calculate_transfer_time(task, taken_bandwidth, path)
+        constraints_details['path_not_found'] = (transfer_time is None)
+
+        if transfer_time is None:
+            self.transfer_fail += 1
+            return None, None, constraints_details
+
+        arrival_time = cur_time + transfer_time
+        if arrival_time > task.start_time + task.max_response:
+            self.transfer_fail += 1
+            constraints_details['not_schedulable'] = True
+            constraints_details['arrival_not_schedulable'] = True
+            return arrival_time, None, constraints_details
+
+        node_tasks = self.tasks_exec[task_dst]
+        task_exec = TaskExecution(task, self._global_graph.nodes[task_dst]['max_cpu'], arrival_time=arrival_time)
+        node_tasks_extended = list(node_tasks.values())
+        node_tasks_extended.append(task_exec)
+
+        schedulable = self._edf_schedulable_fast(cur_time, node_tasks_extended)
+        constraints_details['not_schedulable'] = not schedulable
+        if schedulable:
+            constraints_details['deadline_miss'] = 0
+            end_time = arrival_time
+        else:
+            self.deadline_fail += 1
+            end_time = None
+        return arrival_time, end_time, constraints_details
+
+    def _deploy_task_fast(self, cur_time, task: Task, task_dst: str, path: Optional[Path] = None,
+                          bandwidth_fraction: float = 1.0,
+                          bandwidth_to_take: Optional[int] = None) \
+            -> tuple[bool, dict, Optional[float], Optional[int], Optional[int]]:
+        constraints_details = {'placed': False}
+        max_fraction = None
+        available_bandwidth = self.calculate_available_bandwidth(path)
+
+        memory_left = self._global_graph.nodes[task_dst]['max_memory'] - (
+                self._global_graph.nodes[task_dst]['memory'] + task.memory)
+        if memory_left < 0:
+            self.memory_fail += 1
+        constraints_details['memory_overload'] = max(0, -memory_left)
+        constraints_details['memory_overload_ratio'] = max(0, -memory_left) / self._global_graph.nodes[task_dst][
+            'max_memory']
+        if memory_left < 0:
+            if max_fraction is None:
+                max_fraction = 0.0
+            return False, constraints_details, max_fraction, available_bandwidth, None
+
+        if task.splittable:
+            max_fraction = self.estimate_max_task_part(task, task_dst, path, cur_time)
+            constraints_met = max_fraction >= 1.0
+            if max_fraction is None:
+                max_fraction = 0.0
+            return constraints_met, constraints_details, max_fraction, available_bandwidth, None
+
+        arrival_time, end_time, constraints_details_add = self._schedule_transfer_and_execution_fast(
+            task, task_dst, path, cur_time,
+            bandwidth_fraction=bandwidth_fraction,
+            bandwidth_to_take=bandwidth_to_take
+        )
+        constraints_details.update(constraints_details_add)
+        constraints_met = (arrival_time is not None) and (end_time is not None)
+
+        if max_fraction is None:
+            max_fraction = 0.0
+        return constraints_met, constraints_details, max_fraction, available_bandwidth, end_time
+
     def schedule_transfer_and_execution(self, task: Task, task_dst: str, path: Optional[Path], cur_time: int,
                                         bandwidth_fraction: float = 1.0,
                                         bandwidth_to_take: Optional[int] = None,
@@ -640,8 +761,8 @@ class ResourceManager:
         for i in range(self.max_part_estimation_steps):
             fraction = fraction_numer / float(fraction_denom)
             task_part = get_task_fraction(task, fraction)
-            arrival_time, finish_time, _, _, _, _ = self.schedule_transfer_and_execution(
-                task_part, task_dst, path, cur_time, bandwidth_fraction=fraction, calculate_penalty=False)
+            arrival_time, finish_time, _ = self._schedule_transfer_and_execution_fast(
+                task_part, task_dst, path, cur_time, bandwidth_fraction=fraction)
             if arrival_time is None:
                 # no path
                 # LOG.debug(f"EST.: task {task.task_id} on node {task_dst} max fraction is {0.0} (no path)")
@@ -847,14 +968,22 @@ class ResourceManager:
     def calculate_all_end_times(
             self, task: Task, all_paths: dict[str, tuple[int, list[GraphPathElement]]]) -> dict[str, int]:
         end_times = {}
+        schedule_cache = {}
         for node in self._global_node_sequence:
             _, path = all_paths[node]
-            _, end_time, _, _, _, _ = self.schedule_transfer_and_execution(
+            arrival_time, end_time, _, _, _, constraints_details = self.schedule_transfer_and_execution(
                 task, node, path, task.start_time, calculate_penalty=False)
             if end_time is None:
                 end_times[node] = task.start_time + task.max_response + 1  # TODO something better?
             else:
                 end_times[node] = end_time
+            schedule_cache[node] = {
+                "arrival_time": arrival_time,
+                "end_time": end_time,
+                "constraints": constraints_details,
+            }
+        self._last_schedule_cache = schedule_cache
+        self._last_schedule_cache_key = self._make_task_cache_key(task)
         return end_times
 
     def update_time_bounds(self, spawned_task: Task):

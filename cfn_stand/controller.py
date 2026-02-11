@@ -48,6 +48,7 @@ class ExperimentController:
         for iteration in range(self.num_iterations):
             LOG.debug(f"ITERATION {iteration}:")
             iteration_path = os.path.join(self.experiment_dir, f'iteration{iteration}')
+            os.makedirs(iteration_path, exist_ok=True)
             HistoryTracker.set_result_folder(iteration_path)
             PhiCalculator.set_plot_folder(iteration_path)
 

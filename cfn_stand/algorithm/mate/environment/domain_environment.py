@@ -1,4 +1,5 @@
 import logging
+import os
 
 import gin
 import copy
@@ -12,7 +13,7 @@ sys.path.append('./cfn_stand')
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures import Task, GraphPathElement
 from cfn_stand.history import HistoryTracker
-from cfn_stand.utils import divide_int, fit_task_fractions
+from cfn_stand.utils import divide_int, fit_task_fractions, get_task_fraction
 from typing import Generator, Optional
 
 from logging import getLogger
@@ -74,8 +75,10 @@ class BaseDomainEnvironment(object):
                  task_cpu_scaling_coef=1000,
                  hg_greedy_heuristic='min_load',  # 'task_end' or 'min_load'
                  use_less_memory=False,
-                 reset_normalizers_each_episode=False
+                 reset_normalizers_each_episode=False,
+                 logging_enabled=True
                  ):
+        self.logging_enabled = logging_enabled
         num_features = 0
         self.cpu_to_states = cpu_to_states
         if self.cpu_to_states:
@@ -159,9 +162,90 @@ class BaseDomainEnvironment(object):
         self.current_task_number = -1
         self.reset_normalizers_each_episode = reset_normalizers_each_episode
 
+    def get_episode_metrics(self):
+        if self.phi_final_interval == 'last_finish':
+            last_time = self._resource_manager.get_last_event_time()
+        elif self.phi_final_interval == 'last_finish_or_spawn':
+            last_time = max(self._resource_manager.get_last_event_time(), self._resource_manager.latest_task_spawn)
+        elif self.phi_final_interval == 'last_deadline':
+            last_time = self._resource_manager.latest_task_deadline
+        else:
+            last_time = 0
+
+        self._resource_manager.perform_events(last_time + 1)
+
+        last_phi, last_phi_vector = self.phi(
+            self._resource_manager.resource_history,
+            self._resource_manager.penalty_history,
+            0, last_time,
+            return_vector=True
+        )
+
+        last_penalty_unscaled = self._resource_manager.penalty_history.penalty_sum(0, last_time)
+
+        # --- соберём истории (и ДОПИШЕМ финальные значения, как раньше делал _save_data) ---
+        phi_hist = list(self.phi_history)
+        phi_hist.append(float(last_phi))
+
+        phi_comp = [list(x) for x in self.phi_components_history]
+        for i in range(4):
+            phi_comp[i].append(float(last_phi_vector[i]))
+
+        rewards_hist = list(self.reward_history)
+
+        # penalties per step (IndependentDomainEnvironment) + финальная сумма
+        raw_pen_hist = list(getattr(self, "penalty_history", []))
+        raw_pen_hist.append(float(last_penalty_unscaled))
+        scaled_pen_hist = [float(x * self.penalty_scaling) for x in raw_pen_hist]
+
+        chosen_nodes = list(getattr(self, "chosen_node_history", []))
+        constraints = list(getattr(self, "constraints_history", []))
+
+        failures = [
+            int(getattr(self._resource_manager, "deadline_fail", 0)),
+            int(getattr(self._resource_manager, "memory_fail", 0)),
+            int(getattr(self._resource_manager, "transfer_fail", 0)),
+        ]
+
+        LOG.info(f"[worker {os.getpid()}] episode metrics: "
+                 f"phi={float(last_phi)}, penalty={float(last_penalty_unscaled)}, tasks_placed={self.num_tasks_placed}")
+
+        return {
+            "phi": float(last_phi),
+            "phi_history": phi_hist,
+
+            "phi_load_cpu": phi_comp[0],
+            "phi_load_memory": phi_comp[1],
+            "phi_deviation_cpu": phi_comp[2],
+            "phi_deviation_memory": phi_comp[3],
+
+            "rewards": rewards_hist,
+
+            "penalties_unscaled": raw_pen_hist,
+            "penalties": scaled_pen_hist,
+
+            "tasks_placed": int(self.num_tasks_placed),
+            "chosen_nodes": chosen_nodes,
+            "constraints": constraints,
+
+            "failures_deadline_mem_transfer": failures,
+        }
+
     def set_greedy_phi(self, greedy_phi):
         self._greedy_phi = greedy_phi
         print(f'greedy_phi = {self._greedy_phi}')
+
+    def __getstate__(self):
+        # Исключаем генератор task_iter при сериализации (pickle)
+        state = self.__dict__.copy()
+        if 'task_iter' in state:
+            del state['task_iter']
+        return state
+
+    def __setstate__(self, state):
+        # Восстанавливаем состояние и заново создаем генератор
+        self.__dict__.update(state)
+        self.task_iter = self.task_sequence()
 
     def task_sequence(self) -> Generator[Task, None, None]:
         for task in self.current_tasks:
@@ -413,6 +497,9 @@ class BaseDomainEnvironment(object):
         self.task_iter = self.task_sequence()
 
     def _save_data(self):
+        # Если в среде не было размещено задач (среда главного процесса), пропускаем логирование
+        if self.num_tasks_placed == 0:
+            return
         if self.phi_final_interval == 'last_finish':
             last_time = self._resource_manager.get_last_event_time()
         elif self.phi_final_interval == 'last_finish_or_spawn':
@@ -439,9 +526,26 @@ class BaseDomainEnvironment(object):
             self.tracker.add_value('phi_deviation_memory', self.phi_components_history[3])
             self.tracker.add_value('rewards', self.reward_history)
 
+    def disable_logging(self):
+        self.logging_enabled = False
+
+        # Отключаем трекер среды (если существует)
+        if hasattr(self, 'tracker') and hasattr(self.tracker, 'disable'):
+            self.tracker.disable()
+
+        # Отключаем fail_tracker у ResourceManager (он пишет независимо от logging_enabled)
+        if hasattr(self, '_resource_manager') and hasattr(self._resource_manager, 'fail_tracker'):
+            ft = self._resource_manager.fail_tracker
+            if hasattr(ft, 'disable'):
+                ft.disable()
+
     def end_episode(self):
-        self._save_data()
-        self.tracker.end_iteration()
+        # Save data only if this is the main environment (not a worker)
+        if self.logging_enabled:
+            self._save_data()
+            self.tracker.end_iteration()
+
+        # Always clear buffers to prevent state leakage between episodes
         self.phi_history.clear()
         for l in self.phi_components_history:
             l.clear()
@@ -506,6 +610,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         self.state_mode = state_mode
         self.domain_state_to_sequence = {}
         self.hg_state_to_sequence = {}
+        self._schedule_cache = None
+        self._schedule_cache_key = None
 
         # integer indicating the reason why task failed to place:
         # 0 - task placed successfully
@@ -521,6 +627,24 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         for domain_id, domain_graph in self._resource_manager._domain_graphs.items():
             n_nodes = len([i for i in domain_graph.nodes if i != 'graph_data'])
             self.domain_state_normalizers[domain_id] = WelfordStateNormalizer(4 + self.num_features * n_nodes)
+        self._reset_prefilter_stats()
+
+    def _reset_prefilter_stats(self):
+        # Prefilter telemetry counters (per-episode)
+        self._prefilter_calls = 0
+        self._prefilter_skipped = 0
+        self._prefilter_empty = 0
+        self._prefilter_candidates = 0
+        self._prefilter_masked = 0
+
+    def get_prefilter_stats(self):
+        return {
+            "calls": int(getattr(self, "_prefilter_calls", 0)),
+            "skipped": int(getattr(self, "_prefilter_skipped", 0)),
+            "empty": int(getattr(self, "_prefilter_empty", 0)),
+            "candidates": int(getattr(self, "_prefilter_candidates", 0)),
+            "masked": int(getattr(self, "_prefilter_masked", 0)),
+        }
 
     def choose_domain_candidate_greedy(self, chosen_nodes: dict[str, int]):
         if self.hg_greedy_heuristic == 'min_load':
@@ -560,7 +684,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                 destination_node, self.state_previous_time, self.phi_max_time)
 
             load = (node_utilization['cpu'] / node_data['max_cpu']) + (
-                        node_utilization['memory'] / node_data['max_memory'])
+                    node_utilization['memory'] / node_data['max_memory'])
             if chosen_domain_index is None or load < min_load:
                 min_load = load
                 chosen_domain_index = self._resource_manager.domain_sequence.index(domain_id)
@@ -580,8 +704,8 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         destination_node = self._resource_manager.domain_node_sequence(domain_id)[destination_node_id]
         _, path = self.all_paths[destination_node]
         cur_time = task.start_time
-        schedulable, _, _, _, _ = self._resource_manager.deploy_task(
-            cur_time, task, destination_node, path=path, calculate_penalty=False, deploy=False)
+        schedulable, _, _, _, _ = self._resource_manager._deploy_task_fast(
+            cur_time, task, destination_node, path=path)
         return schedulable
 
     def check_node_candidate_constraints(self, task: Task, node_index: int, domain_id: str,
@@ -602,10 +726,53 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             node = self._resource_manager.domain_node_sequence(domain_id)[
                 self.domain_state_to_sequence[domain_id][node_index]]
         transfer_time, path = self.all_paths[node]
-        return self._resource_manager.deploy_task(task.start_time, task, node, path=path,
-                                                  bandwidth_fraction=bandwidth_fraction,
-                                                  bandwidth_to_take=bandwidth_to_take,
-                                                  calculate_penalty=False, deploy=False)
+
+        if (
+                not getattr(task, "splittable", False)
+                and bandwidth_fraction == 1.0
+                and bandwidth_to_take is None
+                and isinstance(self._schedule_cache, dict)
+        ):
+            task_key = self._resource_manager._make_task_cache_key(task)
+            if task_key == self._schedule_cache_key:
+                cached = self._schedule_cache.get(node)
+                if cached is not None:
+                    return self._check_node_candidate_cached(task, node, path, cached)
+
+        return self._resource_manager._deploy_task_fast(task.start_time, task, node, path=path,
+                                                        bandwidth_fraction=bandwidth_fraction,
+                                                        bandwidth_to_take=bandwidth_to_take)
+
+    def _check_node_candidate_cached(self, task: Task, node: str, path: Optional[Path], cached: dict):
+        rm = self._resource_manager
+        graph = rm.get_global_graph()
+        avail_bw = rm.calculate_available_bandwidth(path)
+
+        max_memory = graph.nodes[node]['max_memory']
+        memory_left = max_memory - (graph.nodes[node]['memory'] + task.memory)
+        constraints_details = {
+            "placed": False,
+            "memory_overload": max(0, -memory_left),
+            "memory_overload_ratio": max(0, -memory_left) / max_memory,
+        }
+        if memory_left < 0:
+            rm.memory_fail += 1
+            return False, constraints_details, 0.0, avail_bw, None
+
+        constraints = cached.get("constraints") or {}
+        constraints_details.update(constraints)
+        arrival_time = cached.get("arrival_time")
+        end_time = cached.get("end_time")
+
+        if constraints.get("path_not_found"):
+            rm.transfer_fail += 1
+        elif constraints.get("arrival_not_schedulable"):
+            rm.transfer_fail += 1
+        elif constraints.get("not_schedulable"):
+            rm.deadline_fail += 1
+
+        constraints_met = (arrival_time is not None) and (end_time is not None)
+        return constraints_met, constraints_details, 0.0, avail_bw, end_time
 
     def calculate_penalty(self, task: Task, constraints_details: dict) -> float:
         penalty = None
@@ -975,6 +1142,11 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self._resource_manager.update_time_bounds(task)
             self.all_paths = self._resource_manager.calculate_all_transfer_times(task)
             self.all_end_times = self._resource_manager.calculate_all_end_times(task, self.all_paths)
+            self._schedule_cache = self._resource_manager.get_schedule_cache(task)
+            if self._schedule_cache is not None:
+                self._schedule_cache_key = self._resource_manager._make_task_cache_key(task)
+            else:
+                self._schedule_cache_key = None
 
             cur_time = task.start_time
             if cur_time > self.state_time_diff:
@@ -1007,6 +1179,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         # tf.print(f'sorted = {b}', summarize=-1)
         # print(f'{self.domain_state_to_sequence}\n\n\n')
         # return b
+
+    def get_domain_states(self, task: Task):
+        """Return domain states for all domains in a fixed order (self.domain_ids)."""
+        return [self.get_domain_state(task, domain_id) for domain_id in self.domain_ids]
 
     def _get_domain_state_sorted(self, task: Task, domain_id: str):
         domain_state = [task.max_response, task.size, int(task.cpu / self.task_cpu_scaling_coef), task.memory]
@@ -1114,3 +1290,161 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             self.hg_state_normalizer.reset()
             for d_norm in self.domain_state_normalizers.values():
                 d_norm.reset()
+        self._reset_prefilter_stats()
+        self._schedule_cache = None
+        self._schedule_cache_key = None
+
+    # === НОВЫЕ МЕТОДЫ ДЛЯ ПОДДЕРЖКИ ВЕКТОРИЗАЦИИ ===
+
+    def _softmax(self, x):
+        """Вычисляет softmax для входного массива x."""
+        e_x = np.exp(x - np.max(x))
+        return e_x / e_x.sum()
+
+    def _choose_action_numpy(self, logits, eps):
+        """NumPy версия epsilon-greedy выбора действия из логитов."""
+        # Очистка логитов (NaN -> -inf и т.д.), аналогично версии на PyTorch
+        logits = np.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
+
+        probs = self._softmax(logits)
+
+        if np.random.uniform(0, 1) > eps:
+            action = np.argmax(probs)
+        else:
+            action = np.random.choice(len(probs), p=probs)
+
+        # Вычисляем log_prob для выбранного действия (добавляем epsilon для стабильности)
+        log_prob = np.log(probs[action] + 1e-10)
+        return action, log_prob, probs
+
+    def select_valid_nodes(self, task: Task, logits_by_domain, eps: float):
+        """
+        Batch version of select_valid_node for all domains in a fixed order (self.domain_ids).
+        logits_by_domain must be a sequence aligned with self.domain_ids.
+        """
+        if logits_by_domain is None:
+            raise ValueError("logits_by_domain is None")
+        if len(logits_by_domain) != len(self.domain_ids):
+            raise ValueError(
+                f"logits_by_domain size mismatch: {len(logits_by_domain)} vs domains {len(self.domain_ids)}"
+            )
+        results = []
+        for domain_id, logits in zip(self.domain_ids, logits_by_domain):
+            results.append(self.select_valid_node(task, logits, domain_id, eps))
+        return results
+
+    def _prefilter_candidate_mask(self, task: Task, domain_id: str, n_logits: int):
+        """
+        Быстрый (без deploy_task) фильтр очевидно невозможных узлов:
+        - нет пути (all_paths[node] отсутствует или transfer_time=None)
+        - нехватка памяти (max_memory - (used_memory + task.memory) < 0)
+        Возвращает маску длины n_logits или None, если фильтрация невозможна.
+        """
+        if not self.all_paths:
+            return None
+        try:
+            domain_nodes = self._resource_manager.domain_node_sequence(domain_id)
+            if self.state_mode == 'sequence':
+                seq_indices = list(range(n_logits))
+            else:
+                mapping = self.domain_state_to_sequence.get(domain_id)
+                if not mapping or len(mapping) < n_logits:
+                    return None
+                seq_indices = [mapping[i] for i in range(n_logits)]
+
+            nodes = [domain_nodes[i] for i in seq_indices]
+            g = self._resource_manager.get_global_graph()
+
+            max_mem = np.fromiter((g.nodes[node]['max_memory'] for node in nodes),
+                                  dtype=np.float64, count=n_logits)
+            used_mem = np.fromiter((g.nodes[node].get('memory', 0) for node in nodes),
+                                   dtype=np.float64, count=n_logits)
+            mem_ok = (max_mem - (used_mem + task.memory)) >= 0
+
+            def _path_ok(node):
+                entry = self.all_paths.get(node)
+                if not entry:
+                    return False
+                transfer_time, _ = entry
+                return transfer_time is not None
+
+            path_ok = np.fromiter((_path_ok(node) for node in nodes),
+                                  dtype=bool, count=n_logits)
+            return mem_ok & path_ok
+        except Exception:
+            return None
+
+    def select_valid_node(self, task: Task, logits: np.ndarray, domain_id: str, eps: float):
+        """
+        Запускает цикл выбора кандидата локально в процессе среды.
+        Повторяет логику IndependentPPOAgent._check_node_candidates используя NumPy.
+        """
+        logits_work = logits.copy()
+
+        # Быстрый prefilter: маскируем явно невозможные узлы
+        self._prefilter_calls += 1
+        mask = self._prefilter_candidate_mask(task, domain_id, len(logits_work))
+        if mask is None:
+            self._prefilter_skipped += 1
+        elif not np.any(mask):
+            self._prefilter_empty += 1
+        else:
+            self._prefilter_candidates += int(mask.size)
+            self._prefilter_masked += int((~mask).sum())
+            logits_work[~mask] = -1e9
+
+        # Первоначальный выбор
+        action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+
+        max_frac = None
+        avail_bw = None
+        n = len(logits)
+
+        # Повторное использование существующей логики проверки ограничений
+        if not task.splittable:
+            for try_num in range(n):
+                idx = int(action)
+                # check_node_candidate_constraints возвращает кортеж, берем нужные поля
+                ok, _, _, _, _ = self.check_node_candidate_constraints(task, idx, domain_id)
+
+                if ok:
+                    max_frac = 1.0
+                    break
+                elif try_num < n - 1:
+                    max_frac = 0.0
+                    # Маскируем неудачное действие (-inf) и пробуем снова
+                    logits_work[idx] = -1e9
+                    action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+                else:
+                    if max_frac is None: max_frac = 0.
+                    break
+        else:
+            # Логика для разбиваемой задачи
+            required_frac = min(1.5 / self.number_of_domains(), 1.)
+            task_alt = get_task_fraction(task, required_frac)
+            task_alt.splittable = False
+
+            for try_num in range(n):
+                idx = int(action)
+
+                # Проверка ограничений для части задачи
+                ok, _, _, _, _ = self.check_node_candidate_constraints(
+                    task_alt, idx, domain_id, bandwidth_fraction=required_frac
+                )
+
+                if ok:
+                    # Если ок, проверяем для полной задачи, чтобы получить актуальные метрики
+                    _, _, max_frac, avail_bw, _ = self.check_node_candidate_constraints(
+                        task, idx, domain_id
+                    )
+                    break
+                elif try_num < n - 1:
+                    max_frac = 0.0
+                    # Маскируем и пробуем снова
+                    logits_work[idx] = -1e9
+                    action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+                else:
+                    if max_frac is None: max_frac = 0.
+                    break
+
+        return int(action), float(log_prob), max_frac, avail_bw

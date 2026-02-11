@@ -1,60 +1,98 @@
 import os
 import json
 import copy
-from numpy import ndarray, float32
-import torch
 from collections import defaultdict
+
+import numpy as np
+import torch
+
 from cfn_stand.config import Config
 
 
 class TensorEncoder(json.JSONEncoder):
     def default(self, obj):
-        # numpy.ndarray -> list
-        if isinstance(obj, ndarray):
+        # numpy arrays
+        if isinstance(obj, np.ndarray):
             return obj.tolist()
 
-        # torch.Tensor -> numpy -> list-compatible
+        # numpy scalar types (иначе json падает на np.int64/np.float64)
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+
+        # torch tensors
         if isinstance(obj, torch.Tensor):
-            # эквивалент TensorFlow .numpy():
-            # снимаем градиенты, переносим на CPU, превращаем в numpy
-            return obj.detach().cpu().numpy().tolist()
+            return obj.detach().cpu().tolist()
 
-        # numpy.float32 -> python float
-        if isinstance(obj, float32):
-            return obj.item()
+        # sets -> list
+        if isinstance(obj, set):
+            return list(obj)
 
-        return json.JSONEncoder.default(self, obj)
+        return super().default(obj)
 
 
 class HistoryTracker:
-    _result_folder = './'
+    _result_folder = "."
 
     @classmethod
-    def set_result_folder(cls, folder):
+    def set_result_folder(cls, folder: str):
         cls._result_folder = folder
 
     def __init__(self):
-        config = Config.config()
-        self._plot_period = config.plot_period
+        cfg = Config.config()
+        self._plot_period = int(getattr(cfg, "plot_period", 1) or 1)
         self._iteration = 0
-        self._history: dict[str, list] = defaultdict(lambda: [])
-        self._plot_number = 0
+        self._history = defaultdict(list)
+        self._enabled = True
 
-    def add_value(self, tracked_name, value):
-        self._history[tracked_name].append(copy.deepcopy(value))
+    def set_plot_period(self, plot_period: int):
+        self._plot_period = int(plot_period) if plot_period is not None else 0
 
-    def _save_to_file(self):
-        self._plot_number += 1
+    def disable(self):
+        self._enabled = False
+
+    def add_value(self, name: str, value):
+        if not self._enabled:
+            return
+        self._history[name].append(copy.deepcopy(value))
+
+    def _save_to_file(self, start: int, end: int):
+        if not self._enabled:
+            return
+
+        os.makedirs(self._result_folder, exist_ok=True)
+
         for name, values in self._history.items():
-            values_json = json.dumps(values, cls=TensorEncoder)
-            with open(os.path.join(
-                        HistoryTracker._result_folder, f'{name}_'
-                                                       f'{(self._plot_number - 1) * self._plot_period}-'
-                                                       f'{self._plot_number * self._plot_period - 1}.json'), 'w') as f:
-                f.write(values_json)
+            file_name = f"{name}_{start}-{end}.json"
+            path = os.path.join(self._result_folder, file_name)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(values, f, cls=TensorEncoder)
+
+        # очищаем буфер после успешного сохранения
+        self._history = defaultdict(list)
 
     def end_iteration(self):
+        # важно: инкрементируем итерацию всегда, чтобы диапазоны имен файлов были корректными
         self._iteration += 1
+        if (not self._enabled) or self._plot_period <= 0:
+            return
+
         if self._iteration % self._plot_period == 0:
-            self._save_to_file()
-            self._history.clear()
+            # сохраняем ровно блок plot_period эпизодов: [iteration-plot_period ... iteration-1]
+            start = self._iteration - self._plot_period
+            end = self._iteration - 1
+            self._save_to_file(start, end)
+
+    def flush(self):
+        """Сохранить хвост, если эпизодов меньше plot_period."""
+        if not self._enabled:
+            return
+        if not self._history:
+            return
+        n = max((len(v) for v in self._history.values()), default=0)
+        if n <= 0:
+            return
+        start = self._iteration - n
+        end = self._iteration - 1
+        self._save_to_file(start, end)

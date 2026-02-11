@@ -8,3 +8,4 @@ data_examples/*/*-*-*,*-*-*_*
 data_examples/*/*_*-*-*,*-*-*
 !.gitignore
 .venv/
+data_examples/
