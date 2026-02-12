@@ -159,14 +159,18 @@ class Runner(object):
     def run_experiment(self) -> None:
         import time
         train_start = time.perf_counter()
-        self.agent.train_and_evaluate()
-        train_time = time.perf_counter() - train_start
-        LOG.info("TRAIN_TIME_SEC=%.6f", train_time)
-        if hasattr(self.agent, "vec_env_init_seconds"):
-            LOG.info("VEC_ENV_INIT_SEC=%.6f", float(self.agent.vec_env_init_seconds))
+        try:
+            self.agent.train_and_evaluate()
+            train_time = time.perf_counter() - train_start
+            LOG.info("TRAIN_TIME_SEC=%.6f", train_time)
+            if hasattr(self.agent, "vec_env_init_seconds"):
+                LOG.info("VEC_ENV_INIT_SEC=%.6f", float(self.agent.vec_env_init_seconds))
 
-        # Final evaluation on the main environment to populate the main ResourceManager
-        # This ensures that ExperimentController gets the correct final statistics
-        # regardless of strict-test mode.
-        LOG.info("Finalizing experiment: Running full schedule on main environment...")
-        self.agent.evaluate_on_env(self.env)
+            # Final evaluation on the main environment to populate the main ResourceManager
+            # This ensures that ExperimentController gets the correct final statistics
+            # regardless of strict-test mode.
+            LOG.info("Finalizing experiment: Running full schedule on main environment...")
+            self.agent.evaluate_on_env(self.env)
+        finally:
+            if hasattr(self.agent, "close"):
+                self.agent.close()

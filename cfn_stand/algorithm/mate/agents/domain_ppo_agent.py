@@ -920,7 +920,7 @@ class BaseDomainPPOAgent(object):
                 if training_episode == self.eval_period - 1 and self.save_checkpoints:
                     sample_task = (self.env.current_tasks[0] if self.env.current_tasks else None)
                     if sample_task is not None:
-                        sample_state = self.env.get_hg_state(sample_task, {}, {})
+                        sample_state = np.zeros(self.hg_actor.input_size, dtype=np.float32)
                         self.train_hg_actor._set_inputs(sample_state)
                         self.train_hg_critic._set_inputs(sample_state)
                     self.save_model(self.checkpoint_dir)
@@ -1377,9 +1377,15 @@ class BaseDomainPPOAgent(object):
             else:
                 return t.to(target_dev, dtype=dtype)
 
+    def close(self):
+        vec_env = getattr(self, 'vec_env', None)
+        if vec_env is not None:
+            vec_env.close()
+            self.vec_env = None
+
     def __del__(self):
-        if hasattr(self, 'vec_env'):
-            self.vec_env.close()
+        if getattr(self, 'vec_env', None) is not None:
+            self.close()
 
 
 class GNNPPOAgent(BaseDomainPPOAgent):
