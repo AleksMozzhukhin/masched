@@ -9,3 +9,10 @@ data_examples/*/*_*-*-*,*-*-*
 !.gitignore
 .venv/
 data_examples/
+sweep_report_*.txt
+sweep_logs_*/
+*.pt.trace.json
+*.log
+benchmarks
+tb_logs
+data_examples/

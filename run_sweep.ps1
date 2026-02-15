@@ -9,21 +9,22 @@ Push-Location $RootDir
 
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 if ([string]::IsNullOrWhiteSpace($ReportPath)) {
-    $ReportPath = Join-Path $RootDir ("sweep_report_{0}.txt" -f $timestamp)
+    $ReportPath = Join-Path $RootDir ("merge_test_base_{0}.txt" -f $timestamp)
 }
-$LogDir = Join-Path $RootDir ("sweep_logs_{0}" -f $timestamp)
+$LogDir = Join-Path $RootDir ("merge_test_base_{0}" -f $timestamp)
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 $topologies = @(
-   # 'data_examples\\corner',
-    'data_examples\\amres_exp10',
-    'data_examples\\ring_40'
+    'data_examples\\corner'
+#    'data_examples\\amres_exp10'
+#    'data_examples\\ring_40'
 )
 
-$numEnvOptions = @('1', '6', 'none')
-#$devices = @('cpu', 'cuda')
-$devices = @('cuda')
-$defaultEpisodes = 110
+#$numEnvOptions = @('1', '6', 'none')
+$numEnvOptions = @('1', 'none')
+$devices = @('cpu', 'cuda')
+#$devices = @('cuda')
+$defaultEpisodes = 200
 
 $totalRuns = $topologies.Count * $devices.Count * $numEnvOptions.Count
 $runIndex = 0
