@@ -16,16 +16,16 @@ def generate_from_dataset():
     # run the generator
     result = generator.generate(matrices, 60000)
 
-    # convert results to a string with optional pretty print - can be removed, only result.json() is needed
+    # convert results to a string with optional pretty print - can be removed, only result.model_dump_json() is needed
     # But results will be unreadable for a human is pretty print is removed
-    pretty_res = json.dumps(json.loads(result.json()), indent=4)
+    pretty_res = json.dumps(json.loads(result.model_dump_json()), indent=4)
 
     # open result file and write the flow data
     with open('flows.log', 'w') as f:
         f.write(pretty_res)
 
 
-def generate_synthetic(mode: str, seed: int = None):
+def generate_synthetic(mode: str, seed: int | None = None):
     # get a topology
     with open('topologies/huawei.gml', mode='rb') as f:
         topology = networkx.readwrite.read_gml(f)
@@ -71,15 +71,15 @@ def generate_synthetic(mode: str, seed: int = None):
     # run the generator
     result = flow_generator.generate(matrices, 30000)
 
-    # convert results to a string with optional pretty print - can be removed, only result.json() is needed
+    # convert results to a string with optional pretty print - can be removed, only result.model_dump_json() is needed
     # But results will be unreadable for a human is pretty print is removed
-    pretty_res = json.dumps(json.loads(result.json()), indent=4)
+    pretty_res = json.dumps(json.loads(result.model_dump_json()), indent=4)
 
     # open result file and write the flow data
     with open('flows.json', 'w') as f:
         f.write(pretty_res)
 
-def get_arg(i: int) -> str:
+def get_arg(i: int) -> str | None:
     """
     :return: sys.argv[i] if it's present, None otherwise
     """
@@ -91,6 +91,7 @@ if __name__ == '__main__':
               'mode: gravity (default), standard - is algorithm of synthetic demand generation:\n'
               'seed: random seed for synthetic demand generation')
         exit(0)
-    mode = get_arg(1) or 'gravity' # "standard" or "gravity". default: "gravity"
-    seed = get_arg(2) or None
-    generate_synthetic(mode, seed=seed)
+    mode = get_arg(1) or 'gravity'  # "standard" or "gravity". default: "gravity"
+    seed_str = get_arg(2)
+    seed_val: int | None = int(seed_str) if seed_str is not None else None
+    generate_synthetic(mode, seed=seed_val)

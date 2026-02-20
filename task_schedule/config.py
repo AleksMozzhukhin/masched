@@ -1,6 +1,5 @@
 import yaml
 import os
-from typing import Optional
 from pydantic import BaseModel, PositiveInt
 
 
@@ -22,15 +21,15 @@ class YamlConfig(BaseModel):
     Forced_destination: bool
 
 class Config:
-    _config: Optional[YamlConfig] = None
+    _config: YamlConfig | None = None
 
     @classmethod
     def load_config(cls, path_to_folder: str) -> None:
         with open(os.path.join(path_to_folder, 'config.yaml'), 'r') as f:
             config_dict = yaml.load(f, Loader=yaml.Loader)
 
-        cls._config = YamlConfig.parse_obj(config_dict)
+        cls._config = YamlConfig.model_validate(config_dict)
 
     @classmethod
-    def config(cls) -> Optional[YamlConfig]:
+    def config(cls) -> YamlConfig | None:
         return cls._config

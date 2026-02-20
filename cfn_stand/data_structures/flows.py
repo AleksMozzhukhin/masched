@@ -1,55 +1,54 @@
 import uuid
-from pydantic import BaseModel, validator, PositiveInt, Field
+from pathlib import Path
+from typing import Iterator
+from pydantic import BaseModel, field_validator, PositiveInt, Field, RootModel, ValidationInfo
 
 import logging
 LOG = logging.getLogger(__name__)
 
 
-def struuid():
+def struuid() -> str:
     return str(uuid.uuid4())
 
 
 class Flow(BaseModel):
     start: str
     end: str
-    all_bandwidth: dict[str, PositiveInt]
+    all_bandwidth: dict[int, int]
     start_time: int
     end_time: int
-    bandwidth: int = None
-    flow_id: str = Field(default_factory=struuid)
+    bandwidth: int | None = None
+    flow_id: str = Field(default_factory=struuid, exclude=True)
 
-    @validator('end')
-    def start_differs_from_end(cls, v, values):
-        if v == values['start']:
+    @field_validator('end')
+    @classmethod
+    def start_differs_from_end(cls, v: str, info: ValidationInfo) -> str:
+        if v == info.data.get('start'):
             raise ValueError('Flow start and end points are same')
         return v
 
-    @validator('end_time')
-    def start_before_end(cls, v, values):
-        if v <= values['start_time']:
+    @field_validator('end_time')
+    @classmethod
+    def start_before_end(cls, v: int, info: ValidationInfo) -> int:
+        if v <= info.data.get('start_time', 0):
             raise ValueError('Flow start and end times are incorrect')
         return v
 
-    class Config:
-        exclude = {"flow_id", "bandwidth"}
 
+class InputFlows(RootModel[list[Flow]]):
+    def __iter__(self) -> Iterator[Flow]:  # type: ignore[override]
+        return iter(self.root)
 
-class InputFlows(BaseModel):
-    __root__: list[Flow]
+    def append(self, item: Flow) -> None:
+        self.root.append(item)
 
-    def __iter__(self):
-        return iter(self.__root__)
-
-    def append(self, item):
-        self.__root__.append(item)
-
-    def __getitem__(self, item):
-        return self.__root__[item]
+    def __getitem__(self, item: int) -> Flow:
+        return self.root[item]
 
 
 class Flows:
     def __init__(self, path_to_flows):
-        self._flows: InputFlows = InputFlows.parse_file(path_to_flows)
+        self._flows: InputFlows = InputFlows.model_validate_json(Path(path_to_flows).read_text())
 
     def get(self, current_time: int) -> list[Flow]:
         try:

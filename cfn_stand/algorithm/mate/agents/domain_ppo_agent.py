@@ -8,10 +8,11 @@ import random
 import copy
 import multiprocessing
 from collections import defaultdict
+from typing import Any, Optional, Union
+
 import gin
 import numpy as np
 import torch
-from typing import Optional
 from torch.distributions import Categorical
 import torch.optim as optim
 from torch.nn.utils import clip_grad_norm_
@@ -235,9 +236,10 @@ class BaseDomainPPOAgent(object):
         self._adaptive_epochs = self.epochs
         self._base_eps = self.eps
         # Load strict test period from config
-        cfg_mate = Config.config().mate
-        self.detailed_mode = bool(getattr(cfg_mate, "detailed_mode", False))
-        self.strict_test_period = int(getattr(cfg_mate, "strict_test_period", 0) or 0)
+        _cfg = Config.config()
+        cfg_mate = getattr(_cfg, "mate", None) if _cfg else None
+        self.detailed_mode = bool(getattr(cfg_mate, "detailed_mode", False)) if cfg_mate else False
+        self.strict_test_period = int(getattr(cfg_mate, "strict_test_period", 0) or 0) if cfg_mate else 0
         if self.detailed_mode:
             # Detailed mode forces strict evaluation each episode (ignore flag)
             self.strict_test_period = 1
@@ -355,24 +357,26 @@ class BaseDomainPPOAgent(object):
         self.checkpoint_dir = checkpoint_dir
 
     def _get_actor_critic_functions(self):
-        self.hg_actor = Actor(self.env.get_hyper_graph(), num_actions=1, num_features=self.env.num_features,
+        # Note: get_hyper_graph() and get_domain_graph() return MultiGraph, but Actor/Critic
+        # accept any graph type that networkx supports. The type mismatch is intentional.
+        self.hg_actor = Actor(self.env.get_hyper_graph(), num_actions=1, num_features=self.env.num_features,  # type: ignore[arg-type]
                               message_iterations=self.message_iterations)
         self.hg_actor.build()
-        self.domain_actors = {}
+        self.domain_actors: dict = {}
         for domain_id in self.env.domain_ids:
             # TODO different number of message iterations for each domain
-            domain_actor = Actor(self.env.get_domain_graph(domain_id), num_actions=1,
+            domain_actor = Actor(self.env.get_domain_graph(domain_id), num_actions=1,  # type: ignore[arg-type]
                                  num_features=self.env.num_features, message_iterations=self.message_iterations)
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = Critic(self.env.get_hyper_graph(), num_features=self.env.num_features,
+        self.hg_critic = Critic(self.env.get_hyper_graph(), num_features=self.env.num_features,  # type: ignore[arg-type]
                                 message_iterations=self.message_iterations)
         self.hg_critic.build()
-        self.domain_critics = {}
+        self.domain_critics: dict = {}
         for domain_id in self.env.domain_ids:
             # TODO different number of message iterations for each domain
-            domain_critic = Critic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features,
+            domain_critic = Critic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features,  # type: ignore[arg-type]
                                    message_iterations=self.message_iterations)
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
@@ -457,20 +461,21 @@ class BaseDomainPPOAgent(object):
             advantages[used_mask] = (mask_values - np.mean(mask_values)) / (np.std(mask_values) + 1e-8)
         return returns, advantages
 
-    def prepare_domain_history(self, n_tasks, domain_id):
+    def prepare_domain_history(self, n_tasks, domain_id):  # type: ignore[override]
         states = np.zeros((n_tasks, self.env.get_number_of_nodes(domain_id) *
                            self.domain_actors[domain_id].num_features), dtype=np.float32)
         actions = np.zeros(n_tasks, dtype=np.float32)
         rewards = np.zeros(n_tasks, dtype=np.float32)
         log_probs = np.zeros(n_tasks, dtype=np.float32)
         values = np.zeros(n_tasks + 1, dtype=np.float32)
-        probabilities = []
+        probabilities: list = []
 
         used_flags = np.zeros(n_tasks, dtype=bool)
+        action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
-        return states, actions, rewards, log_probs, values, probabilities, used_flags
+        return states, actions, rewards, log_probs, values, probabilities, used_flags, action_masks
 
-    def run_episode(self):
+    def run_episode(self) -> Any:
         # to be declared by subclasses
         return {}
 
@@ -746,21 +751,19 @@ class BaseDomainPPOAgent(object):
 
         for training_episode in range(self.eval_period):
             LOG.info("Episode %d...", training_episode)
-            if tele:
-                ep_start = time.perf_counter()
-                rollout_sec = 0.0
-                update_sec = 0.0
-                metrics_sec = 0.0
-                strict_sec = 0.0
-                plot_sec = 0.0
+            ep_start = time.perf_counter()
+            rollout_sec = 0.0
+            update_sec = 0.0
+            metrics_sec = 0.0
+            strict_sec = 0.0
+            plot_sec = 0.0
+            t0 = time.perf_counter()
 
             # Rollout on CPU models
             self.device = self.rollout_device
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             result = self.run_episode()
-            if tele:
-                rollout_sec = time.perf_counter() - t0
+            rollout_sec = time.perf_counter() - t0
 
             if isinstance(result, list):
                 # Vectorized rollout path
@@ -768,8 +771,7 @@ class BaseDomainPPOAgent(object):
                 if not env_buffers:
                     continue
 
-                if tele:
-                    t0 = time.perf_counter()
+                t0 = time.perf_counter()
 
                 # Aggregate HG buffers
                 all_hg = defaultdict(list)
@@ -836,21 +838,19 @@ class BaseDomainPPOAgent(object):
                     )
 
                 self._sync_train_to_rollout()
-                if tele:
-                    update_sec = time.perf_counter() - t0
+                update_sec = time.perf_counter() - t0
 
                 # ---------- training metrics from workers ----------
                 metrics_list = []
-                if hasattr(self, "vec_env"):
-                    if tele:
-                        t0 = time.perf_counter()
+                if hasattr(self, "vec_env") and self.vec_env is not None:
+                    t0 = time.perf_counter()
                     metrics_list = self.vec_env.call_all("get_episode_metrics")
                     metrics_list = [m for m in metrics_list if isinstance(m, dict)]
                     self.vec_env.call_all("end_episode")
-                    if tele:
-                        metrics_sec = time.perf_counter() - t0
+                    metrics_sec = time.perf_counter() - t0
 
                 avg_phi = None
+                avg_pen = 0.0
                 if metrics_list:
                     avg_phi = float(np.mean([float(m.get("phi", 0.0)) for m in metrics_list]))
                     pen_terms = []
@@ -866,16 +866,14 @@ class BaseDomainPPOAgent(object):
                 if supports_strict and self.strict_test_period > 0:
                     did_strict = (training_episode % self.strict_test_period == 0)
                     if did_strict:
-                        if tele:
-                            t0 = time.perf_counter()
+                        t0 = time.perf_counter()
                         strict_metrics = self.evaluate_on_env(
                             self.env,
                             eps=0.0,
                             device=str(self.rollout_device),
                             model_set="rollout",
                         )
-                        if tele:
-                            strict_sec = time.perf_counter() - t0
+                        strict_sec = time.perf_counter() - t0
 
                 logged_strict = False
                 if isinstance(strict_metrics, dict) and ("phi" in strict_metrics):
@@ -912,15 +910,22 @@ class BaseDomainPPOAgent(object):
                         int(strict_metrics.get("tasks_placed", 0)),
                         strict_metrics.get("failures_deadline_mem_transfer", [0, 0, 0]),
                     )
+                elif avg_phi is not None:
+                    # Log training phi when strict test is not performed
+                    # This ensures phi_values files are created for plotter.py
+                    self.tracker.add_value("phi_values", [avg_phi])
+                    self.tracker.add_value("penalties", [avg_pen])
 
-                if logged_strict:
-                    self.tracker.end_iteration()
+                # Always call end_iteration to ensure files are saved periodically
+                self.tracker.end_iteration()
 
                 # Save checkpoints at end
                 if training_episode == self.eval_period - 1 and self.save_checkpoints:
                     sample_task = (self.env.current_tasks[0] if self.env.current_tasks else None)
                     if sample_task is not None:
-                        sample_state = np.zeros(self.hg_actor.input_size, dtype=np.float32)
+                        _input_size = getattr(self.hg_actor, 'input_size', 1)
+                        input_size = int(_input_size) if isinstance(_input_size, (int, float)) else 1  # type: ignore[arg-type]
+                        sample_state = np.zeros(input_size, dtype=np.float32)
                         self.train_hg_actor._set_inputs(sample_state)
                         self.train_hg_critic._set_inputs(sample_state)
                     self.save_model(self.checkpoint_dir)
@@ -931,11 +936,9 @@ class BaseDomainPPOAgent(object):
                     and training_episode > 0
                 )
                 if should_plot:
-                    if tele:
-                        t0 = time.perf_counter()
+                    t0 = time.perf_counter()
                     PhiCalculator.plot_train_validation()
-                    if tele:
-                        plot_sec = time.perf_counter() - t0
+                    plot_sec = time.perf_counter() - t0
 
                 # Update conservatism (prefer strict phi, fallback to avg train phi)
                 episode_phi = None
@@ -1334,8 +1337,8 @@ class BaseDomainPPOAgent(object):
         else:
             model_dir = self.model_dir
 
-            routing = self.env.routing
-            eval_env_folder = ('-').join([routing])
+            routing = getattr(self.env, "routing", "unknown")
+            eval_env_folder = ('-').join([str(routing)])
 
             # RELOADED MODEL
             env_folder = os.path.join(model_dir.split('/')[3])
@@ -1396,7 +1399,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         super().__init__(env, *args, **kwargs)
         self.env = env
 
-    def run_episode(self):
+    def run_episode(self) -> Any:  # type: ignore[override]
         self.env.reset()
         n_tasks = len(self.env.current_tasks)  # number of horizons in this episode
         hg_state, task = self.env.get_hg_state()
@@ -1408,9 +1411,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         hg_rewards = np.zeros(n_tasks, dtype=np.float32)
         hg_log_probs = np.zeros(n_tasks, dtype=np.float32)
         hg_values = np.zeros(n_tasks + 1, dtype=np.float32)
-        hg_probabilities = []
-        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
-        hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
+        hg_probabilities: list = []
         hg_action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
         domain_history = {domain_id: self.prepare_domain_history(n_tasks, domain_id)
@@ -1428,8 +1429,8 @@ class GNNPPOAgent(BaseDomainPPOAgent):
                 log_prob = dist.log_prob(action)
 
             value = self.run_critic(self.hg_critic, hg_state)
-            action_numpy = action.detach().cpu().numpy()  # chosen domain index
-            d_state, domain_id = self.env.step_hg(action_numpy, task, last=(horizon_number == n_tasks - 1))
+            action_int = int(action.item())  # chosen domain index
+            d_state, domain_id = self.env.step_hg(action_int, task, last=(horizon_number == n_tasks - 1))
 
             # save data about this action in hyper graph
             hg_probabilities.append(raw_probs)
@@ -1449,13 +1450,14 @@ class GNNPPOAgent(BaseDomainPPOAgent):
                 d_log_prob = d_dist.log_prob(d_action)
 
             d_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            node_action_numpy = d_action.detach().cpu().numpy()  # chosen node index
+            node_action_int = int(d_action.item())  # chosen node index
             hg_state, task, d_reward = self.env.step_domain(
-                domain_id, node_action_numpy, task, last=(horizon_number == n_tasks - 1)
+                domain_id, node_action_int, task, last=(horizon_number == n_tasks - 1)
             )
 
             # save data about this action in domain graph
-            states, actions, rewards, log_probs, values, probabilities, used_flags, masks = domain_history[domain_id]
+            history_tuple = domain_history[domain_id]
+            states, actions, rewards, log_probs, values, probabilities, used_flags, masks = history_tuple  # type: ignore[misc]
             probabilities.append(d_raw_probs)
             states[horizon_number] = d_state
             actions[horizon_number] = d_action.detach().cpu().numpy()
@@ -1474,7 +1476,7 @@ class GNNPPOAgent(BaseDomainPPOAgent):
         for domain_id, history in domain_history.items():
             d_state = self.env.get_domain_state(domain_id)
             d_last_value = self.run_critic(self.domain_critics[domain_id], d_state)
-            _, _, _, _, d_values, _, _, _ = history
+            d_values = history[4]  # values array is at index 4
             d_values[-1] = d_last_value.detach().cpu().numpy()[0]
 
         # self.tracker.add_value('actions', hg_actions)
@@ -1492,13 +1494,15 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         super().__init__(env, *args, **kwargs)
         self.env = env
 
-    def prepare_domain_history(self, n_tasks, domain_id):
-        states = np.zeros((n_tasks, self.domain_actors[domain_id].input_size), dtype=np.float32)
+    def prepare_domain_history(self, n_tasks, domain_id):  # type: ignore[override]
+        _input_size = getattr(self.domain_actors[domain_id], 'input_size', 1)
+        input_size = int(_input_size) if isinstance(_input_size, (int, float)) else 1  # type: ignore[arg-type]
+        states = np.zeros((n_tasks, input_size), dtype=np.float32)
         actions = np.zeros(n_tasks, dtype=np.float32)
         rewards = np.zeros(n_tasks, dtype=np.float32)
         log_probs = np.zeros(n_tasks, dtype=np.float32)
         values = np.zeros(n_tasks + 1, dtype=np.float32)
-        probabilities = []
+        probabilities: list = []
 
         used_flags = np.zeros(n_tasks, dtype=bool)
         action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
@@ -1507,19 +1511,21 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
     def _get_actor_critic_functions(self):
         # Hypergraph (cross-domain) policies and critics
-        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
+        # Note: get_hyper_graph() and get_domain_graph() return MultiGraph, but Actor/Critic
+        # accept any graph type that networkx supports. The type mismatch is intentional.
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)  # type: ignore[arg-type]
         self.hg_actor.build()
-        self.domain_actors = {}
+        self.domain_actors: dict = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)  # type: ignore[arg-type]
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)  # type: ignore[arg-type]
         self.hg_critic.build()
-        self.domain_critics = {}
+        self.domain_critics: dict = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)  # type: ignore[arg-type]
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
@@ -1606,28 +1612,30 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
         return new_action, new_log_prob, max_frac, avail_bw, valid_mask.detach()
 
-    def run_episode(self):
+    def run_episode(self) -> Any:  # type: ignore[override]
         tele = bool(getattr(self, "telemetry_enabled", False))
-        if tele:
-            t_reset = 0.0
-            t_set_tasks = 0.0
-            t_domain_state = 0.0
-            t_domain_infer = 0.0
-            t_select_valid = 0.0
-            t_hg_state = 0.0
-            t_hg_infer = 0.0
-            t_step_send = 0.0
-            t_step_recv = 0.0
-            t_bootstrap = 0.0
-            loop_steps = 0
-            active_env_steps = 0
+        # Initialize telemetry variables unconditionally to avoid "possibly unbound" errors
+        t_reset = 0.0
+        t_set_tasks = 0.0
+        t_domain_state = 0.0
+        t_domain_infer = 0.0
+        t_select_valid = 0.0
+        t_hg_state = 0.0
+        t_hg_infer = 0.0
+        t_step_send = 0.0
+        t_step_recv = 0.0
+        t_bootstrap = 0.0
+        loop_steps = 0
+        active_env_steps = 0
+        t0 = time.perf_counter()
 
         # 1. Reset envs and distribute tasks
-        if tele:
-            t0 = time.perf_counter()
+        if self.vec_env is None:
+            return []
+        t0 = time.perf_counter()
         self.vec_env.call_all('reset')
         if tele:
-            t_reset += time.perf_counter() - t0
+            t_reset = time.perf_counter() - t0
 
         all_tasks = self.env.current_tasks
         n_total_tasks = len(all_tasks)
@@ -1639,34 +1647,37 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
         # while parallelism yields more on-policy data and batched GPU inference.
         tasks_per_env = [all_tasks for _ in range(self.num_envs)]
 
-        if tele:
-            t0 = time.perf_counter()
+        t0 = time.perf_counter()
         self.vec_env.call('set_current_tasks', [[t] for t in tasks_per_env])
         if tele:
-            t_set_tasks += time.perf_counter() - t0
+            t_set_tasks = time.perf_counter() - t0
         current_tasks = self.vec_env.call_all('get_next_task')
 
         # 2. Initialize history buffers
-        env_buffers = []
+        env_buffers: list = []
         for _ in range(self.num_envs):
             n_env_tasks = len(all_tasks)
             if n_env_tasks == 0:
                 env_buffers.append(None)
                 continue
 
+            _hg_input_size = getattr(self.hg_actor, 'input_size', 1)
+            hg_input_size = int(_hg_input_size) if isinstance(_hg_input_size, (int, float)) else 1  # type: ignore[arg-type]
             hg_buf = {
-                'states': np.zeros((n_env_tasks, self.hg_actor.input_size), dtype=np.float32),
+                'states': np.zeros((n_env_tasks, hg_input_size), dtype=np.float32),
                 'actions': np.zeros(n_env_tasks, dtype=np.float32),
                 'rewards': np.zeros(n_env_tasks, dtype=np.float32),
                 'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
                 'values': np.zeros(n_env_tasks + 1, dtype=np.float32),
                 'probs': []
             }
-            dom_buf = {}
+            dom_buf: dict = {}
             for d_id in self.env.domain_ids:
                 d_actor = self.domain_actors[d_id]
+                _d_input_size = getattr(d_actor, 'input_size', 1)
+                d_input_size = int(_d_input_size) if isinstance(_d_input_size, (int, float)) else 1  # type: ignore[arg-type]
                 dom_buf[d_id] = {
-                    'states': np.zeros((n_env_tasks, d_actor.input_size), dtype=np.float32),
+                    'states': np.zeros((n_env_tasks, d_input_size), dtype=np.float32),
                     'actions': np.zeros(n_env_tasks, dtype=np.float32),
                     'rewards': np.zeros(n_env_tasks, dtype=np.float32),
                     'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
@@ -1694,8 +1705,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             # Get states for all domains in a single IPC call
             args_list = [(current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx],)
                          for i in range(self.num_envs)]
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             d_states_all = self.vec_env.call('get_domain_states', args_list)
             if tele:
                 t_domain_state += time.perf_counter() - t0
@@ -1713,8 +1723,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     active_d_states = active_d_states.reshape(1, -1)
 
                 # Inference (GPU)
-                if tele:
-                    t0 = time.perf_counter()
+                t0 = time.perf_counter()
                 _, _, d_raw_probs, d_logits = self.act(self.domain_actors[domain_id], active_d_states)
                 d_values = self.run_critic(self.domain_critics[domain_id], active_d_states)
                 if tele:
@@ -1738,8 +1747,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             for i in range(self.num_envs):
                 task = current_tasks[i] if active_envs[i] else current_tasks[safe_task_idx]
                 sel_args.append((task, logits_by_env[i], self.eps))
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             selection_results = self.vec_env.call('select_valid_nodes', sel_args)
             if tele:
                 t_select_valid += time.perf_counter() - t0
@@ -1768,8 +1776,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     hg_args_list.append((current_tasks[safe_task_idx], chosen_nodes_per_env[safe_task_idx],
                                          max_fractions_per_env[safe_task_idx]))
 
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             hg_states_all = self.vec_env.call('get_hg_state', hg_args_list)
             if tele:
                 t_hg_state += time.perf_counter() - t0
@@ -1781,16 +1788,14 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 active_hg_states = active_hg_states.reshape(1, -1)
 
             # HG inference (GPU)
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             hg_actions, hg_log_probs, hg_raw_probs, hg_logits = self.act(self.hg_actor, active_hg_states)
             hg_values = self.run_critic(self.hg_critic, active_hg_states)
             if tele:
                 t_hg_infer += time.perf_counter() - t0
 
             # --- Step phase ---
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             for i in range(self.num_envs):
                 if active_envs[i]:
                     idx_in_batch = active_idx.index(i)
@@ -1809,11 +1814,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
                     self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
             if tele:
-                t_step_send += time.perf_counter() - t0
+                t_step_send = time.perf_counter() - t0
 
             # Receive step results
-            if tele:
-                t0 = time.perf_counter()
+            t0 = time.perf_counter()
             for i in range(self.num_envs):
                 if active_envs[i]:
                     result = self.vec_env.remotes[i].recv()
@@ -1838,11 +1842,10 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     if next_task is None:
                         active_envs[i] = False
             if tele:
-                t_step_recv += time.perf_counter() - t0
+                t_step_recv = time.perf_counter() - t0
 
         # 4. Bootstrap last value
-        if tele:
-            t0 = time.perf_counter()
+        t0 = time.perf_counter()
         for i in range(self.num_envs):
             if env_buffers[i] is None:
                 continue
@@ -1853,9 +1856,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 for d_id in self.env.domain_ids:
                     env_buffers[i]['domains'][d_id]['values'][ptr] = 0.0
         if tele:
-            t_bootstrap += time.perf_counter() - t0
+            t_bootstrap = time.perf_counter() - t0
 
-        if tele:
+        if tele and self.vec_env is not None:
             pre_calls = 0
             pre_skipped = 0
             pre_empty = 0
@@ -1935,35 +1938,43 @@ class MockPPOAgent(BaseDomainPPOAgent):
         super().__init__(env, *args, **kwargs)
         self.env = env
 
-    def prepare_domain_history(self, n_tasks, domain_id):
-        states = np.zeros((n_tasks, self.domain_actors[domain_id].input_size), dtype=np.float32)
+    def prepare_domain_history(self, n_tasks, domain_id):  # type: ignore[override]
+        _input_size = getattr(self.domain_actors[domain_id], 'input_size', 1)
+        input_size = int(_input_size) if isinstance(_input_size, (int, float)) else 1  # type: ignore[arg-type]
+        states = np.zeros((n_tasks, input_size), dtype=np.float32)
         actions = np.zeros(n_tasks, dtype=np.float32)
         rewards = np.zeros(n_tasks, dtype=np.float32)
         log_probs = np.zeros(n_tasks, dtype=np.float32)
         values = np.zeros(n_tasks + 1, dtype=np.float32)
-        probabilities = []
+        probabilities: list = []
+        used_flags = np.zeros(n_tasks, dtype=bool)
+        action_masks: list[Optional[np.ndarray]] = [None] * n_tasks
 
-        return states, actions, rewards, log_probs, values, probabilities
+        return states, actions, rewards, log_probs, values, probabilities, used_flags, action_masks
 
     def _get_actor_critic_functions(self):
-        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
+        # Note: get_hyper_graph() and get_domain_graph() return MultiGraph, but Actor/Critic
+        # accept any graph type that networkx supports. The type mismatch is intentional.
+        self.hg_actor = DomainActor(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)  # type: ignore[arg-type]
         self.hg_actor.build()
-        self.domain_actors = {}
+        self.domain_actors: dict = {}
         for domain_id in self.env.domain_ids:
-            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
+            domain_actor = DomainActor(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)  # type: ignore[arg-type]
             domain_actor.build()
             self.domain_actors[domain_id] = domain_actor
 
-        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)
+        self.hg_critic = DomainCritic(self.env.get_hyper_graph(), num_features=self.env.hg_num_features)  # type: ignore[arg-type]
         self.hg_critic.build()
-        self.domain_critics = {}
+        self.domain_critics: dict = {}
         for domain_id in self.env.domain_ids:
-            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)
+            domain_critic = DomainCritic(self.env.get_domain_graph(domain_id), num_features=self.env.num_features)  # type: ignore[arg-type]
             domain_critic.build()
             self.domain_critics[domain_id] = domain_critic
 
-    def run_episode(self):
+    def run_episode(self) -> Any:  # type: ignore[override]
         # 1) Reset envs
+        if self.vec_env is None:
+            return [None] * self.num_envs
         self.vec_env.call_all('reset')
 
         # 2) Send the SAME full task list to all envs (formulation unchanged)
@@ -2072,8 +2083,8 @@ class MockPPOAgent(BaseDomainPPOAgent):
                 # select a valid node INSIDE env (constraints checked there)
                 logits_np = d_logits.detach().cpu().numpy()
                 forced_node_idx = None
-                if forced_domain_id is not None and domain_id == forced_domain_id:
-                    forced_node_idx = self.env.get_node_idx_in_domain(forced_node, domain_id)
+                if forced_domain_id is not None and domain_id == forced_domain_id and forced_node is not None:
+                    forced_node_idx = self.env.get_node_idx_in_domain(str(forced_node), domain_id)
                 elif getattr(task0, 'splittable', False) and domain_id in forced_chosen_nodes:
                     forced_node_idx = self.env.get_node_idx_in_domain(forced_chosen_nodes[domain_id], domain_id)
                 if forced_node_idx is not None:

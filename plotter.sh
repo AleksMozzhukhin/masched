@@ -32,4 +32,4 @@ else
   fi
 fi
 
-python3 plotter.py "$EXPERIMENT_DIR" --results-dir "$LATEST_RUN" --window 1 --ymax 0.7
+python3 plotter.py "$EXPERIMENT_DIR" --results-dir "$LATEST_RUN" --window 1 --ymax 20

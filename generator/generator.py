@@ -64,7 +64,7 @@ class UniformFlowGenerator:
         :param period: time in milliseconds between measurement points
         :return: InputFlows data structure object that holds all generated flows
         """
-        all_flows = InputFlows.parse_obj([])
+        all_flows = InputFlows.model_validate([])
         current_flows: dict[str, dict[str, list[Flow]]] = defaultdict(lambda: defaultdict(lambda: []))
         current_time = 0
         for traffic_matrix in traffic_matrix_list:
@@ -94,8 +94,8 @@ class UniformFlowGenerator:
                             duration = int(random.uniform(self.min_flow_duration, self.max_flow_duration))
                             all_bandwidth = {current_time: bandwidth}
                             new_flow = Flow(
-                                    start=source, end=destination, start_time=str(current_time),
-                                    end_time=str(current_time + duration), all_bandwidth=all_bandwidth
+                                    start=source, end=destination, start_time=current_time,
+                                    end_time=current_time + duration, all_bandwidth=all_bandwidth
                             )
                             current_flows[source][destination].append(new_flow)
 

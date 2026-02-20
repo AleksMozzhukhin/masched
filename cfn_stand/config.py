@@ -1,6 +1,6 @@
-import yaml
 import os
-from typing import Optional
+
+import yaml
 from pydantic import BaseModel, PositiveInt
 
 
@@ -17,7 +17,7 @@ class MateConfig(BaseModel):
     strict_test_period: int = 0  # 0 means disabled
     detailed_mode: bool = False
     telemetry_enabled: bool = False
-    num_envs: Optional[int] = None
+    num_envs: int | None = None
     device_preference: str = 'auto'  # 'auto', 'cpu', 'cuda', 'mps'
     episode_duration: int
     episodes: int
@@ -76,24 +76,24 @@ class YamlConfig(BaseModel):
     store_hashweights: int
     store_nexthops: int
     mate: MateConfig
-    greedy: Optional[GreedyConfig]
+    greedy: GreedyConfig | None = None
     phi_calculator: PhiConfig
 
 
 class Config:
-    _config: Optional[YamlConfig] = None
+    _config: YamlConfig | None = None
 
     @classmethod
     def load_config(cls, path_to_folder: str) -> None:
         with open(os.path.join(path_to_folder, 'config.yaml'), 'r') as f:
             config_dict = yaml.load(f, Loader=yaml.Loader)
 
-        cls._config = YamlConfig.parse_obj(config_dict)
+        cls._config = YamlConfig.model_validate(config_dict)
 
     @classmethod
     def load_config_from_dict(cls, config_dict: dict) -> None:
-        cls._config = YamlConfig.parse_obj(config_dict)
+        cls._config = YamlConfig.model_validate(config_dict)
 
     @classmethod
-    def config(cls) -> Optional[YamlConfig]:
+    def config(cls) -> YamlConfig | None:
         return cls._config

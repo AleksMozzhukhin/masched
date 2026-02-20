@@ -1,12 +1,14 @@
 import uuid
-from pydantic import BaseModel, validator, PositiveInt, Field
+from pathlib import Path
+from typing import Iterator
+from pydantic import BaseModel, Field, RootModel
 
 import logging
 
 LOG = logging.getLogger(__name__)
 
 
-def struuid():
+def struuid() -> str:
     return str(uuid.uuid4())
 
 
@@ -17,35 +19,30 @@ class Task(BaseModel):
     cpu: int
     memory: int
     size: int
-    splittable: bool = False
-    task_id: str = Field(default_factory=struuid)
+    splittable: bool = Field(default=False, exclude=True)
+    task_id: str = Field(default_factory=struuid, exclude=True)
 
     # used if PPOAgent = MockPPOAgent and task is not splittable
-    forced_dst_node: str = ''
+    forced_dst_node: str = Field(default='', exclude=True)
 
     # used if PPOAgent = MockPPOAgent and task is splittable
-    forced_dst_node_split: dict[str, float] = {}
-
-    class Config:
-        exclude = {"task_id", "splittable", "forced_dst_node", "forced_dst_node_split"}
+    forced_dst_node_split: dict[str, float] = Field(default_factory=dict, exclude=True)
 
 
-class InputTasks(BaseModel):
-    __root__: list[Task]
+class InputTasks(RootModel[list[Task]]):
+    def __iter__(self) -> Iterator[Task]:  # type: ignore[override]
+        return iter(self.root)
 
-    def __iter__(self):
-        return iter(self.__root__)
+    def append(self, item: Task) -> None:
+        self.root.append(item)
 
-    def append(self, item):
-        self.__root__.append(item)
-
-    def __getitem__(self, item):
-        return self.__root__[item]
+    def __getitem__(self, item: int) -> Task:
+        return self.root[item]
 
 
 class Tasks:
     def __init__(self, path_to_tasks):
-        self._tasks: InputTasks = InputTasks.parse_file(path_to_tasks)
+        self._tasks: InputTasks = InputTasks.model_validate_json(Path(path_to_tasks).read_text())
 
     def get(self, start_time: int, end_time: int) -> list[Task]:
         try:

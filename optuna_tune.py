@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 import optuna
 import yaml
@@ -85,7 +85,7 @@ def suggest_value(trial: optuna.trial.Trial, name: str, spec: dict[str, Any]) ->
     raise ValueError(f"Unknown search space type '{param_type}' for '{name}'")
 
 
-def load_search_space(path: Optional[str]) -> dict[str, dict[str, Any]]:
+def load_search_space(path: str | None) -> dict[str, dict[str, Any]]:
     if not path:
         return DEFAULT_SEARCH_SPACE
     data = read_yaml(path)
@@ -103,10 +103,11 @@ def prepare_result_dir(output_dir: str, trial_number: int) -> str:
     return trial_dir
 
 
-def run_experiment(experiment_folder: str, result_path: str, model_dir: Optional[str]) -> tuple[float, float]:
+def run_experiment(experiment_folder: str, result_path: str, model_dir: str | None) -> tuple[float, float]:
     config = Config.config()
+    assert config is not None, "Config must be loaded before running experiment"
     os.makedirs(result_path, exist_ok=True)
-    write_yaml(os.path.join(result_path, "config.yaml"), config.dict())
+    write_yaml(os.path.join(result_path, "config.yaml"), config.model_dump())
     shutil.copy(os.path.join(experiment_folder, "tasks.json"), result_path)
     shutil.copy(os.path.join(experiment_folder, "topology.gml"), result_path)
 

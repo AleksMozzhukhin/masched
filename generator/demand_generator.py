@@ -3,6 +3,7 @@ import networkx
 import copy
 import itertools
 from collections import defaultdict
+from itertools import product as itertools_product
 from typing import Generator
 
 
@@ -19,7 +20,7 @@ class DemandMatrixGenerator:
     """
 
     def __init__(self, min_bandwidth_coef: float, max_bandwidth_coef: float, topology: networkx.MultiDiGraph,
-                     mode: str = 'gravity', seed: int = None):
+                     mode: str = 'gravity', seed: int | None = None):
         """
         :param min_bandwidth_coef: each demand will take at least this much fraction
                 of remaining bandwidth between two nodes. Use this to control average network load
@@ -108,7 +109,7 @@ class DemandMatrixGenerator:
             nodes_amount = len(graph_nodes)
             # random order of nodes (increasing their links' occupied bandwidth)
             shuffle_node_pairs = random.sample(
-                list(networkx.product.product(graph_nodes, graph_nodes)),
+                list(itertools_product(graph_nodes, graph_nodes)),
                 nodes_amount * nodes_amount)
             demand_matrix: dict[str, dict[str, int]] = defaultdict(lambda: {})
 
@@ -209,7 +210,7 @@ class DemandMatrixGenerator:
 
             # random order of nodes (increasing their links' occupied bandwidth)
             shuffle_node_pairs = random.sample(
-                list(networkx.product.product(graph_nodes, graph_nodes)),
+                list(itertools_product(graph_nodes, graph_nodes)),
                 nodes_amount * nodes_amount)
             demand_matrix: dict[str, dict[str, int]] = defaultdict(lambda: {})
 

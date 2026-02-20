@@ -51,7 +51,7 @@ def generate_greedy_problem_2nodes(topology):
         for _ in range(2):
             start_node = nodes[random.randint(0, len(nodes) - 1)]
             cpu = C_big * cpu_slow
-            max_response = C_big * G  # TODO count send time somehow
+            max_response = int(C_big * G)  # TODO count send time somehow
             tasks.append(
                     Task(start_node=start_node, start_time=start_time, cpu=cpu, size=V_big, max_response=max_response,
                             memory=M_big)
@@ -64,7 +64,7 @@ def generate_greedy_problem_2nodes(topology):
         for _ in range(17):
             start_node = nodes[random.randint(0, len(nodes) - 1)]
             cpu = C_small * cpu_fast
-            max_response = C_small * G  # TODO count send time somehow
+            max_response = int(C_small * G)  # TODO count send time somehow
             tasks.append(
                     Task(start_node=start_node, start_time=start_time, cpu=cpu, size=V_small, max_response=max_response,
                             memory=M_small)
@@ -112,7 +112,7 @@ def generate_greedy_problem_sarov9(topology):
             start_node = nodes[random.randint(0, len(nodes) - 1)]
             random_node_cpu = topology.nodes[start_node]['max_cpu']
             cpu = C_big * random_node_cpu
-            max_response = C_big * G  # TODO count send time somehow
+            max_response = int(C_big * G)  # TODO count send time somehow
             tasks.append(
                     Task(start_node=start_node, start_time=start_time, cpu=cpu, size=V_big, max_response=max_response,
                          memory=M_big)
@@ -123,7 +123,7 @@ def generate_greedy_problem_sarov9(topology):
                 start_node = nodes[random.randint(0, len(nodes) - 1)]
                 random_node_cpu = topology.nodes[start_node]['max_cpu']
                 cpu = C_small * random_node_cpu
-                max_response = C_small * G  # TODO count send time somehow
+                max_response = int(C_small * G)  # TODO count send time somehow
                 tasks.append(
                         Task(start_node=start_node, start_time=start_time, cpu=cpu, size=V_small, max_response=max_response,
                              memory=M_small)
@@ -198,7 +198,7 @@ def generate_fully_random_uniform(topology):
         # memory = random.randint(M_min, M_max)
         memory_percent = (float(length) - C_min) / (C_max - C_min) if C_max > C_min else 0
         memory = int(M_min + (M_max - M_min) * memory_percent)
-        max_response = length * G  # TODO count send time somehow
+        max_response = int(length * G)  # TODO count send time somehow
 
         tasks.append(Task(start_node=start_node, start_time=start_time, cpu=cpu, size=size, max_response=max_response, memory=memory))
 
@@ -270,7 +270,7 @@ def generate_fully_random_pareto(topology):
         # memory = random.randint(M_min, M_max)
         memory_percent = (float(length) - C_min) / (C_max - C_min)
         memory = int(M_min + (M_max - M_min) * memory_percent)
-        max_response = length * G  # TODO count send time somehow
+        max_response = int(length * G)  # TODO count send time somehow
 
         tasks.append(Task(start_node=start_node, start_time=start_time, cpu=cpu, size=size, max_response=max_response, memory=memory))
 
@@ -358,6 +358,6 @@ if __name__ == '__main__':
     # burstiness_graph(300, 50)
     print(f'average interval between tasks: {total_time / len(tasks)}')
 
-    json_tasks = InputTasks(__root__=tasks)
+    json_tasks = InputTasks(tasks)
     with open(os.path.join(args.experiment_folder, f'tasks_random_mem{max_mem_usage / all_avail_mem}_cpu{all_used_cpu / (all_avail_cpu * total_time)}_rate{total_time / len(tasks)}_alpha{alpha}_scale{x_min}.json'), 'w') as f:
-        f.write(json_tasks.json())
+        f.write(json_tasks.model_dump_json())

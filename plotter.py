@@ -187,7 +187,8 @@ def compute_ylim(values: List[float], baseline: Optional[float], upper_override:
     return lower, upper
 
 
-def load_plot_config(experiment_folder: str, results_dir: str) -> Config:
+def load_plot_config(experiment_folder: str, results_dir: str):
+    """Load config from results_dir or experiment_folder. Returns config or None."""
     run_dir = os.path.abspath(results_dir)
     if os.path.exists(os.path.join(run_dir, "config.yaml")):
         Config.load_config(run_dir)
@@ -196,10 +197,13 @@ def load_plot_config(experiment_folder: str, results_dir: str) -> Config:
     return Config.config()
 
 
-def compute_cost_series(phi_series: List[float], penalty_scaled: List[float], config: Config) -> List[float]:
+def compute_cost_series(phi_series: List[float], penalty_scaled: List[float], config) -> List[float]:
     if config is None:
         return list(phi_series)
-    penalty_mode = getattr(config.phi_calculator, "penalty_calculation", "")
+    phi_calc = getattr(config, "phi_calculator", None)
+    if phi_calc is None:
+        return list(phi_series)
+    penalty_mode = getattr(phi_calc, "penalty_calculation", "")
     if str(penalty_mode) != "phi":
         return list(phi_series)
     return [phi - pen for phi, pen in zip(phi_series, penalty_scaled)]
@@ -246,6 +250,7 @@ def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, 
     def _init_from_dir(selected_dir: str):
         Config.load_config(selected_dir)
         cfg = Config.config()
+        assert cfg is not None, f"Failed to load config from {selected_dir}"
         log_path_local = os.path.join(baseline_dir, os.path.basename(cfg.log_path))
         phi_func_local = dynamic_import_function(cfg.phi)
         path_calculator_local = dynamic_import(cfg.path_calculator)
@@ -274,6 +279,7 @@ def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, 
 
     HistoryTracker.set_result_folder(baseline_dir)
     PhiCalculator.set_plot_folder(baseline_dir)
+    assert config is not None, "Config must be loaded before running greedy baseline"
     init_logger(log_path, config.log_level, ["matplotlib"])
 
     greedy_algo = dynamic_import(
@@ -314,22 +320,41 @@ def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, 
     return metrics_payload
 
 
-def load_or_run_greedy(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
-    """Читаем сохранённые метрики Greedy или пересчитываем их."""
-    metrics_path = os.path.join(baseline_dir, "baseline_metrics.json")
-    if os.path.exists(metrics_path):
-        try:
-            with open(metrics_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if "greedy_phi" in data:
-                data["phi"] = float(data.get("phi", data["greedy_phi"]))
-                data["greedy_phi"] = float(data["greedy_phi"])
-                data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
-                data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
-                return data
-        except (json.JSONDecodeError, OSError, ValueError):
-            # Corrupted/empty file, recompute baseline.
-            pass
+def load_or_run_greedy(experiment_folder: str, baseline_dir: str, results_dir: str | None = None) -> dict[str, float]:
+    """Читаем сохранённые метрики Greedy или пересчитываем их.
+    
+    Checks multiple locations for existing baseline:
+    1. baseline_dir/baseline_metrics.json (primary location)
+    2. results_dir/greedy_baseline/baseline_metrics.json (if results_dir provided)
+    3. results_dir parent's greedy_baseline/baseline_metrics.json (for iteration subdirs)
+    """
+    # List of paths to check for existing baseline
+    paths_to_check = [os.path.join(baseline_dir, "baseline_metrics.json")]
+    
+    if results_dir:
+        # Check in results_dir's greedy_baseline folder
+        alt_path = os.path.join(results_dir, "greedy_baseline", "baseline_metrics.json")
+        if alt_path not in paths_to_check:
+            paths_to_check.append(alt_path)
+    
+    for metrics_path in paths_to_check:
+        if os.path.exists(metrics_path):
+            try:
+                with open(metrics_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if "greedy_phi" in data:
+                    data["phi"] = float(data.get("phi", data["greedy_phi"]))
+                    data["greedy_phi"] = float(data["greedy_phi"])
+                    data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
+                    data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
+                    print(f"[INFO] Loaded existing greedy baseline from: {metrics_path}")
+                    return data
+            except (json.JSONDecodeError, OSError, ValueError):
+                # Corrupted/empty file, try next path.
+                print(f"[WARN] Corrupted baseline file, skipping: {metrics_path}")
+                continue
+    
+    print(f"[INFO] Computing greedy baseline in: {baseline_dir}")
     return run_greedy_baseline(experiment_folder, baseline_dir)
 
 
@@ -361,23 +386,19 @@ def build_plot(
     title: Optional[str] = None,
 ) -> str:
     metric_values = collect_rl_metric(iteration)
+    if not metric_values:
+        raise RuntimeError(f"No metric values found in {iteration}. Check that training produced phi_values_*.json files.")
+    
     raw_episodes = list(range(1, len(metric_values) + 1))
     averaged_values, averaged_episodes = block_average(metric_values, average_window)
 
+    # Use single greedy baseline directory to avoid duplication
     baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
-    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir)
-    baseline_phi_old = baseline_metrics.get("phi", baseline_metrics.get("greedy_phi"))
-    if baseline_phi_old is None:
+    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir, results_dir)
+    baseline_phi = baseline_metrics.get("phi", baseline_metrics.get("greedy_phi"))
+    if baseline_phi is None:
         raise RuntimeError("Не удалось получить φ жадного алгоритма")
-    baseline_phi_old = float(baseline_phi_old)
-
-    # Compute "new/env" greedy baseline into a separate folder to preserve legacy baseline.
-    baseline_dir_new = prepare_result_folder(results_dir, "greedy_baseline_env")
-    baseline_metrics_new = load_or_run_greedy(experiment_folder, baseline_dir_new)
-    baseline_phi_new = baseline_metrics_new.get("phi", baseline_metrics_new.get("greedy_phi"))
-    if baseline_phi_new is None:
-        baseline_phi_new = baseline_phi_old
-    baseline_phi_new = float(baseline_phi_new)
+    baseline_phi = float(baseline_phi)
 
     plt.figure(figsize=(10, 6))
     ax = plt.gca()
@@ -387,15 +408,11 @@ def build_plot(
         rl_label = f"φ RL ({'strict, ' if strict_mode else ''}усреднение по {average_window} эп.)"
     else:
         rl_label = "φ RL (strict)" if strict_mode else "φ RL"
+    
     ax.plot(averaged_episodes, averaged_values, label=rl_label, color="tab:blue", linewidth=2)
 
-    mark_every = max(1, len(raw_episodes) // 30)
-    ax.plot([raw_episodes[0], raw_episodes[-1]], [baseline_phi_old, baseline_phi_old],
-            label="φ Greedy (old)", color="tab:orange", linestyle="--", linewidth=2.0)
-    ax.plot(raw_episodes, [baseline_phi_new] * len(raw_episodes),
-            label="φ Greedy (new)", linestyle="None",
-            marker="o", markersize=5, markevery=mark_every,
-            markerfacecolor="none", markeredgecolor="tab:red", markeredgewidth=1.2)
+    # Single greedy baseline line
+    ax.axhline(y=baseline_phi, label="φ Greedy", color="tab:orange", linestyle="--", linewidth=2.0)
 
     if _is_strict_eval_series(iteration):
         ax.set_xlabel("Номер строгой валидации", fontsize=18)
@@ -413,8 +430,7 @@ def build_plot(
             ax.set_xlim(1, raw_episodes[-1])
 
     values_for_ylim = list(metric_values)
-    values_for_ylim.append(baseline_phi_old)
-    values_for_ylim.append(baseline_phi_new)
+    values_for_ylim.append(baseline_phi)
     y_lower, y_upper = compute_ylim(values_for_ylim, None, upper_override)
     ax.set_ylim(y_lower, y_upper)
     ax.legend(fontsize=18)
@@ -425,6 +441,7 @@ def build_plot(
     legacy_output = os.path.join(results_dir, "phi_vs_greedy.png")
     if os.path.abspath(output_path) != os.path.abspath(legacy_output):
         plt.savefig(legacy_output)
+    plt.close()  # Close figure to free memory and avoid interference with next plot
     return output_path
 
 
@@ -437,7 +454,8 @@ def build_cost_penalty_plot(
     title: Optional[str] = None,
 ) -> str:
     config = load_plot_config(experiment_folder, results_dir)
-    scaling = float(getattr(config.mate, "penalty_scaling", 1.0)) if config else 1.0
+    mate_cfg = getattr(config, "mate", None) if config else None
+    scaling = float(getattr(mate_cfg, "penalty_scaling", 1.0)) if mate_cfg else 1.0
 
     phi_series = collect_rl_series(iteration, METRIC_PHI)
     penalty_scaled_series = None
@@ -472,7 +490,7 @@ def build_cost_penalty_plot(
     raw_episodes = list(range(1, len(cost_series) + 1))
 
     baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
-    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir)
+    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir, results_dir)
     baseline_phi = float(baseline_metrics.get("phi", baseline_metrics.get("greedy_phi", 0.0)))
     baseline_penalty = float(baseline_metrics.get("penalty", baseline_metrics.get("greedy_penalty", 0.0)))
     baseline_penalty_scaled = baseline_penalty * scaling
@@ -523,6 +541,7 @@ def build_cost_penalty_plot(
     legacy_output = os.path.join(results_dir, "cost_penalty_vs_greedy.png")
     if os.path.abspath(output_path) != os.path.abspath(legacy_output):
         plt.savefig(legacy_output)
+    plt.close()  # Close figure to free memory
     return output_path
 
 

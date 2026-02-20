@@ -1,26 +1,32 @@
 # Конфиги через gin
-gin-config<1
+gin-config>=0.5,<1
 
 # Основной фреймворк обучения (macOS/MPS). Подтягиваем CPU/MPS-сборки PyTorch.
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch
+torch>=2.5
 
 # Логирование
-tensorboard<3
-tensorboardX<3
+tensorboard>=2.14,<3
+tensorboardX>=2.6,<3
 
 # Научный стек
-numpy
-matplotlib<4
-networkx<4
+numpy>=2.0,<3
+scipy>=1.11
+matplotlib>=3.8,<4
+seaborn>=0.13
+networkx>=3.2,<4
 
 # Конфигурация и сериализация
-PyYAML>=6,<7
-pydantic<2
-optuna
+PyYAML>=6.0.1,<7
+pydantic>=2.5,<3
+optuna>=3.5
 
-# Утилиты проекта
-libscrc<2
+# Параллелизация (multiprocessing с pickle)
+cloudpickle>=3.0
 
-# Профайлеры
-py-spy>=0.3
+# Графовое партиционирование (опционально, для partition/)
+# nxmetis>=1.0  # требует установки METIS
+# pymetis>=2023.1  # требует установки METIS
+
+# Профайлеры (внешние инструменты, не импортируются в коде)
+py-spy>=0.3.14
