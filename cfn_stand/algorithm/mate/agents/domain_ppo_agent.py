@@ -646,11 +646,16 @@ class BaseDomainPPOAgent(object):
                 hg_state = env.get_hg_state(task, chosen_nodes, max_fractions)
                 hg_action, _, _, hg_logits = self.act(hg_actor, hg_state)
 
-                action_idx = int(hg_action.item())
-
                 if not task.splittable:
+                    action_idx, _ = env.select_valid_domain(
+                        task,
+                        hg_logits.detach().cpu().numpy(),
+                        chosen_nodes,
+                        self.eps,
+                    )
                     _, next_task = env.step(action_idx, chosen_nodes, task, last=False)
                 else:
+                    action_idx = int(hg_action.item())
                     raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_logits], dtype=np.float64)
                     exps = np.exp(raw_p - np.max(raw_p))
                     probs = exps / np.sum(exps)
@@ -1796,15 +1801,35 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
 
             # --- Step phase ---
             t0 = time.perf_counter()
+            # Keep the actions/log-probs that were actually executed in env.step(...)
+            step_actions = [None] * self.num_envs
+            step_log_probs = [None] * self.num_envs
             for i in range(self.num_envs):
                 if active_envs[i]:
                     idx_in_batch = active_idx.index(i)
                     task = current_tasks[i]
-                    action = hg_actions[idx_in_batch]
+
+                    action_for_step = int(hg_actions[idx_in_batch].item())
+                    log_prob_for_step = float(hg_log_probs[idx_in_batch].item())
 
                     if not task.splittable:
+                        # Restore pre-vector behavior: mask invalid HG domains.
+                        self.vec_env.remotes[i].send((1, (
+                            'select_valid_domain',
+                            (
+                                task,
+                                hg_logits[idx_in_batch].detach().cpu().numpy(),
+                                chosen_nodes_per_env[i],
+                                float(self.eps),
+                            ),
+                            {}
+                        )))
+                        sel_res = self.vec_env.remotes[i].recv()
+                        self.vec_env._raise_if_worker_error(sel_res)
+                        action_for_step, log_prob_for_step = sel_res
+
                         fname = 'step'
-                        fargs = (action.item(), chosen_nodes_per_env[i], task)
+                        fargs = (int(action_for_step), chosen_nodes_per_env[i], task)
                     else:
                         fname = 'step_split'
                         raw_p = np.array([float(x.detach().cpu().numpy()) for x in hg_raw_probs[idx_in_batch]])
@@ -1812,6 +1837,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         act_vals = list(range(len(hg_logits[idx_in_batch])))
                         fargs = (act_vals, chosen_nodes_per_env[i], task, fracs, available_bw_per_env[i])
 
+                    step_actions[i] = int(action_for_step)
+                    step_log_probs[i] = float(log_prob_for_step)
                     self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
             if tele:
                 t_step_send = time.perf_counter() - t0
@@ -1828,9 +1855,9 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     ptr = env_buffers[i]['ptr']
                     hb = env_buffers[i]['hg']
                     hb['states'][ptr] = active_hg_states[idx_in_batch]
-                    hb['actions'][ptr] = hg_actions[idx_in_batch].item()
+                    hb['actions'][ptr] = step_actions[i]
                     hb['rewards'][ptr] = reward
-                    hb['log_probs'][ptr] = hg_log_probs[idx_in_batch].item()
+                    hb['log_probs'][ptr] = step_log_probs[i]
                     hb['values'][ptr] = hg_values[idx_in_batch].item()
                     hb['probs'].append(hg_raw_probs[idx_in_batch])
 

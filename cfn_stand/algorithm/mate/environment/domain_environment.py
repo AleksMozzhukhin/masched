@@ -1448,3 +1448,24 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     break
 
         return int(action), float(log_prob), max_frac, avail_bw
+
+    def select_valid_domain(self, task: Task, logits: np.ndarray, chosen_nodes: dict[str, int], eps: float):
+        """
+        Pick a valid hypergraph domain action inside the env process.
+        Mirrors IndependentPPOAgent._check_domain_candidates, but uses NumPy.
+        """
+        logits_work = logits.copy()
+        action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+
+        n = len(logits)
+        for try_num in range(n):
+            idx = int(action)
+            if self.check_domain_candidate_constraints(task, idx, chosen_nodes):
+                break
+            if try_num < n - 1:
+                logits_work[idx] = -1e9
+                action, log_prob, _ = self._choose_action_numpy(logits_work, eps)
+            else:
+                break
+
+        return int(action), float(log_prob)
