@@ -2,8 +2,8 @@
 gin-config>=0.5,<1
 
 # Основной фреймворк обучения (заменяет TensorFlow/Keras/TFP)
---index-url https://download.pytorch.org/whl/cu124
-torch>=2.6,<2.8
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.7.1+cu128
 
 # Логирование (оставляем поддержку tensorboardX и tensorboard,
 # чтобы не менять формат логов / анализ метрик)
