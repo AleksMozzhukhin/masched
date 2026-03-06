@@ -195,6 +195,7 @@ class GreedyAlgorithm(BaseAlgorithm):
         task: Task,
         paths: dict[str, Any],
         domain_order: list[str],
+        use_quick_fit: bool = True,
     ) -> Optional[_Candidate]:
         """
         Candidate selection (domain, node) is deterministic:
@@ -216,7 +217,7 @@ class GreedyAlgorithm(BaseAlgorithm):
                 # To keep greedy reasonable, strongly penalize missing paths.
                 path_penalty = 0.0 if path is not None else 1e6
 
-                if not self._node_fit_quick(g, node_id, task):
+                if use_quick_fit and not self._node_fit_quick(g, node_id, task):
                     continue
 
                 score = self._score_node(g, node_id) + path_penalty
@@ -385,14 +386,20 @@ class GreedyAlgorithm(BaseAlgorithm):
                 LOG.exception("Path calculation failed for task %s (start_node=%s)", getattr(task, "task_id", None), task.start_node)
                 paths = {}
 
-            cand = self._choose_candidate(task, paths, domain_ids)
+            cand = self._choose_candidate(task, paths, domain_ids, use_quick_fit=True)
             if cand is None:
-                LOG.error("Greedy: no feasible candidate by quick checks for task %s", getattr(task, "task_id", None))
-                # IMPORTANT: do not add manual penalties (otherwise metrics diverge again).
-                # Let missing placement be reflected naturally by the task being unplaced.
-                # If your formulation requires a penalty for unplaced tasks,
-                # add it in one place (ResourceManager/Environment), not only in greedy.
-                continue
+                LOG.warning(
+                    "Greedy: no feasible candidate by quick checks for task %s, retrying without prefilter",
+                    getattr(task, "task_id", None),
+                )
+                cand = self._choose_candidate(task, paths, domain_ids, use_quick_fit=False)
+                if cand is None:
+                    LOG.error("Greedy: no fallback candidate found for task %s", getattr(task, "task_id", None))
+                    if self._use_penalty:
+                        # No deploy attempt was possible, so record the minimal "not placed" penalty explicitly.
+                        penalty = float(self._calculate_penalty(task, {"placed": False}))
+                        rm.penalty_history.add_penalty(cur_time, penalty)
+                    continue
 
             # exactly one placement attempt
             try:
