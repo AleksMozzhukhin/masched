@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 from dataclasses import dataclass
+from math import floor, isinf
 from typing import Callable, Optional, Iterable, Tuple, Any
 
 import networkx as nx
@@ -13,6 +15,7 @@ from cfn_stand.config import Config
 from cfn_stand.data_structures import Task
 from cfn_stand.history import HistoryTracker
 from cfn_stand.resource_manager import ResourceManager
+from cfn_stand.utils import divide_int, fit_task_fractions, get_task_fraction
 
 LOG = logging.getLogger(__name__)
 
@@ -22,6 +25,15 @@ class _Candidate:
     domain_id: str
     node_id: str
     score: float
+
+
+@dataclass(frozen=True)
+class _SplitChoice:
+    domain_id: str
+    node_id: str
+    score: float
+    max_fraction: float
+    available_bandwidth: Any
 
 
 def _safe_float(x: Any, default: float = 0.0) -> float:
@@ -68,6 +80,15 @@ def _get_path(paths: dict[str, Any], node_id: Any):
     return None
 
 
+def _get_path_entry(all_paths: dict[str, Any], node_id: Any) -> tuple[Any, Any]:
+    entry = _get_path(all_paths, node_id)
+    if entry is None:
+        return None, None
+    if isinstance(entry, tuple) and len(entry) == 2:
+        return entry
+    return None, entry
+
+
 class GreedyAlgorithm(BaseAlgorithm):
     """
     Greedy baseline scheduler.
@@ -108,9 +129,18 @@ class GreedyAlgorithm(BaseAlgorithm):
 
         # outputs (read by plotter.py via getattr)
         self.placements: list[str] = []
+        self.chosen_node_history: list[str] = []
+        self.constraints_history: list[int] = []
+        self.penalties_unscaled: list[float] = []
         self.phi_history: list[float] = []
         self.final_phi: Optional[float] = None
         self.episode_penalty: float = 0.0
+
+    def _domain_sequence(self) -> list[str]:
+        domain_sequence = getattr(self._resource_manager, "domain_sequence", None)
+        if domain_sequence:
+            return list(domain_sequence)
+        return list(self._resource_manager.get_domain_ids())
 
     def _domain_load(self, domain_id: str) -> float:
         """
@@ -132,40 +162,6 @@ class GreedyAlgorithm(BaseAlgorithm):
             mem_max += max(_safe_float(nd.get("max_memory", 0.0)), 1e-12)
 
         return self._alpha * (cpu_used / cpu_max) + self._beta * (mem_used / mem_max)
-
-    def _node_fit_quick(self, domain_graph: nx.MultiDiGraph, node_id: str, task: Task) -> bool:
-        nd = domain_graph.nodes[node_id]
-
-        # used
-        cpu_used = _safe_float(nd.get("cpu", nd.get("cpu_used", nd.get("used_cpu", 0.0))))
-        mem_used = _safe_float(nd.get("memory", nd.get("mem_used", nd.get("used_memory", 0.0))))
-
-        # capacity (keys often differ)
-        cpu_max = _safe_float(nd.get("max_cpu", nd.get("cpu_max", nd.get("cpu_capacity", nd.get("cpu_total", 0.0)))))
-        mem_max = _safe_float(
-            nd.get("max_memory", nd.get("mem_max", nd.get("mem_capacity", nd.get("memory_total", 0.0)))))
-
-        # If capacity is unknown/zero, do NOT filter (otherwise you get "Placed: 0" forever)
-        if cpu_max <= 0.0 or mem_max <= 0.0:
-            return True
-
-        # NOTE: cpu in the model is "work volume", not instantaneous load.
-        # Therefore cpu_used + task.cpu > cpu_max is incorrect and can
-        # discard fully feasible tasks. We only keep the coarse check:
-        # if even at full node capacity the task cannot
-        # fit into max_response, there is no point in trying.
-        try:
-            cpu_max_f = float(cpu_max)
-            if cpu_max_f > 0 and float(task.cpu) > 0 and int(task.max_response) > 0:
-                min_exec_time = float(task.cpu) / cpu_max_f
-                if min_exec_time > float(task.max_response) + 1e-9:
-                    return False
-        except Exception:
-            pass
-
-        if mem_used + float(task.memory) > mem_max + 1e-9:
-            return False
-        return True
 
     def _score_node(self, domain_graph: nx.MultiDiGraph, node_id: str) -> float:
         nd = domain_graph.nodes[node_id]
@@ -190,49 +186,337 @@ class GreedyAlgorithm(BaseAlgorithm):
 
         return self._alpha * cpu_util + self._beta * mem_util
 
-    def _choose_candidate(
+    def _prefilter_candidate_nodes(
         self,
         task: Task,
-        paths: dict[str, Any],
         domain_order: list[str],
-        use_quick_fit: bool = True,
-    ) -> Optional[_Candidate]:
-        """
-        Candidate selection (domain, node) is deterministic:
-        - domains ordered by ascending current load
-        - within a domain, pick the node with minimal score among those
-          with an available path and passing a quick cpu/mem fit.
-        """
-        best: Optional[_Candidate] = None
+        all_paths: dict[str, Any],
+    ) -> set[str]:
+        valid_nodes: set[str] = set()
+        global_graph = self._resource_manager.get_global_graph()
 
         for domain_id in domain_order:
             g = self._resource_manager.get_domain_graph(domain_id)
-
-            candidates: list[_Candidate] = []
             for node_id in _iter_real_nodes(g):
-                path = _get_path(paths, node_id)
-
-                # if a path is truly missing, we can continue (deploy_task likely fails),
-                # but do NOT skip only due to key type mismatch.
-                # To keep greedy reasonable, strongly penalize missing paths.
-                path_penalty = 0.0 if path is not None else 1e6
-
-                if use_quick_fit and not self._node_fit_quick(g, node_id, task):
+                transfer_time, _ = _get_path_entry(all_paths, node_id)
+                if transfer_time is None:
                     continue
 
+                max_memory = _safe_float(global_graph.nodes[node_id].get("max_memory", 0.0))
+                used_memory = _safe_float(global_graph.nodes[node_id].get("memory", 0.0))
+                if (max_memory - (used_memory + float(task.memory))) < 0.0:
+                    continue
+
+                valid_nodes.add(node_id)
+
+        return valid_nodes
+
+    def _rank_candidates(
+        self,
+        task: Task,
+        all_paths: dict[str, Any],
+        domain_order: list[str],
+    ) -> list[_Candidate]:
+        """
+        Deterministic candidate ranking for greedy:
+        - same cheap prefilter as RL env: keep only nodes with path+memory if any exist
+        - otherwise fall back to all nodes and let full constraints checking reject them
+        - final validation is done separately through the same fast/cached checks as RL env
+        """
+        domain_rank = {domain_id: idx for idx, domain_id in enumerate(domain_order)}
+        prefiltered = self._prefilter_candidate_nodes(task, domain_order, all_paths)
+        use_prefilter = len(prefiltered) > 0
+        candidates: list[_Candidate] = []
+
+        for domain_id in domain_order:
+            g = self._resource_manager.get_domain_graph(domain_id)
+            for node_id in _iter_real_nodes(g):
+                if use_prefilter and node_id not in prefiltered:
+                    continue
+
+                transfer_time, _ = _get_path_entry(all_paths, node_id)
+                path_penalty = 0.0 if transfer_time is not None else 1e6
                 score = self._score_node(g, node_id) + path_penalty
                 candidates.append(_Candidate(domain_id=domain_id, node_id=node_id, score=score))
 
-            if not candidates:
+        candidates.sort(key=lambda c: (c.score, domain_rank[c.domain_id], str(c.node_id)))
+        return candidates
+
+    def _constraint_code(self, task: Task, constraints_details: dict) -> int:
+        if constraints_details.get("placed"):
+            return 0
+        if task.splittable:
+            return 4
+        if constraints_details.get("memory_overload", 0) > 0:
+            return 1
+        if constraints_details.get("path_not_found", False):
+            return 2
+        if constraints_details.get("not_schedulable", False):
+            if constraints_details.get("arrival_not_schedulable", False):
+                return -3
+            return 3
+        return -1
+
+    def _record_task_penalty(self, cur_time: int, task: Task, constraints_details: dict) -> float:
+        penalty = 0.0
+        if self._use_penalty:
+            penalty = float(self._calculate_penalty(task, constraints_details))
+            self._resource_manager.penalty_history.add_penalty(cur_time, penalty)
+        self.penalties_unscaled.append(penalty)
+        return penalty
+
+    def _check_node_candidate_cached(self, task: Task, node: str, path: Any, cached: dict):
+        rm = self._resource_manager
+        graph = rm.get_global_graph()
+        avail_bw = rm.calculate_available_bandwidth(path)
+
+        max_memory = graph.nodes[node]['max_memory']
+        memory_left = max_memory - (graph.nodes[node]['memory'] + task.memory)
+        constraints_details = {
+            "placed": False,
+            "memory_overload": max(0, -memory_left),
+            "memory_overload_ratio": max(0, -memory_left) / max_memory,
+        }
+        if memory_left < 0:
+            rm.memory_fail += 1
+            return False, constraints_details, 0.0, avail_bw, None
+
+        constraints = cached.get("constraints") or {}
+        constraints_details.update(constraints)
+        arrival_time = cached.get("arrival_time")
+        end_time = cached.get("end_time")
+
+        if constraints.get("path_not_found"):
+            rm.transfer_fail += 1
+        elif constraints.get("arrival_not_schedulable"):
+            rm.transfer_fail += 1
+        elif constraints.get("not_schedulable"):
+            rm.deadline_fail += 1
+
+        constraints_met = (arrival_time is not None) and (end_time is not None)
+        return constraints_met, constraints_details, 0.0, avail_bw, end_time
+
+    def _check_node_candidate_constraints(
+        self,
+        task: Task,
+        node_id: str,
+        all_paths: dict[str, Any],
+        schedule_cache: Optional[dict[str, Any]],
+        schedule_cache_key: Any,
+        bandwidth_fraction: float = 1.0,
+        bandwidth_to_take: Optional[int] = None,
+    ):
+        transfer_time, path = _get_path_entry(all_paths, node_id)
+
+        if (
+            not getattr(task, "splittable", False)
+            and bandwidth_fraction == 1.0
+            and bandwidth_to_take is None
+            and isinstance(schedule_cache, dict)
+        ):
+            task_key = self._resource_manager._make_task_cache_key(task)
+            if task_key == schedule_cache_key:
+                cached = schedule_cache.get(node_id)
+                if cached is not None:
+                    return self._check_node_candidate_cached(task, node_id, path, cached)
+
+        return self._resource_manager._deploy_task_fast(
+            task.start_time,
+            task,
+            node_id,
+            path=path,
+            bandwidth_fraction=bandwidth_fraction,
+            bandwidth_to_take=bandwidth_to_take,
+        )
+
+    def _select_non_split_candidate(
+        self,
+        task: Task,
+        ranked_candidates: list[_Candidate],
+        all_paths: dict[str, Any],
+        schedule_cache: Optional[dict[str, Any]],
+        schedule_cache_key: Any,
+    ) -> Optional[_Candidate]:
+        if not ranked_candidates:
+            return None
+
+        candidate_to_deploy = ranked_candidates[0]
+        for candidate in ranked_candidates:
+            candidate_to_deploy = candidate
+            try:
+                constraints_met, _, _, _, _ = self._check_node_candidate_constraints(
+                    task,
+                    candidate.node_id,
+                    all_paths,
+                    schedule_cache,
+                    schedule_cache_key,
+                )
+            except Exception:
+                LOG.debug(
+                    "Greedy: candidate validation failed for task %s -> node %s",
+                    getattr(task, "task_id", None),
+                    candidate.node_id,
+                    exc_info=True,
+                )
+                continue
+            if constraints_met:
+                return candidate
+
+        return candidate_to_deploy
+
+    def _select_split_candidate_for_domain(
+        self,
+        task: Task,
+        domain_id: str,
+        all_paths: dict[str, Any],
+        schedule_cache: Optional[dict[str, Any]],
+        schedule_cache_key: Any,
+    ) -> Optional[_SplitChoice]:
+        ranked_candidates = self._rank_candidates(task, all_paths, [domain_id])
+        if not ranked_candidates:
+            return None
+
+        required_frac = min(1.5 / max(len(self._domain_sequence()), 1), 1.0)
+        task_alt = get_task_fraction(task, required_frac)
+        task_alt.splittable = False
+
+        fallback = ranked_candidates[0]
+        for candidate in ranked_candidates:
+            try:
+                constraints_met, _, _, _, _ = self._check_node_candidate_constraints(
+                    task_alt,
+                    candidate.node_id,
+                    all_paths,
+                    schedule_cache,
+                    schedule_cache_key,
+                    bandwidth_fraction=required_frac,
+                )
+            except Exception:
+                LOG.debug(
+                    "Greedy: split candidate validation failed for task %s -> node %s",
+                    getattr(task, "task_id", None),
+                    candidate.node_id,
+                    exc_info=True,
+                )
                 continue
 
-            candidates.sort(key=lambda c: (c.score, str(c.node_id)))
-            cand = candidates[0]
+            if not constraints_met:
+                continue
 
-            if best is None or cand.score < best.score:
-                best = cand
+            try:
+                _, _, max_fraction, available_bandwidth, _ = self._check_node_candidate_constraints(
+                    task,
+                    candidate.node_id,
+                    all_paths,
+                    schedule_cache,
+                    schedule_cache_key,
+                )
+            except Exception:
+                LOG.debug(
+                    "Greedy: split max-fraction check failed for task %s -> node %s",
+                    getattr(task, "task_id", None),
+                    candidate.node_id,
+                    exc_info=True,
+                )
+                max_fraction = 0.0
+                available_bandwidth = None
 
-        return best
+            return _SplitChoice(
+                domain_id=candidate.domain_id,
+                node_id=candidate.node_id,
+                score=candidate.score,
+                max_fraction=float(max_fraction or 0.0),
+                available_bandwidth=available_bandwidth,
+            )
+
+        return _SplitChoice(
+            domain_id=fallback.domain_id,
+            node_id=fallback.node_id,
+            score=fallback.score,
+            max_fraction=0.0,
+            available_bandwidth=None,
+        )
+
+    def _deploy_split_task(
+        self,
+        cur_time: int,
+        task: Task,
+        all_paths: dict[str, Any],
+        schedule_cache: Optional[dict[str, Any]],
+        schedule_cache_key: Any,
+    ) -> tuple[dict, str]:
+        rm = self._resource_manager
+        domain_sequence = self._domain_sequence()
+        split_choices: dict[str, _SplitChoice] = {}
+        max_fractions: list[float] = []
+
+        for domain_id in domain_sequence:
+            choice = self._select_split_candidate_for_domain(
+                task,
+                domain_id,
+                all_paths,
+                schedule_cache,
+                schedule_cache_key,
+            )
+            if choice is not None:
+                split_choices[domain_id] = choice
+                max_fractions.append(max(0.0, float(choice.max_fraction)))
+            else:
+                max_fractions.append(0.0)
+
+        constraints_details = {"placed": False, "slices": {}}
+        chosen_split: list[tuple[str, float]] = []
+
+        if sum(max_fractions) <= 0.0:
+            return constraints_details, ""
+
+        fractions_raw = fit_task_fractions(max_fractions, max_fractions)
+        if fractions_raw is None:
+            return constraints_details, ""
+
+        fractions = [float(frac) for frac in fractions_raw]
+        cpu_parts = divide_int(task.cpu, fractions)
+        size_parts = divide_int(task.size, fractions)
+
+        all_slices_placed = True
+        for domain_id, fraction, cpu_part, size_part in zip(domain_sequence, fractions, cpu_parts, size_parts):
+            if cpu_part == 0:
+                continue
+
+            choice = split_choices.get(domain_id)
+            if choice is None:
+                all_slices_placed = False
+                continue
+
+            task_part = copy.deepcopy(task)
+            task_part.cpu = cpu_part
+            task_part.size = size_part
+
+            _, path = _get_path_entry(all_paths, choice.node_id)
+            available_bandwidth = choice.available_bandwidth
+            if available_bandwidth is None:
+                available_bandwidth = rm.calculate_available_bandwidth(path)
+
+            if isinf(available_bandwidth):
+                bw_to_take = float("inf")
+            else:
+                bw_to_take = floor(float(available_bandwidth) * fraction)
+
+            slice_constraints_met, slice_constraints_details, _, _, _ = rm.deploy_task(
+                cur_time,
+                task_part,
+                choice.node_id,
+                path=path,
+                bandwidth_to_take=bw_to_take,
+                calculate_penalty=(self._use_penalty and self._penalty_verbose),
+            )
+            all_slices_placed = all_slices_placed and slice_constraints_met
+            constraints_details["slices"][choice.node_id] = slice_constraints_details
+            chosen_split.append((choice.node_id, fraction))
+
+        constraints_details["placed"] = all_slices_placed
+        chosen_split_str = " ".join(f"{node}:{round(frac, 6)}" for node, frac in chosen_split)
+        return constraints_details, chosen_split_str
 
     def _compute_final_interval_end(self) -> int:
         """
@@ -330,23 +614,23 @@ class GreedyAlgorithm(BaseAlgorithm):
 
         # reset outputs
         self.placements = []
+        self.chosen_node_history = []
+        self.constraints_history = []
+        self.penalties_unscaled = []
         self.phi_history = []
         self.final_phi = None
         self.episode_penalty = 0.0
 
-        # keep task order fixed
-        tasks_sorted = sorted(tasks, key=lambda t: (int(t.start_time), str(getattr(t, "task_id", ""))))
+        # Keep the same stable ordering as RL env.
+        tasks_sorted = sorted(tasks, key=lambda t: int(t.start_time))
 
         rm = self._resource_manager
-        global_graph = rm.get_global_graph()
-        transit_graph = rm.get_transit_graph()
-        domain_graphs = rm._domain_graphs  # used in the current greedy_run.py as well
 
         for task in tasks_sorted:
             cur_time = int(task.start_time)
 
-            rm.update_time_bounds(task)
             rm.perform_events(cur_time)
+            rm.update_time_bounds(task)
 
             if task == tasks_sorted[0]:
                 g0 = self._resource_manager.get_domain_graph(self._resource_manager.get_domain_ids()[0])
@@ -357,91 +641,109 @@ class GreedyAlgorithm(BaseAlgorithm):
             domain_ids = list(rm.get_domain_ids())
             domain_ids.sort(key=lambda d: (self._domain_load(d), str(d)))
 
-            # paths from start_node (as in current greedy_run)
             try:
-                start_node = task.start_node
-
-                # normalize start_node type to global_graph node types
-                # (most common cause of empty paths)
-                if start_node not in global_graph.nodes:
-                    # try str
-                    sn_str = str(start_node)
-                    if sn_str in global_graph.nodes:
-                        start_node = sn_str
-                    else:
-                        # try int (if possible)
-                        try:
-                            sn_int = int(start_node)
-                            if sn_int in global_graph.nodes:
-                                start_node = sn_int
-                        except Exception:
-                            pass
-
-                paths = rm._path_calculator.calculate_all(
-                    global_graph, transit_graph, domain_graphs, start_node
-                )
-
-
+                all_paths = rm.calculate_all_transfer_times(task)
+                rm.calculate_all_end_times(task, all_paths)
+                schedule_cache = rm.get_schedule_cache(task)
+                schedule_cache_key = rm._make_task_cache_key(task) if schedule_cache is not None else None
             except Exception:
-                LOG.exception("Path calculation failed for task %s (start_node=%s)", getattr(task, "task_id", None), task.start_node)
-                paths = {}
-
-            cand = self._choose_candidate(task, paths, domain_ids, use_quick_fit=True)
-            if cand is None:
-                LOG.warning(
-                    "Greedy: no feasible candidate by quick checks for task %s, retrying without prefilter",
+                LOG.exception(
+                    "Greedy: failed to prepare path/schedule cache for task %s",
                     getattr(task, "task_id", None),
                 )
-                cand = self._choose_candidate(task, paths, domain_ids, use_quick_fit=False)
-                if cand is None:
-                    LOG.error("Greedy: no fallback candidate found for task %s", getattr(task, "task_id", None))
-                    if self._use_penalty:
-                        # No deploy attempt was possible, so record the minimal "not placed" penalty explicitly.
-                        penalty = float(self._calculate_penalty(task, {"placed": False}))
-                        rm.penalty_history.add_penalty(cur_time, penalty)
+                all_paths = {}
+                schedule_cache = None
+                schedule_cache_key = None
+
+            if task.splittable:
+                constraints_details, chosen_repr = self._deploy_split_task(
+                    cur_time,
+                    task,
+                    all_paths,
+                    schedule_cache,
+                    schedule_cache_key,
+                )
+                self.chosen_node_history.append(chosen_repr)
+                self.constraints_history.append(self._constraint_code(task, constraints_details))
+                self._record_task_penalty(cur_time, task, constraints_details)
+
+                if not constraints_details.get("placed", False):
                     continue
 
-            # exactly one placement attempt
-            try:
-                # deploy_task in env is called with calculate_penalty=self.use_penalty :contentReference[oaicite:5]{index=5}
-                deploy_res = rm.deploy_task(
-                    cur_time,
-                    task,
-                    task_dst=cand.node_id,
-                    path=paths.get(cand.node_id, None),
-                    calculate_penalty=(self._use_penalty and self._penalty_verbose),
-                )
-            except TypeError:
-                # in case of a signature without task_dst/path keywords (keep max compatibility)
-                deploy_res = rm.deploy_task(
-                    cur_time,
-                    task,
-                    cand.node_id,
-                    paths.get(cand.node_id, None),
-                    (self._use_penalty and self._penalty_verbose),
-                )
-            except Exception:
-                LOG.exception("Greedy: deploy_task crashed for task %s -> node %s", getattr(task, "task_id", None), cand.node_id)
-                continue
+                self.placements.append(chosen_repr)
+            else:
+                ranked_candidates = self._rank_candidates(task, all_paths, domain_ids)
+                if not ranked_candidates:
+                    LOG.error("Greedy: no candidate nodes found for task %s", getattr(task, "task_id", None))
+                    constraints_details = {"placed": False}
+                    self.chosen_node_history.append("")
+                    self.constraints_history.append(self._constraint_code(task, constraints_details))
+                    self._record_task_penalty(cur_time, task, constraints_details)
+                    continue
 
-            # Try to detect whether placement succeeded (keep compatibility across versions)
-            placed_ok = None
-            if isinstance(deploy_res, tuple) and deploy_res:
-                # often the first element is bool placed
-                if isinstance(deploy_res[0], bool):
+                cand = self._select_non_split_candidate(
+                    task,
+                    ranked_candidates,
+                    all_paths,
+                    schedule_cache,
+                    schedule_cache_key,
+                )
+                if cand is None:
+                    constraints_details = {"placed": False}
+                    self.chosen_node_history.append("")
+                    self.constraints_history.append(self._constraint_code(task, constraints_details))
+                    self._record_task_penalty(cur_time, task, constraints_details)
+                    continue
+
+                # exactly one placement attempt
+                try:
+                    _, path = _get_path_entry(all_paths, cand.node_id)
+                    deploy_res = rm.deploy_task(
+                        cur_time,
+                        task,
+                        task_dst=cand.node_id,
+                        path=path,
+                        calculate_penalty=(self._use_penalty and self._penalty_verbose),
+                    )
+                except TypeError:
+                    deploy_res = rm.deploy_task(
+                        cur_time,
+                        task,
+                        cand.node_id,
+                        path,
+                        (self._use_penalty and self._penalty_verbose),
+                    )
+                except Exception:
+                    LOG.exception(
+                        "Greedy: deploy_task crashed for task %s -> node %s",
+                        getattr(task, "task_id", None),
+                        cand.node_id,
+                    )
+                    continue
+
+                placed_ok = None
+                if isinstance(deploy_res, tuple) and deploy_res and isinstance(deploy_res[0], bool):
                     placed_ok = deploy_res[0]
 
-            # Penalties must be computed the same as in env; otherwise metrics are not comparable.
-            if self._use_penalty and isinstance(deploy_res, tuple) and len(deploy_res) > 1:
-                constraints_details = deploy_res[1] if isinstance(deploy_res[1], dict) else {}
-                penalty = float(self._calculate_penalty(task, constraints_details))
-                rm.penalty_history.add_penalty(cur_time, penalty)
-            if placed_ok is False:
-                LOG.warning("Greedy: deploy_task returned placed=False for task %s -> node %s", getattr(task, "task_id", None), cand.node_id)
-                continue
+                constraints_details = {}
+                if isinstance(deploy_res, tuple) and len(deploy_res) > 1 and isinstance(deploy_res[1], dict):
+                    constraints_details = deploy_res[1]
+                else:
+                    constraints_details = {"placed": bool(placed_ok)}
 
-            # treat as placed
-            self.placements.append(cand.node_id)
+                self.chosen_node_history.append(cand.node_id)
+                self.constraints_history.append(self._constraint_code(task, constraints_details))
+                self._record_task_penalty(cur_time, task, constraints_details)
+
+                if placed_ok is False:
+                    LOG.warning(
+                        "Greedy: deploy_task returned placed=False for task %s -> node %s",
+                        getattr(task, "task_id", None),
+                        cand.node_id,
+                    )
+                    continue
+
+                self.placements.append(cand.node_id)
 
             # diagnostic phi history: compute using current last_time
             try:
@@ -461,6 +763,7 @@ class GreedyAlgorithm(BaseAlgorithm):
             rm.perform_events(last_time + 1)
             self.episode_penalty = float(rm.penalty_history.penalty_sum(0, last_time))
             self.final_phi = float(self._phi(rm.resource_history, rm.penalty_history, 0, last_time))
+            self.penalties_unscaled.append(self.episode_penalty)
         except Exception:
             LOG.exception("Greedy: failed to compute final metrics")
             self.final_phi = None
@@ -480,5 +783,26 @@ class GreedyAlgorithm(BaseAlgorithm):
                 f.write(phi_json)
         except Exception:
             LOG.debug("Greedy: failed to save greedy_phi.json", exc_info=True)
+
+        try:
+            chosen_nodes_json = json.dumps([self.chosen_node_history], ensure_ascii=False)
+            with open(os.path.join(HistoryTracker._result_folder, "greedy_chosen_nodes.json"), "w", encoding="utf-8") as f:
+                f.write(chosen_nodes_json)
+        except Exception:
+            LOG.debug("Greedy: failed to save greedy_chosen_nodes.json", exc_info=True)
+
+        try:
+            penalties_json = json.dumps([self.penalties_unscaled], ensure_ascii=False)
+            with open(os.path.join(HistoryTracker._result_folder, "greedy_penalties_unscaled.json"), "w", encoding="utf-8") as f:
+                f.write(penalties_json)
+        except Exception:
+            LOG.debug("Greedy: failed to save greedy_penalties_unscaled.json", exc_info=True)
+
+        try:
+            constraints_json = json.dumps([self.constraints_history], ensure_ascii=False)
+            with open(os.path.join(HistoryTracker._result_folder, "greedy_constraints.json"), "w", encoding="utf-8") as f:
+                f.write(constraints_json)
+        except Exception:
+            LOG.debug("Greedy: failed to save greedy_constraints.json", exc_info=True)
 
         return topology
