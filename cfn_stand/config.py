@@ -64,6 +64,28 @@ class GreedyConfig(BaseModel):
     beta: float = 0.5
 
 
+class SlConfig(BaseModel):
+    bc_epochs: int = 10
+    dagger_rounds: int = 0
+    dagger_epochs: int = 3
+    batch_size: int = 256
+    learning_rate: float = 1e-4
+    weight_decay: float = 0.0
+    gradient_clip_norm: float = 1.0
+    domain_loss_weight: float = 1.0
+    hg_loss_weight: float = 1.0
+    device_preference: str = 'auto'
+    seed: int = 1437
+    save_datasets: bool = True
+    validation_task_files: list[str] = []
+    selection_metric: str = 'phi'
+    evaluate_every_n_epochs: int = 1
+    early_stopping_patience: int = 0
+    early_stopping_min_delta: float = 0.0
+    label_smoothing: float = 0.0
+    keep_best_model: bool = True
+
+
 class YamlConfig(BaseModel):
     algorithm: str
     path_calculator: str
@@ -77,6 +99,7 @@ class YamlConfig(BaseModel):
     store_nexthops: int
     mate: MateConfig
     greedy: GreedyConfig | None = None
+    sl: SlConfig | None = None
     phi_calculator: PhiConfig
 
 

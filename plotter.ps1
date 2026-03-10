@@ -8,6 +8,8 @@ param(
 # Формируем путь к директории эксперимента.
 if ([System.IO.Path]::IsPathRooted($ExperimentFolder)) {
     $EXPERIMENT_DIR = $ExperimentFolder
+} elseif (Test-Path $ExperimentFolder) {
+    $EXPERIMENT_DIR = (Resolve-Path $ExperimentFolder).Path
 } else {
     $EXPERIMENT_DIR = Join-Path "data_examples" $ExperimentFolder
 }
@@ -75,4 +77,4 @@ python plotter.py `
     $EXPERIMENT_DIR `
     --results-dir $LATEST_RUN `
     --window 1 `
-    --ymax 10.0
+    --ymax 1.35

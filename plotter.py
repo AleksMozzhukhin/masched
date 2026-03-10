@@ -17,6 +17,8 @@ from cfn_stand.logger import init_logger
 from cfn_stand.phi_calculator import PhiCalculator
 from cfn_stand.resource_manager import ResourceManager
 from cfn_stand.data_structures.inputs import InputData
+from cfn_stand.data_structures.tasks import Tasks
+from cfn_stand.data_structures.topology import Topology
 from cfn_stand.import_utils import dynamic_import, dynamic_import_function
 
 GREEDY_CLASS = "cfn_stand.algorithm.greedy_run.GreedyAlgorithm"
@@ -31,8 +33,15 @@ METRIC_PATTERNS = {
 TOPOLOGY_NAME = "Сorner (new)"
 TASKS_COUNT = 1541
 
+
+def _is_sl_validation_series(iteration_dir: str) -> bool:
+    return os.path.exists(os.path.join(iteration_dir, "sl_validation_history.json"))
+
 def _is_strict_eval_series(iteration_dir: str) -> bool:
     """Detect if RL series comes from strict/full-eval checkpoints."""
+    if _is_sl_validation_series(iteration_dir):
+        return True
+
     run_dir = os.path.abspath(os.path.join(iteration_dir, os.pardir))
     cfg_path = os.path.join(run_dir, "config.yaml")
     if os.path.exists(cfg_path):
@@ -71,6 +80,137 @@ def _collect_from_cached(iteration_dir: str) -> Optional[List[float]]:
     return None
 
 
+def _load_sl_validation_history(iteration_dir: str) -> Optional[list[dict]]:
+    path = os.path.join(iteration_dir, "sl_validation_history.json")
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, ValueError):
+        print(f"[WARN] Corrupted SL validation history, ignoring: {path}")
+        return None
+
+    if isinstance(data, list):
+        return data
+    return None
+
+
+def _load_sl_best_validation(iteration_dir: str) -> Optional[dict]:
+    path = os.path.join(iteration_dir, "sl_best_validation.json")
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, ValueError):
+        print(f"[WARN] Corrupted SL best validation, ignoring: {path}")
+        return None
+
+    if isinstance(data, dict):
+        return data
+    return None
+
+
+def _mean_suite_metric(record: dict, metric_key: str) -> Optional[float]:
+    suites = record.get("suites", [])
+    if not isinstance(suites, list) or not suites:
+        return None
+
+    values: List[float] = []
+    for suite in suites:
+        metrics = suite.get("metrics", {})
+        value = metrics.get(metric_key)
+        if isinstance(value, list):
+            if not value:
+                continue
+            value = value[-1]
+        if value is None:
+            continue
+        try:
+            values.append(float(value))
+        except (TypeError, ValueError):
+            continue
+
+    if not values:
+        return None
+    return float(sum(values) / len(values))
+
+
+def collect_sl_series(iteration_dir: str, metric_key: str) -> Optional[List[float]]:
+    history = _load_sl_validation_history(iteration_dir)
+    if not history:
+        return None
+
+    values: List[float] = []
+    for record in history:
+        if metric_key == METRIC_PHI:
+            value = _mean_suite_metric(record, "phi")
+        elif metric_key == METRIC_PENALTY:
+            value = _mean_suite_metric(record, "penalties")
+        elif metric_key == METRIC_PENALTY_UNSCALED:
+            value = _mean_suite_metric(record, "penalties_unscaled")
+        else:
+            value = None
+
+        if value is None:
+            continue
+        values.append(float(value))
+
+    if values:
+        return values
+    return None
+
+
+def _sl_checkpoint_label(record: dict) -> str:
+    stage = str(record.get("stage", "?"))
+    epoch = int(record.get("epoch", 0))
+    if stage == "bc":
+        return f"bc:{epoch}"
+    if stage.startswith("dagger_"):
+        suffix = stage.split("_", 1)[-1]
+        return f"d{suffix}:{epoch}"
+    return f"{stage}:{epoch}"
+
+
+def _find_sl_record_index(history: list[dict], target_record: dict) -> Optional[int]:
+    target_stage = str(target_record.get("stage", ""))
+    try:
+        target_epoch = int(target_record.get("epoch", 0))
+    except (TypeError, ValueError):
+        return None
+
+    for idx, record in enumerate(history, start=1):
+        if str(record.get("stage", "")) == target_stage and int(record.get("epoch", 0)) == target_epoch:
+            return idx
+    return None
+
+
+def _apply_sl_axis_format(ax, iteration_dir: str, x_values: List[int], average_window: int) -> None:
+    history = _load_sl_validation_history(iteration_dir)
+    if not history or not x_values:
+        return
+
+    stage_boundaries: List[int] = []
+    previous_stage = None
+    for idx, record in enumerate(history, start=1):
+        stage = str(record.get("stage", ""))
+        if previous_stage is not None and stage != previous_stage:
+            stage_boundaries.append(idx - 0.5)
+        previous_stage = stage
+
+    for boundary in stage_boundaries:
+        ax.axvline(boundary, color="gray", linestyle=":", linewidth=1.2, alpha=0.55, zorder=0)
+
+    if average_window == 1 and len(history) <= 20:
+        tick_positions = list(range(1, len(history) + 1))
+        tick_labels = [_sl_checkpoint_label(record) for record in history]
+        ax.set_xticks(tick_positions)
+        ax.set_xticklabels(tick_labels, rotation=35, ha="right")
+
+
 def _extract_last(value) -> float:
     if isinstance(value, list) and value:
         return float(value[-1])
@@ -96,6 +236,10 @@ def _extract_episode_start(path: str) -> int:
 
 
 def collect_rl_series(iteration_dir: str, metric_key: str) -> List[float]:
+    sl_values = collect_sl_series(iteration_dir, metric_key)
+    if sl_values is not None:
+        return sl_values
+
     if metric_key == METRIC_PHI:
         cached_values = _collect_from_cached(iteration_dir)
         if cached_values is not None:
@@ -243,6 +387,28 @@ def _resolve_input_dir(experiment_folder: str, baseline_dir: str) -> str:
     return experiment_folder
 
 
+def _resolve_task_file(experiment_folder: str, results_dir: str, task_file: str) -> str:
+    candidates = []
+    if os.path.isabs(task_file):
+        candidates.append(task_file)
+    else:
+        candidates.append(os.path.join(experiment_folder, task_file))
+        candidates.append(os.path.join(results_dir, task_file))
+        candidates.append(os.path.abspath(task_file))
+
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    raise FileNotFoundError(f"Validation task file not found: {task_file}")
+
+
+def _suite_cache_name(task_file_path: str) -> str:
+    base = os.path.basename(task_file_path)
+    stem = os.path.splitext(base)[0]
+    safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in stem)
+    return safe
+
+
 def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, float]:
     """Запускаем жадный алгоритм и сохраняем метрики для сравнения по φ."""
     input_dir = _resolve_input_dir(experiment_folder, baseline_dir)
@@ -320,6 +486,145 @@ def run_greedy_baseline(experiment_folder: str, baseline_dir: str) -> dict[str, 
     return metrics_payload
 
 
+def run_greedy_baseline_for_tasks(
+    experiment_folder: str,
+    results_dir: str,
+    baseline_dir: str,
+    task_file: str,
+) -> dict[str, float]:
+    input_dir = _resolve_input_dir(experiment_folder, baseline_dir)
+    resolved_task_file = _resolve_task_file(experiment_folder, results_dir, task_file)
+    suite_name = _suite_cache_name(resolved_task_file)
+    suite_dir = os.path.join(baseline_dir, suite_name)
+    os.makedirs(suite_dir, exist_ok=True)
+
+    def _init_from_dir(selected_dir: str):
+        Config.load_config(selected_dir)
+        cfg = Config.config()
+        assert cfg is not None, f"Failed to load config from {selected_dir}"
+        log_path_local = os.path.join(suite_dir, os.path.basename(cfg.log_path))
+        phi_func_local = dynamic_import_function(cfg.phi)
+        path_calculator_local = dynamic_import(cfg.path_calculator)
+        resource_manager_local = ResourceManager(
+            path_calculator_local,
+            max_part_estimation_steps=cfg.mate.max_part_estimation_steps,
+        )
+        topology_local = Topology(os.path.join(selected_dir, "topology.gml")).get()
+        tasks_local = Tasks(resolved_task_file).get_all()
+        return cfg, log_path_local, phi_func_local, resource_manager_local, topology_local, tasks_local
+
+    try:
+        config, log_path, phi_func, resource_manager, topology, tasks = _init_from_dir(input_dir)
+    except Exception:
+        if os.path.abspath(input_dir) != os.path.abspath(experiment_folder):
+            config, log_path, phi_func, resource_manager, topology, tasks = _init_from_dir(experiment_folder)
+        else:
+            raise
+
+    resource_manager.initialize_topology(topology)
+    PhiCalculator.init_from_config()
+    PhiCalculator.init_input_data_values([t.start_time for t in tasks], len(topology.nodes()))
+
+    HistoryTracker.set_result_folder(suite_dir)
+    PhiCalculator.set_plot_folder(suite_dir)
+    assert config is not None, "Config must be loaded before running greedy baseline"
+    init_logger(log_path, config.log_level, ["matplotlib"])
+
+    greedy_algo = dynamic_import(
+        GREEDY_CLASS,
+        resource_manager=resource_manager,
+        phi_func=phi_func,
+        experiment_dir=suite_dir,
+        model_dir=None,
+    )
+    greedy_algo.step(topology, tasks, iteration_num=0)
+
+    greedy_penalty = getattr(greedy_algo, "episode_penalty", 0.0)
+    greedy_phi = getattr(greedy_algo, "final_phi", None)
+    if greedy_phi is None and getattr(greedy_algo, "phi_history", None):
+        greedy_phi = greedy_algo.phi_history[-1]
+
+    if config.mate.phi_final_interval == "last_finish":
+        last_time = resource_manager.get_last_event_time()
+    elif config.mate.phi_final_interval == "last_finish_or_spawn":
+        last_time = max(resource_manager.get_last_event_time(), resource_manager.latest_task_spawn)
+    else:
+        last_time = resource_manager.latest_task_deadline
+
+    resource_manager.perform_events(last_time + 1)
+    penalty = resource_manager.penalty_history.penalty_sum(0, last_time)
+    phi_value = phi_func(resource_manager.resource_history, resource_manager.penalty_history, 0, last_time)
+
+    metrics_payload = {
+        "task_file": resolved_task_file,
+        "phi": float(phi_value),
+        "greedy_phi": float(greedy_phi) if greedy_phi is not None else float(phi_value),
+        "penalty": float(penalty),
+        "greedy_penalty": float(greedy_penalty),
+        "computed_at": datetime.now().isoformat(),
+    }
+
+    with open(os.path.join(suite_dir, "baseline_metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(metrics_payload, f, ensure_ascii=False, indent=2)
+
+    return metrics_payload
+
+
+def load_or_run_sl_validation_greedy(
+    experiment_folder: str,
+    baseline_dir: str,
+    results_dir: str,
+) -> Optional[dict[str, float]]:
+    run_dir = os.path.abspath(results_dir)
+    load_plot_config(experiment_folder, run_dir)
+    cfg = Config.config()
+    if cfg is None or getattr(cfg, "sl", None) is None:
+        return None
+
+    task_files = list(getattr(cfg.sl, "validation_task_files", []) or [])
+    if not task_files:
+        return None
+
+    aggregate_path = os.path.join(baseline_dir, "validation_baseline_metrics.json")
+    if os.path.exists(aggregate_path):
+        try:
+            with open(aggregate_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "greedy_phi" in data:
+                data["phi"] = float(data.get("phi", data["greedy_phi"]))
+                data["greedy_phi"] = float(data["greedy_phi"])
+                data["penalty"] = float(data.get("penalty", data.get("greedy_penalty", 0.0)))
+                data["greedy_penalty"] = float(data.get("greedy_penalty", 0.0))
+                print(f"[INFO] Loaded existing SL validation greedy baseline from: {aggregate_path}")
+                return data
+        except (json.JSONDecodeError, OSError, ValueError):
+            print(f"[WARN] Corrupted SL validation baseline file, recomputing: {aggregate_path}")
+
+    suite_metrics = []
+    for task_file in task_files:
+        try:
+            suite_metrics.append(run_greedy_baseline_for_tasks(experiment_folder, results_dir, baseline_dir, task_file))
+        except Exception as exc:
+            print(f"[WARN] Failed to compute greedy baseline for {task_file}: {exc}")
+
+    if not suite_metrics:
+        return None
+
+    aggregate = {
+        "phi": float(sum(m["phi"] for m in suite_metrics) / len(suite_metrics)),
+        "greedy_phi": float(sum(m["greedy_phi"] for m in suite_metrics) / len(suite_metrics)),
+        "penalty": float(sum(m["penalty"] for m in suite_metrics) / len(suite_metrics)),
+        "greedy_penalty": float(sum(m["greedy_penalty"] for m in suite_metrics) / len(suite_metrics)),
+        "computed_at": datetime.now().isoformat(),
+        "suites": suite_metrics,
+    }
+
+    with open(aggregate_path, "w", encoding="utf-8") as f:
+        json.dump(aggregate, f, ensure_ascii=False, indent=2)
+
+    return aggregate
+
+
 def load_or_run_greedy(experiment_folder: str, baseline_dir: str, results_dir: str | None = None) -> dict[str, float]:
     """Читаем сохранённые метрики Greedy или пересчитываем их.
     
@@ -358,6 +663,19 @@ def load_or_run_greedy(experiment_folder: str, baseline_dir: str, results_dir: s
     return run_greedy_baseline(experiment_folder, baseline_dir)
 
 
+def load_or_run_plot_baseline(
+    experiment_folder: str,
+    baseline_dir: str,
+    results_dir: str,
+    iteration_dir: str,
+) -> dict[str, float]:
+    if _is_sl_validation_series(iteration_dir):
+        sl_validation_baseline = load_or_run_sl_validation_greedy(experiment_folder, baseline_dir, results_dir)
+        if sl_validation_baseline is not None:
+            return sl_validation_baseline
+    return load_or_run_greedy(experiment_folder, baseline_dir, results_dir)
+
+
 def find_latest_run(experiment_folder: str) -> str:
     """Находим наиболее свежую папку с результатами обучения."""
     candidates = []
@@ -394,7 +712,7 @@ def build_plot(
 
     # Use single greedy baseline directory to avoid duplication
     baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
-    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir, results_dir)
+    baseline_metrics = load_or_run_plot_baseline(experiment_folder, baseline_dir, results_dir, iteration)
     baseline_phi = baseline_metrics.get("phi", baseline_metrics.get("greedy_phi"))
     if baseline_phi is None:
         raise RuntimeError("Не удалось получить φ жадного алгоритма")
@@ -404,17 +722,45 @@ def build_plot(
     ax = plt.gca()
 
     strict_mode = _is_strict_eval_series(iteration)
+    sl_mode = _is_sl_validation_series(iteration)
     if average_window > 1:
-        rl_label = f"φ RL ({'strict, ' if strict_mode else ''}усреднение по {average_window} эп.)"
+        if sl_mode:
+            rl_label = f"φ SL (validation, усреднение по {average_window} чекп.)"
+        else:
+            rl_label = f"φ RL ({'strict, ' if strict_mode else ''}усреднение по {average_window} эп.)"
     else:
-        rl_label = "φ RL (strict)" if strict_mode else "φ RL"
+        if sl_mode:
+            rl_label = "φ SL (validation)"
+        else:
+            rl_label = "φ RL (strict)" if strict_mode else "φ RL"
     
     ax.plot(averaged_episodes, averaged_values, label=rl_label, color="tab:blue", linewidth=2)
+
+    if sl_mode:
+        sl_history = _load_sl_validation_history(iteration) or []
+        best_record = _load_sl_best_validation(iteration)
+        best_x = _find_sl_record_index(sl_history, best_record) if best_record is not None else None
+        if best_record is not None and best_x is not None:
+            best_y = best_record.get("mean_score")
+            try:
+                best_y = float(best_y)
+                ax.scatter(
+                    [best_x],
+                    [best_y],
+                    color="tab:green",
+                    s=80,
+                    zorder=5,
+                    label="Best SL checkpoint",
+                )
+            except (TypeError, ValueError):
+                pass
 
     # Single greedy baseline line
     ax.axhline(y=baseline_phi, label="φ Greedy", color="tab:orange", linestyle="--", linewidth=2.0)
 
-    if _is_strict_eval_series(iteration):
+    if sl_mode:
+        ax.set_xlabel("Номер validation checkpoint", fontsize=18)
+    elif _is_strict_eval_series(iteration):
         ax.set_xlabel("Номер строгой валидации", fontsize=18)
     else:
         ax.set_xlabel("Эпизод обучения", fontsize=18)
@@ -428,6 +774,8 @@ def build_plot(
             ax.set_xlim(0.5, 1.5)
         else:
             ax.set_xlim(1, raw_episodes[-1])
+            if sl_mode:
+                _apply_sl_axis_format(ax, iteration, raw_episodes, average_window)
 
     values_for_ylim = list(metric_values)
     values_for_ylim.append(baseline_phi)
@@ -490,7 +838,7 @@ def build_cost_penalty_plot(
     raw_episodes = list(range(1, len(cost_series) + 1))
 
     baseline_dir = prepare_result_folder(results_dir, "greedy_baseline")
-    baseline_metrics = load_or_run_greedy(experiment_folder, baseline_dir, results_dir)
+    baseline_metrics = load_or_run_plot_baseline(experiment_folder, baseline_dir, results_dir, iteration)
     baseline_phi = float(baseline_metrics.get("phi", baseline_metrics.get("greedy_phi", 0.0)))
     baseline_penalty = float(baseline_metrics.get("penalty", baseline_metrics.get("greedy_penalty", 0.0)))
     baseline_penalty_scaled = baseline_penalty * scaling
@@ -501,13 +849,17 @@ def build_cost_penalty_plot(
     ax_pen = ax_cost.twinx()
 
     strict_mode = _is_strict_eval_series(iteration)
-    x_label = "Strict evaluation index" if strict_mode else "Training episode"
+    sl_mode = _is_sl_validation_series(iteration)
+    if sl_mode:
+        x_label = "Validation checkpoint"
+    else:
+        x_label = "Strict evaluation index" if strict_mode else "Training episode"
 
-    ax_cost.plot(averaged_episodes, averaged_cost, label="Cost RL", color="tab:blue", linewidth=2)
+    ax_cost.plot(averaged_episodes, averaged_cost, label="Cost SL" if sl_mode else "Cost RL", color="tab:blue", linewidth=2)
     ax_cost.plot([raw_episodes[0], raw_episodes[-1]], [baseline_cost, baseline_cost],
                  label="Cost Greedy", color="tab:orange", linestyle="--")
 
-    ax_pen.plot(averaged_episodes, averaged_penalty, label=f"{penalty_label} RL",
+    ax_pen.plot(averaged_episodes, averaged_penalty, label=f"{penalty_label} SL" if sl_mode else f"{penalty_label} RL",
                 color="tab:red", linewidth=2)
     ax_pen.plot([raw_episodes[0], raw_episodes[-1]], [baseline_penalty_plot, baseline_penalty_plot],
                 label=f"{penalty_label} Greedy", color="tab:purple", linestyle="--")
@@ -524,6 +876,8 @@ def build_cost_penalty_plot(
             ax_cost.set_xlim(0.5, 1.5)
         else:
             ax_cost.set_xlim(1, raw_episodes[-1])
+            if sl_mode:
+                _apply_sl_axis_format(ax_cost, iteration, raw_episodes, average_window)
 
     y_cost_min, y_cost_max = compute_ylim(cost_series, baseline_cost, None)
     ax_cost.set_ylim(y_cost_min, y_cost_max)

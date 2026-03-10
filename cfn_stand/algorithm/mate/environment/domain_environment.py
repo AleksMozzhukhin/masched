@@ -207,7 +207,7 @@ class BaseDomainEnvironment(object):
             int(getattr(self._resource_manager, "transfer_fail", 0)),
         ]
 
-        LOG.info(f"[worker {os.getpid()}] episode metrics: "
+        LOG.info(f"[process {os.getpid()}] episode metrics: "
                  f"phi={float(last_phi)}, penalty={float(last_penalty_unscaled)}, tasks_placed={self.num_tasks_placed}")
 
         return {
@@ -909,10 +909,10 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         action_values = destination domains for task
         """
         if self.state_mode == 'sequence':
+            new_chosen_nodes = chosen_nodes
+        else:
             new_chosen_nodes = {domain: self.domain_state_to_sequence[domain][node] for domain, node in
                                 chosen_nodes.items()}
-        else:
-            new_chosen_nodes = chosen_nodes
         cur_time = task.start_time
         all_parts_end_time = 0
         constraints_details = {}

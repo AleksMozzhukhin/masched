@@ -1,4 +1,4 @@
-algorithm: cfn_stand.algorithm.MateAlgorithm
+algorithm: cfn_stand.algorithm.SLAlgorithm
 path_calculator: cfn_stand.paths.mcp_dijkstra.MCPCalculator
 phi: cfn_stand.phi_calculator.PhiCalculator.calculate_phi
 
@@ -50,3 +50,26 @@ phi_calculator:
   use_cpu_in_deviation: true
   use_memory_in_deviation: true
   penalty_calculation: phi
+
+sl:
+  bc_epochs: 10
+  dagger_rounds: 3
+  dagger_epochs: 3
+  batch_size: 256
+  learning_rate: 0.0001
+  weight_decay: 0.0
+  gradient_clip_norm: 1.0
+  domain_loss_weight: 1.0
+  hg_loss_weight: 1.0
+  device_preference: cpu
+  seed: 1437
+  save_datasets: true
+  validation_task_files:
+    - tasks_503.json
+    - tasks_long.json
+  selection_metric: phi
+  evaluate_every_n_epochs: 1
+  early_stopping_patience: 3
+  early_stopping_min_delta: 0.0001
+  label_smoothing: 0.05
+  keep_best_model: true

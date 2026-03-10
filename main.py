@@ -45,6 +45,8 @@ if __name__ == '__main__':
         config.mate.episodes = args.episodes
     if args.device is not None:
         config.mate.device_preference = args.device
+        if getattr(config, 'sl', None) is not None:
+            config.sl.device_preference = args.device
     if args.num_envs is not None:
         if str(args.num_envs).lower() in ('none', 'null', 'default'):
             config.mate.num_envs = None
