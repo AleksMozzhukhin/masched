@@ -5,7 +5,7 @@ param(
     [string]$ResultsDir
 )
 
-# Формируем путь к директории эксперимента
+# Формируем путь к директории эксперимента.
 if ([System.IO.Path]::IsPathRooted($ExperimentFolder)) {
     $EXPERIMENT_DIR = $ExperimentFolder
 } else {
@@ -17,33 +17,57 @@ if (-not (Test-Path $EXPERIMENT_DIR)) {
     exit 1
 }
 
-# Находим последний (по времени модификации) подкаталог/файл
-if ($ResultsDir) {
-    if ([System.IO.Path]::IsPathRooted($ResultsDir)) {
-        $LATEST_RUN = $ResultsDir
-    } else {
-        $LATEST_RUN = Join-Path $EXPERIMENT_DIR $ResultsDir
-    }
-    if (-not (Test-Path $LATEST_RUN)) {
-        Write-Host "Results directory not found: $LATEST_RUN" -ForegroundColor Red
-        exit 1
-    }
-    if (-not (Test-Path (Join-Path $LATEST_RUN "iteration0"))) {
-        Write-Host "Results directory does not contain iteration0: $LATEST_RUN" -ForegroundColor Red
-        exit 1
-    }
-} else {
-    $LATEST_RUN = Get-ChildItem -Path $EXPERIMENT_DIR -Directory |
-                  Where-Object { Test-Path (Join-Path $_.FullName "iteration0") } |
-                  Sort-Object LastWriteTime -Descending |
-                  Select-Object -First 1
+function Resolve-RunDirectory {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ExperimentDir,
+        [Parameter(Mandatory = $false)]
+        [string]$RunSelector
+    )
 
-    if (-not $LATEST_RUN) {
-        Write-Host "No runs found in: $EXPERIMENT_DIR" -ForegroundColor Red
+    if (-not $RunSelector) {
+        $latestRun = Get-ChildItem -Path $ExperimentDir -Directory |
+                     Where-Object { Test-Path (Join-Path $_.FullName "iteration0") } |
+                     Sort-Object LastWriteTime -Descending |
+                     Select-Object -First 1
+
+        if (-not $latestRun) {
+            Write-Host "No runs found in: $ExperimentDir" -ForegroundColor Red
+            exit 1
+        }
+        return $latestRun.FullName
+    }
+
+    $candidates = @()
+    if ([System.IO.Path]::IsPathRooted($RunSelector)) {
+        $candidates += $RunSelector
+    } else {
+        $candidates += $RunSelector
+        $candidates += Join-Path $ExperimentDir $RunSelector
+        $matchingByName = Get-ChildItem -Path $ExperimentDir -Directory -ErrorAction SilentlyContinue |
+                          Where-Object { $_.Name -ieq $RunSelector } |
+                          Select-Object -ExpandProperty FullName
+        $candidates += $matchingByName
+    }
+
+    $resolved = $candidates |
+        Where-Object { $_ -and (Test-Path $_) } |
+        Select-Object -First 1
+
+    if (-not $resolved) {
+        Write-Host "Results directory not found by selector '$RunSelector' in experiment '$ExperimentDir'" -ForegroundColor Red
         exit 1
     }
-    $LATEST_RUN = $LATEST_RUN.FullName
+
+    if (-not (Test-Path (Join-Path $resolved "iteration0"))) {
+        Write-Host "Results directory does not contain iteration0: $resolved" -ForegroundColor Red
+        exit 1
+    }
+
+    return (Resolve-Path $resolved).Path
 }
+
+$LATEST_RUN = Resolve-RunDirectory -ExperimentDir $EXPERIMENT_DIR -RunSelector $ResultsDir
 
 # Запуск plotter.py
 # При необходимости замените 'python' на 'python3' или полный путь к интерпретатору.
@@ -51,4 +75,4 @@ python plotter.py `
     $EXPERIMENT_DIR `
     --results-dir $LATEST_RUN `
     --window 1 `
-    --ymax 20.0
+    --ymax 10.0
