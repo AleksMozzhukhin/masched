@@ -304,6 +304,7 @@ def _run_greedy_for_suite(
     payload = {
         "suite_name": suite.name,
         "suite_path": suite.path,
+        "task_count": len(tasks),
         "phi": phi_value,
         "penalty_unscaled": penalty_unscaled,
         "penalty_scaled": penalty_scaled,
@@ -353,6 +354,7 @@ def _plot_grouped_bar(
     suite_names: list[str],
     series: list[tuple[str, list[float]]],
     suite_kinds: list[str] | None = None,
+    series_annotations: list[list[str | None]] | None = None,
 ) -> None:
     if not suite_names:
         return
@@ -368,6 +370,15 @@ def _plot_grouped_bar(
 
     plt.figure(figsize=(max(10, len(suite_names) * 1.6), 5.5))
     ax = plt.gca()
+    max_bar_value = max((max(values) for _, values in series if values), default=0.0)
+    annotation_offset = max(max_bar_value * 0.015, 1.0)
+
+    def _annotation_style(text: str) -> tuple[int, str]:
+        if len(text) <= 7:
+            return 0, "center"
+        if len(text) <= 11:
+            return 18, "left"
+        return 28, "left"
 
     for train_idx in train_indices:
         ax.axvspan(
@@ -387,11 +398,35 @@ def _plot_grouped_bar(
             bar.set_edgecolor("black")
             bar.set_linewidth(1.3)
             bar.set_hatch("//")
+        annotations = None
+        if series_annotations is not None and idx < len(series_annotations):
+            annotations = series_annotations[idx]
+        if annotations is not None:
+            for bar_idx, bar in enumerate(bars):
+                if bar_idx >= len(annotations):
+                    continue
+                annotation = annotations[bar_idx]
+                if not annotation:
+                    continue
+                rotation, horizontal_align = _annotation_style(annotation)
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2.0,
+                    bar.get_height() + annotation_offset,
+                    annotation,
+                    ha=horizontal_align,
+                    va="bottom",
+                    fontsize=8,
+                    rotation=rotation,
+                    rotation_mode="anchor",
+                )
 
     plt.xticks(x, suite_names, rotation=25, ha="right")
     plt.title(title)
     plt.ylabel(ylabel)
     plt.grid(True, axis="y", alpha=0.3)
+    if series_annotations is not None:
+        current_bottom, current_top = ax.get_ylim()
+        ax.set_ylim(current_bottom, current_top + max(annotation_offset * 8.0, max_bar_value * 0.08))
     handles, labels = ax.get_legend_handles_labels()
     if train_indices:
         handles.append(
@@ -507,6 +542,16 @@ def _build_plots(output_dir: str, results: list[dict[str, Any]]) -> None:
             ("Greedy", values(results, "greedy_rollout", "tasks_placed")),
         ],
         suite_kinds=suite_kinds(results),
+        series_annotations=[
+            [
+                f"{int(row['sl_rollout']['tasks_placed'])}/{int(row['task_count'])}"
+                for row in results
+            ],
+            [
+                f"{int(row['greedy_rollout']['tasks_placed'])}/{int(row['task_count'])}"
+                for row in results
+            ],
+        ],
     )
 
 

@@ -114,6 +114,23 @@ def _load_sl_best_validation(iteration_dir: str) -> Optional[dict]:
     return None
 
 
+def _load_sl_training_history(iteration_dir: str) -> Optional[list[dict]]:
+    path = os.path.join(iteration_dir, "sl_training_history.json")
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, ValueError):
+        print(f"[WARN] Corrupted SL training history, ignoring: {path}")
+        return None
+
+    if isinstance(data, list):
+        return data
+    return None
+
+
 def _mean_suite_metric(record: dict, metric_key: str) -> Optional[float]:
     suites = record.get("suites", [])
     if not isinstance(suites, list) or not suites:
@@ -188,9 +205,44 @@ def _find_sl_record_index(history: list[dict], target_record: dict) -> Optional[
     return None
 
 
+def _find_matching_sl_step(history: list[dict], target_record: dict) -> Optional[int]:
+    target_stage = str(target_record.get("stage", ""))
+    try:
+        target_epoch = int(target_record.get("epoch", 0))
+    except (TypeError, ValueError):
+        return None
+
+    for idx, record in enumerate(history, start=1):
+        if str(record.get("stage", "")) == target_stage and int(record.get("epoch", 0)) == target_epoch:
+            return idx
+    return None
+
+
 def _apply_sl_axis_format(ax, iteration_dir: str, x_values: List[int], average_window: int) -> None:
     history = _load_sl_validation_history(iteration_dir)
     if not history or not x_values:
+        return
+
+    stage_boundaries: List[int] = []
+    previous_stage = None
+    for idx, record in enumerate(history, start=1):
+        stage = str(record.get("stage", ""))
+        if previous_stage is not None and stage != previous_stage:
+            stage_boundaries.append(idx - 0.5)
+        previous_stage = stage
+
+    for boundary in stage_boundaries:
+        ax.axvline(boundary, color="gray", linestyle=":", linewidth=1.2, alpha=0.55, zorder=0)
+
+    if average_window == 1 and len(history) <= 20:
+        tick_positions = list(range(1, len(history) + 1))
+        tick_labels = [_sl_checkpoint_label(record) for record in history]
+        ax.set_xticks(tick_positions)
+        ax.set_xticklabels(tick_labels, rotation=35, ha="right")
+
+
+def _apply_sl_training_axis_format(ax, history: list[dict], average_window: int) -> None:
+    if not history:
         return
 
     stage_boundaries: List[int] = []
@@ -899,6 +951,95 @@ def build_cost_penalty_plot(
     return output_path
 
 
+def build_sl_imitation_loss_plot(
+    results_dir: str,
+    iteration_dir: str,
+    output_path: str,
+    average_window: int,
+    title: Optional[str] = None,
+) -> Optional[str]:
+    training_history = _load_sl_training_history(iteration_dir)
+    validation_history = _load_sl_validation_history(iteration_dir)
+    if not training_history:
+        return None
+
+    train_x = list(range(1, len(training_history) + 1))
+    train_total_loss = [float(record.get("total_loss", 0.0)) for record in training_history]
+
+    validation_x: List[int] = []
+    validation_total_loss: List[float] = []
+    if validation_history:
+        for record in validation_history:
+            step_index = _find_matching_sl_step(training_history, record)
+            if step_index is None:
+                continue
+            suites = record.get("suites", [])
+            if not isinstance(suites, list) or not suites:
+                continue
+
+            losses: List[float] = []
+            for suite in suites:
+                imitation = suite.get("imitation", {})
+                value = imitation.get("total_loss")
+                if value is None:
+                    continue
+                try:
+                    losses.append(float(value))
+                except (TypeError, ValueError):
+                    continue
+
+            if not losses:
+                continue
+
+            validation_x.append(step_index)
+            validation_total_loss.append(float(sum(losses) / len(losses)))
+
+    if not train_total_loss and not validation_total_loss:
+        return None
+
+    plt.figure(figsize=(10, 6))
+    ax = plt.gca()
+    ax.plot(train_x, train_total_loss, label="Train imitation total loss", color="tab:blue", linewidth=2)
+
+    if validation_x and validation_total_loss:
+        ax.plot(
+            validation_x,
+            validation_total_loss,
+            label="Validation imitation total loss",
+            color="tab:green",
+            linewidth=2,
+            marker="o",
+            markersize=5,
+        )
+
+    ax.set_xlabel("Номер training checkpoint", fontsize=18)
+    ax.set_ylabel("Imitation total loss", fontsize=18)
+    title_text = f"{TOPOLOGY_NAME}, {TASKS_COUNT} работ" if title is None else title
+    ax.set_title(f"{title_text}\nImitation loss dynamics", fontsize=18)
+    ax.grid(True, alpha=0.3)
+
+    if train_x:
+        if len(train_x) == 1:
+            ax.set_xlim(0.5, 1.5)
+        else:
+            ax.set_xlim(1, train_x[-1])
+            _apply_sl_training_axis_format(ax, training_history, average_window)
+
+    values_for_ylim = list(train_total_loss) + list(validation_total_loss)
+    y_lower, y_upper = compute_ylim(values_for_ylim, None, None)
+    ax.set_ylim(y_lower, y_upper)
+    ax.legend(fontsize=14)
+    ax.tick_params(axis="both", labelsize=12)
+    plt.tight_layout()
+
+    plt.savefig(output_path)
+    legacy_output = os.path.join(results_dir, "imitation_loss_dynamics.png")
+    if os.path.abspath(output_path) != os.path.abspath(legacy_output):
+        plt.savefig(legacy_output)
+    plt.close()
+    return output_path
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Строит график целевой функции φ по эпизодам и линии жадного алгоритма",
@@ -991,9 +1132,23 @@ def main() -> None:
         average_window,
         args.plot_title,
     )
+    imitation_loss_path = None
+    if _is_sl_validation_series(iteration_path):
+        imitation_loss_output = os.path.join(results_dir, "imitation_loss_dynamics.png")
+        imitation_loss_output = os.path.abspath(imitation_loss_output)
+        imitation_loss_path = build_sl_imitation_loss_plot(
+            results_dir,
+            iteration_path,
+            imitation_loss_output,
+            average_window,
+            args.plot_title,
+        )
     print(f"График сохранён в {plot_path}")
     print()
     print(f"Cost/penalty график сохранён в {cost_penalty_path}")
+    if imitation_loss_path is not None:
+        print()
+        print(f"Imitation loss график сохранён в {imitation_loss_path}")
 
 
 if __name__ == "__main__":
