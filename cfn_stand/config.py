@@ -71,6 +71,7 @@ class SlConfig(BaseModel):
     batch_size: int = 256
     learning_rate: float = 1e-4
     weight_decay: float = 0.0
+    dropout_rate: float = 0.15
     gradient_clip_norm: float = 1.0
     domain_loss_weight: float = 1.0
     hg_loss_weight: float = 1.0
@@ -84,6 +85,13 @@ class SlConfig(BaseModel):
     early_stopping_min_delta: float = 0.0
     label_smoothing: float = 0.0
     keep_best_model: bool = True
+    teacher_strategy: str = 'greedy'  # 'greedy', 'stochastic'
+    teacher_top_k: int = 1
+    teacher_temperature: float = 1.0
+    teacher_hg_label_mode: str = 'hard'  # 'hard', 'soft_rank'
+    dagger_sampling_strategy: str = 'all'  # 'all', 'disagreement_only', 'prioritized'
+    dagger_priority_bonus: int = 0
+    dagger_hg_l1_threshold: float = 0.25
 
 
 class YamlConfig(BaseModel):

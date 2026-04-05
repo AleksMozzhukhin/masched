@@ -100,6 +100,14 @@ class SupervisedRunner:
         random.seed(seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
+        if hasattr(torch, "use_deterministic_algorithms"):
+            try:
+                torch.use_deterministic_algorithms(True, warn_only=True)
+            except Exception:
+                LOG.warning("Unable to enable torch deterministic algorithms", exc_info=True)
+        if hasattr(torch.backends, "cudnn"):
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
         if torch.cuda.is_available():
             torch.cuda.manual_seed(seed)
             torch.cuda.manual_seed_all(seed)
@@ -299,10 +307,79 @@ class SupervisedRunner:
         )
         return next_task
 
+    @staticmethod
+    def _choose_hg_action_from_probs(probs: np.ndarray, fallback: int = 0) -> int:
+        values = np.asarray(probs, dtype=np.float64)
+        if values.size == 0:
+            return int(fallback)
+        return int(np.argmax(values))
+
+    def _make_teacher(self, resource_manager) -> GreedyTeacher:
+        return GreedyTeacher(resource_manager)
+
+    def _dagger_disagreement_details(
+        self,
+        task,
+        student_decision: PolicyDecision,
+        teacher_decision,
+    ) -> dict[str, Any]:
+        domain_mismatches = 0
+        for domain_id, teacher_node in teacher_decision.chosen_nodes.items():
+            student_node = student_decision.chosen_nodes.get(domain_id)
+            if student_node is None:
+                domain_mismatches += 1
+                continue
+            if int(student_node) != int(teacher_node):
+                domain_mismatches += 1
+
+        if task.splittable:
+            teacher_probs = np.asarray(teacher_decision.hg_target_probs, dtype=np.float64)
+            student_probs = np.asarray(student_decision.hg_action_probs, dtype=np.float64)
+            hg_l1 = float(np.abs(student_probs - teacher_probs).mean()) if teacher_probs.size == student_probs.size else 1.0
+            hg_disagreement = hg_l1 >= float(self.sl_cfg.dagger_hg_l1_threshold)
+        else:
+            teacher_action = int(
+                teacher_decision.hg_action_index
+                if teacher_decision.hg_action_index is not None
+                else self._choose_hg_action_from_probs(teacher_decision.hg_target_probs)
+            )
+            student_action = int(
+                student_decision.hg_action_index
+                if student_decision.hg_action_index is not None
+                else self._choose_hg_action_from_probs(student_decision.hg_action_probs)
+            )
+            hg_l1 = float(teacher_action != student_action)
+            hg_disagreement = teacher_action != student_action
+
+        has_disagreement = domain_mismatches > 0 or bool(hg_disagreement)
+        return {
+            "domain_mismatches": int(domain_mismatches),
+            "hg_l1": float(hg_l1),
+            "hg_disagreement": bool(hg_disagreement),
+            "has_disagreement": bool(has_disagreement),
+        }
+
+    def _dagger_repeat_count(self, disagreement: dict[str, Any]) -> int:
+        strategy = str(self.sl_cfg.dagger_sampling_strategy)
+        if strategy == "all":
+            return 1
+
+        if not disagreement.get("has_disagreement", False):
+            return 0 if strategy == "disagreement_only" else 1
+
+        if strategy == "disagreement_only":
+            return 1
+
+        if strategy == "prioritized":
+            bonus = max(0, int(self.sl_cfg.dagger_priority_bonus))
+            return 1 + bonus
+
+        return 1
+
     def _collect_teacher_demonstrations(self, tasks: list | None = None) -> SupervisedReplayBuffer:
         task_list = self.current_tasks if tasks is None else list(tasks)
         env = self._make_fresh_env(task_list, logging_enabled=False)
-        teacher = GreedyTeacher(env._resource_manager)
+        teacher = self._make_teacher(env._resource_manager)
         buffer = SupervisedReplayBuffer(self._domain_sequence(env))
 
         try:
@@ -394,8 +471,13 @@ class SupervisedRunner:
 
     def _collect_dagger_demonstrations(self) -> SupervisedReplayBuffer:
         env = self._make_fresh_env(self.current_tasks, logging_enabled=False)
-        teacher = GreedyTeacher(env._resource_manager)
+        teacher = self._make_teacher(env._resource_manager)
         buffer = SupervisedReplayBuffer(self._domain_sequence(env))
+        collection_total = 0
+        kept_total = 0
+        disagreement_total = 0
+        skipped_agreement = 0
+        bonus_repeats = 0
 
         try:
             env.reset()
@@ -414,17 +496,37 @@ class SupervisedRunner:
                     {domain_id: student_decision.chosen_node_ids[domain_id] for domain_id in student_decision.chosen_nodes},
                     student_decision.max_fractions,
                 )
-                buffer.add(
-                    domain_states=domain_states,
-                    domain_targets=teacher_decision.chosen_nodes,
-                    hg_state=student_decision.hg_state,
-                    hg_target_probs=hg_target_probs,
-                    is_split=bool(task.splittable),
-                )
+                disagreement = self._dagger_disagreement_details(task, student_decision, teacher_decision)
+                repeat_count = self._dagger_repeat_count(disagreement)
+                collection_total += 1
+                if disagreement["has_disagreement"]:
+                    disagreement_total += 1
+                if repeat_count <= 0:
+                    skipped_agreement += 1
+                    task = self._advance_env_with_policy(env, task, student_decision)
+                    continue
+                kept_total += 1
+                bonus_repeats += max(0, int(repeat_count - 1))
+                for _ in range(repeat_count):
+                    buffer.add(
+                        domain_states=domain_states,
+                        domain_targets=teacher_decision.chosen_nodes,
+                        hg_state=student_decision.hg_state,
+                        hg_target_probs=hg_target_probs,
+                        is_split=bool(task.splittable),
+                    )
                 task = self._advance_env_with_policy(env, task, student_decision)
         finally:
             env.end_episode()
 
+        buffer.collection_stats = {
+            "collection_total": int(collection_total),
+            "kept_total": int(kept_total),
+            "disagreement_total": int(disagreement_total),
+            "skipped_agreement": int(skipped_agreement),
+            "bonus_repeats": int(bonus_repeats),
+            "sampling_strategy": str(self.sl_cfg.dagger_sampling_strategy),
+        }
         return buffer
 
     def _iterate_batches(self, size: int):
@@ -653,7 +755,15 @@ class SupervisedRunner:
 
         total_dagger_rounds = int(self.sl_cfg.dagger_rounds)
         aggregate_buffer = self._collect_teacher_demonstrations()
-        self.dataset_history.append({"round": 0, "source": "teacher", **aggregate_buffer.stats()})
+        self.dataset_history.append(
+            {
+                "round": 0,
+                "source": "teacher",
+                "teacher_strategy": str(self.sl_cfg.teacher_strategy),
+                "teacher_hg_label_mode": str(self.sl_cfg.teacher_hg_label_mode),
+                **aggregate_buffer.stats(),
+            }
+        )
         self._save_buffer(aggregate_buffer, "sl_dataset_round0_teacher.pt")
         LOG.info(
             "SL collected teacher dataset: samples=%d split=%d non_split=%d",
@@ -682,7 +792,14 @@ class SupervisedRunner:
                 )
                 dagger_buffer = self._collect_dagger_demonstrations()
                 aggregate_buffer.extend(dagger_buffer)
-                self.dataset_history.append({"round": round_idx, "source": "dagger", **dagger_buffer.stats()})
+                self.dataset_history.append(
+                    {
+                        "round": round_idx,
+                        "source": "dagger",
+                        **dagger_buffer.stats(),
+                        **getattr(dagger_buffer, "collection_stats", {}),
+                    }
+                )
                 self._save_buffer(dagger_buffer, f"sl_dataset_round{round_idx}_dagger.pt")
                 LOG.info(
                     "SL collected DAgger round %d: new_samples=%d aggregate_samples=%d",

@@ -7,6 +7,7 @@ import torch
 import torch.nn as nn
 
 from cfn_stand.algorithm.mate.lib.actor import DomainActor
+from cfn_stand.config import Config
 
 
 class SupervisedPolicy(nn.Module):
@@ -18,10 +19,14 @@ class SupervisedPolicy(nn.Module):
     def __init__(self, env: Any):
         super().__init__()
         self.domain_sequence = [str(domain_id) for domain_id in env.domain_ids]
+        cfg = Config.config()
+        sl_cfg = getattr(cfg, "sl", None) if cfg is not None else None
+        dropout_rate = float(getattr(sl_cfg, "dropout_rate", 0.15))
 
         self.hg_actor = DomainActor(
             env.get_hyper_graph(),
             num_features=env.hg_num_features,
+            dropout_rate=dropout_rate,
         )
         self.hg_actor.build()
 
@@ -30,6 +35,7 @@ class SupervisedPolicy(nn.Module):
             actor = DomainActor(
                 env.get_domain_graph(domain_id),
                 num_features=env.num_features,
+                dropout_rate=dropout_rate,
             )
             actor.build()
             self.domain_actors[str(domain_id)] = actor
