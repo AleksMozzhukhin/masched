@@ -53,12 +53,13 @@ phi_calculator:
 
 sl:
   bc_epochs: 10
-  dagger_rounds: 3
-  dagger_epochs: 3
-  batch_size: 256
-  learning_rate: 0.0001
-  weight_decay: 0.0
-  gradient_clip_norm: 1.0
+  dagger_rounds: 5
+  dagger_epochs: 5
+  batch_size: 128
+  learning_rate: 0.00010259495820016635
+  weight_decay: 6.0200093759483155e-05
+  dropout_rate: 0.2159423971315855
+  gradient_clip_norm: 1.5152270871434224
   domain_loss_weight: 1.0
   hg_loss_weight: 1.0
   device_preference: cpu
@@ -69,7 +70,14 @@ sl:
     - tasks_long.json
   selection_metric: phi
   evaluate_every_n_epochs: 1
-  early_stopping_patience: 3
+  early_stopping_patience: 5
   early_stopping_min_delta: 0.0001
-  label_smoothing: 0.05
+  label_smoothing: 0.07030578283317632
   keep_best_model: true
+  teacher_strategy: greedy
+  teacher_top_k: 1
+  teacher_temperature: 1.0
+  teacher_hg_label_mode: hard
+  dagger_sampling_strategy: all
+  dagger_priority_bonus: 0
+  dagger_hg_l1_threshold: 0.25

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 from datetime import datetime
+from glob import glob
 from typing import Any
 
 import optuna
@@ -51,6 +52,11 @@ def read_yaml(path: str) -> dict[str, Any]:
 def write_yaml(path: str, data: dict[str, Any]) -> None:
     with open(path, "w") as f:
         yaml.dump(data, f, sort_keys=False, allow_unicode=False)
+
+
+def read_json(path: str) -> Any:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def set_by_path(config_dict: dict[str, Any], path: str, value: Any) -> None:
@@ -103,13 +109,95 @@ def prepare_result_dir(output_dir: str, trial_number: int) -> str:
     return trial_dir
 
 
-def run_experiment(experiment_folder: str, result_path: str, model_dir: str | None) -> tuple[float, float]:
+def _copy_input_files(experiment_folder: str, trial_dir: str, config_dict: dict[str, Any]) -> None:
+    copied_names: set[str] = set()
+
+    def copy_if_exists(source_path: str) -> None:
+        if not os.path.isfile(source_path):
+            return
+        target_name = os.path.basename(source_path)
+        if target_name in copied_names:
+            return
+        shutil.copy(source_path, os.path.join(trial_dir, target_name))
+        copied_names.add(target_name)
+
+    for task_path in sorted(glob(os.path.join(experiment_folder, "tasks*.json"))):
+        copy_if_exists(task_path)
+
+    copy_if_exists(os.path.join(experiment_folder, "topology.gml"))
+    copy_if_exists(os.path.join(experiment_folder, "logging.yaml"))
+    write_yaml(os.path.join(trial_dir, "config.yaml"), config_dict)
+
+
+def _copy_result_inputs(trial_dir: str, result_path: str) -> None:
+    for file_name in ("config.yaml", "tasks.json", "topology.gml", "logging.yaml"):
+        source_path = os.path.join(trial_dir, file_name)
+        if os.path.isfile(source_path):
+            shutil.copy(source_path, os.path.join(result_path, file_name))
+
+
+def _extract_metric(metrics: dict[str, Any], key: str) -> float:
+    value = metrics.get(key)
+    if isinstance(value, list):
+        if not value:
+            return 0.0
+        return float(value[-1])
+    if value is None:
+        return 0.0
+    return float(value)
+
+
+def _summarize_sl_eval_metrics(metrics: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(metrics, dict):
+        return None
+    return {
+        "phi": _extract_metric(metrics, "phi"),
+        "penalty": _extract_metric(metrics, "penalties"),
+        "penalty_unscaled": _extract_metric(metrics, "penalties_unscaled"),
+        "tasks_placed": int(metrics.get("tasks_placed", 0) or 0),
+    }
+
+
+def _load_sl_best_validation_payload(result_path: str) -> dict[str, Any]:
+    best_validation_path = os.path.join(result_path, "iteration0", "sl_best_validation.json")
+    payload = read_json(best_validation_path)
+    if not isinstance(payload, dict) or "mean_score" not in payload:
+        raise ValueError(f"Unexpected SL validation payload at {best_validation_path}")
+    return payload
+
+
+def _sl_best_validation_summary(result_path: str) -> dict[str, Any]:
+    best_validation_path = os.path.join(result_path, "iteration0", "sl_best_validation.json")
+    best_validation = _load_sl_best_validation_payload(result_path)
+    eval_metrics_path = os.path.join(result_path, "iteration0", "sl_eval_metrics.json")
+    eval_metrics = read_json(eval_metrics_path) if os.path.isfile(eval_metrics_path) else None
+    return {
+        "stage": best_validation.get("stage"),
+        "epoch": best_validation.get("epoch"),
+        "selection_metric": best_validation.get("selection_metric"),
+        "mean_score": float(best_validation["mean_score"]),
+        "suites": [
+            {
+                "name": suite.get("name"),
+                "score": float(suite.get("score", 0.0)),
+                "metrics": _summarize_sl_eval_metrics(suite.get("metrics")),
+            }
+            for suite in list(best_validation.get("suites") or [])
+        ],
+        "final_eval": _summarize_sl_eval_metrics(eval_metrics),
+        "source_path": best_validation_path,
+    }
+
+
+def run_experiment(experiment_folder: str, trial_dir: str, model_dir: str | None) -> tuple[str, float, float]:
     config = Config.config()
     assert config is not None, "Config must be loaded before running experiment"
+    config_dict = config.model_dump()
+    _copy_input_files(experiment_folder, trial_dir, config_dict)
+
+    result_path = os.path.join(trial_dir, "run")
     os.makedirs(result_path, exist_ok=True)
-    write_yaml(os.path.join(result_path, "config.yaml"), config.model_dump())
-    shutil.copy(os.path.join(experiment_folder, "tasks.json"), result_path)
-    shutil.copy(os.path.join(experiment_folder, "topology.gml"), result_path)
+    _copy_result_inputs(trial_dir, result_path)
 
     PhiCalculator.set_plot_folder(result_path)
     HistoryTracker.set_result_folder(result_path)
@@ -130,7 +218,7 @@ def run_experiment(experiment_folder: str, result_path: str, model_dir: str | No
         model_dir=model_dir,
     )
     controller = ExperimentController(
-        experiment_folder,
+        trial_dir,
         config.mate.episode_duration,
         config.iterations,
         algo,
@@ -141,16 +229,21 @@ def run_experiment(experiment_folder: str, result_path: str, model_dir: str | No
         config.mate.phi_final_interval,
     )
     phi_value, penalty_value = controller.run()
-    return float(phi_value), float(penalty_value)
+    return result_path, float(phi_value), float(penalty_value)
 
 
 def build_objective(metric: str):
     if metric == "phi":
-        return lambda phi_value, penalty_value: phi_value
+        return lambda phi_value, penalty_value, result_path: (phi_value, None)
     if metric == "penalty":
-        return lambda phi_value, penalty_value: penalty_value
+        return lambda phi_value, penalty_value, result_path: (penalty_value, None)
     if metric == "phi_minus_penalty":
-        return lambda phi_value, penalty_value: phi_value - penalty_value
+        return lambda phi_value, penalty_value, result_path: (phi_value - penalty_value, None)
+    if metric == "sl_best_validation_phi":
+        return lambda phi_value, penalty_value, result_path: (
+            float(_load_sl_best_validation_payload(result_path)["mean_score"]),
+            _sl_best_validation_summary(result_path),
+        )
     raise ValueError(f"Unknown metric '{metric}'")
 
 
@@ -166,7 +259,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--direction", type=str, default="minimize", choices=["minimize", "maximize"])
     parser.add_argument("--metric", type=str, default="phi",
-                        choices=["phi", "penalty", "phi_minus_penalty"])
+                        choices=["phi", "penalty", "phi_minus_penalty", "sl_best_validation_phi"])
     return parser.parse_args()
 
 
@@ -204,27 +297,28 @@ def main() -> None:
             trial_params[path] = value
 
         Config.load_config_from_dict(config_dict)
-        result_path = prepare_result_dir(output_dir, trial.number)
-        phi_value, penalty_value = run_experiment(
+        trial_dir = prepare_result_dir(output_dir, trial.number)
+        result_path, phi_value, penalty_value = run_experiment(
             args.experiment_folder,
-            result_path,
+            trial_dir,
             args.model,
         )
-        summary_path = os.path.join(result_path, "trial_summary.json")
+        objective_value, extra_summary = objective_metric(phi_value, penalty_value, result_path)
+        summary_path = os.path.join(trial_dir, "trial_summary.json")
+        summary_payload = {
+            "trial_number": trial.number,
+            "metric": args.metric,
+            "objective_value": objective_value,
+            "phi": phi_value,
+            "penalty": penalty_value,
+            "params": trial_params,
+            "run_dir": result_path,
+        }
+        if extra_summary is not None:
+            summary_payload["metric_details"] = extra_summary
         with open(summary_path, "w") as f:
-            json.dump(
-                {
-                    "trial_number": trial.number,
-                    "metric": args.metric,
-                    "objective_value": objective_metric(phi_value, penalty_value),
-                    "phi": phi_value,
-                    "penalty": penalty_value,
-                    "params": trial_params,
-                },
-                f,
-                indent=2,
-            )
-        return objective_metric(phi_value, penalty_value)
+            json.dump(summary_payload, f, indent=2)
+        return objective_value
 
     study.optimize(objective, n_trials=args.n_trials)
     best_params = dict(study.best_params)
