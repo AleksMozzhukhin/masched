@@ -203,6 +203,7 @@ class Actor(nn.Module):
             mask = segment_ids == idx
             if torch.any(mask):
                 out[idx] = torch.max(data[mask], dim=0).values
+        out[torch.isinf(out)] = 0.0
         return out
 
     def _unsorted_segment_min(
@@ -224,6 +225,7 @@ class Actor(nn.Module):
             mask = segment_ids == idx
             if torch.any(mask):
                 out[idx] = torch.min(data[mask], dim=0).values
+        out[torch.isinf(out)] = 0.0
         return out
 
     # ------------------------------------------------------------------
@@ -257,6 +259,12 @@ class Actor(nn.Module):
 
             out_min = messages.new_full((B, self.n_nodes, F), float("inf"))
             out_min.scatter_reduce_(1, idx, messages, reduce='amin', include_self=True)
+
+            counts = messages.new_zeros((B, self.n_nodes, 1))
+            counts.scatter_add_(1, idx[:, :, :1], messages.new_ones((B, E, 1)))
+            has_messages = counts > 0
+            out_max = torch.where(has_messages, out_max, torch.zeros_like(out_max))
+            out_min = torch.where(has_messages, out_min, torch.zeros_like(out_min))
 
             return torch.cat([out_max, out_min], dim=-1)
 
