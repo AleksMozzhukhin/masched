@@ -65,6 +65,7 @@ class GreedyConfig(BaseModel):
 
 
 class SlConfig(BaseModel):
+    model_type: str = 'mlp'  # 'mlp', 'hybrid_gnn'
     bc_epochs: int = 10
     dagger_rounds: int = 0
     dagger_epochs: int = 3
