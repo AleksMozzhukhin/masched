@@ -15,7 +15,7 @@ from torch.nn.utils import clip_grad_norm_
 from cfn_stand.algorithm.mate.environment.domain_environment import IndependentDomainEnvironment as Environment
 from cfn_stand.algorithm.sl.dataset import SupervisedReplayBuffer
 from cfn_stand.algorithm.sl.models import SupervisedPolicy
-from cfn_stand.algorithm.sl.teacher import GreedyTeacher
+from cfn_stand.algorithm.sl.teacher import GreedyTeacher, RLCheckpointTeacher
 from cfn_stand.config import Config
 from cfn_stand.data_structures.tasks import Tasks
 from cfn_stand.history import HistoryTracker
@@ -314,8 +314,31 @@ class SupervisedRunner:
             return int(fallback)
         return int(np.argmax(values))
 
-    def _make_teacher(self, resource_manager) -> GreedyTeacher:
-        return GreedyTeacher(resource_manager)
+    def _resolve_teacher_model_dir(self, model_dir: str) -> str:
+        if not model_dir:
+            raise ValueError("Config.sl.teacher_model_dir must be set when teacher_source=rl_checkpoint")
+        if os.path.isabs(model_dir) and os.path.isdir(model_dir):
+            return model_dir
+
+        candidates: list[str] = []
+        if self.input_dir:
+            candidates.append(os.path.join(self.input_dir, model_dir))
+        candidates.append(os.path.join(self.checkpoint_dir, model_dir))
+        candidates.append(os.path.abspath(model_dir))
+
+        for candidate in candidates:
+            if os.path.isdir(candidate):
+                return candidate
+        raise FileNotFoundError(f"Teacher model dir not found: {model_dir}")
+
+    def _make_teacher(self, resource_manager):
+        teacher_source = str(getattr(self.sl_cfg, "teacher_source", "greedy")).lower()
+        if teacher_source == "greedy":
+            return GreedyTeacher(resource_manager)
+        if teacher_source == "rl_checkpoint":
+            model_dir = self._resolve_teacher_model_dir(str(getattr(self.sl_cfg, "teacher_model_dir", "")))
+            return RLCheckpointTeacher(model_dir)
+        raise ValueError(f"Unsupported teacher_source '{teacher_source}'")
 
     def _dagger_disagreement_details(
         self,
@@ -398,6 +421,7 @@ class SupervisedRunner:
                 buffer.add(
                     domain_states=domain_states,
                     domain_targets=teacher_decision.chosen_nodes,
+                    domain_target_probs=teacher_decision.domain_target_probs,
                     hg_state=hg_state,
                     hg_target_probs=teacher_decision.hg_target_probs,
                     is_split=bool(task.splittable),
@@ -414,23 +438,29 @@ class SupervisedRunner:
         self.policy.eval()
         domain_sum_loss = 0.0
         domain_sum_correct = 0.0
+        domain_target_mass = 0.0
         domain_total = 0
 
         with torch.no_grad():
             for domain_id in buffer.domain_ids:
-                states_np, targets_np = buffer.get_domain_arrays(domain_id)
+                states_np, targets_np, target_probs_np = buffer.get_domain_arrays(domain_id)
                 if len(targets_np) == 0:
                     continue
 
                 states = torch.as_tensor(states_np, dtype=torch.float32, device=self.device)
                 targets = torch.as_tensor(targets_np, dtype=torch.long, device=self.device)
+                target_probs = torch.as_tensor(target_probs_np, dtype=torch.float32, device=self.device)
                 logits = self.policy.domain_logits(domain_id, states)
+                log_probs = F.log_softmax(logits, dim=-1)
+                probs = torch.softmax(logits, dim=-1)
 
-                loss_sum = F.cross_entropy(logits, targets, reduction="sum")
+                loss_sum = -(target_probs * log_probs).sum()
                 correct = (logits.argmax(dim=-1) == targets).sum()
+                target_mass = (target_probs * probs).sum(dim=-1).sum()
 
                 domain_sum_loss += float(loss_sum.detach().cpu())
                 domain_sum_correct += float(correct.detach().cpu())
+                domain_target_mass += float(target_mass.detach().cpu())
                 domain_total += int(targets.shape[0])
 
             hg_states_np, hg_targets_np = buffer.get_hg_arrays()
@@ -463,6 +493,7 @@ class SupervisedRunner:
             "non_split_tasks": int(len(buffer.split_flags) - sum(buffer.split_flags)),
             "domain_loss": float(domain_loss),
             "domain_accuracy": float(domain_accuracy),
+            "domain_target_mass": float(domain_target_mass / max(domain_total, 1)),
             "hg_loss": float(hg_loss),
             "hg_target_mass": float(hg_target_mass),
             "hg_argmax_accuracy": float(hg_argmax_accuracy),
@@ -511,6 +542,7 @@ class SupervisedRunner:
                     buffer.add(
                         domain_states=domain_states,
                         domain_targets=teacher_decision.chosen_nodes,
+                        domain_target_probs=teacher_decision.domain_target_probs,
                         hg_state=student_decision.hg_state,
                         hg_target_probs=hg_target_probs,
                         is_split=bool(task.splittable),
@@ -637,20 +669,20 @@ class SupervisedRunner:
             label_smoothing = float(self.sl_cfg.label_smoothing)
 
             for domain_id in buffer.domain_ids:
-                states_np, targets_np = buffer.get_domain_arrays(domain_id)
-                for batch_indices in self._iterate_batches(len(targets_np)):
+                states_np, _, target_probs_np = buffer.get_domain_arrays(domain_id)
+                for batch_indices in self._iterate_batches(len(target_probs_np)):
                     if len(batch_indices) == 0:
                         continue
                     states = torch.as_tensor(states_np[batch_indices], dtype=torch.float32, device=self.device)
-                    targets = torch.as_tensor(targets_np[batch_indices], dtype=torch.long, device=self.device)
+                    target_probs = torch.as_tensor(target_probs_np[batch_indices], dtype=torch.float32, device=self.device)
+                    if label_smoothing > 0.0:
+                        uniform = torch.full_like(target_probs, 1.0 / target_probs.shape[-1])
+                        target_probs = (1.0 - label_smoothing) * target_probs + label_smoothing * uniform
 
                     self.optimizer.zero_grad(set_to_none=True)
                     logits = self.policy.domain_logits(domain_id, states)
-                    loss = float(self.sl_cfg.domain_loss_weight) * F.cross_entropy(
-                        logits,
-                        targets,
-                        label_smoothing=label_smoothing,
-                    )
+                    log_probs = F.log_softmax(logits, dim=-1)
+                    loss = float(self.sl_cfg.domain_loss_weight) * (-(target_probs * log_probs).sum(dim=-1).mean())
                     loss.backward()
                     clip_grad_norm_(self.policy.parameters(), float(self.sl_cfg.gradient_clip_norm))
                     self.optimizer.step()
@@ -759,6 +791,9 @@ class SupervisedRunner:
             {
                 "round": 0,
                 "source": "teacher",
+                "teacher_source": str(getattr(self.sl_cfg, "teacher_source", "greedy")),
+                "teacher_label_mode": str(getattr(self.sl_cfg, "teacher_label_mode", "hard")),
+                "teacher_model_dir": str(getattr(self.sl_cfg, "teacher_model_dir", "")),
                 "teacher_strategy": str(self.sl_cfg.teacher_strategy),
                 "teacher_hg_label_mode": str(self.sl_cfg.teacher_hg_label_mode),
                 **aggregate_buffer.stats(),

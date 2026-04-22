@@ -86,6 +86,9 @@ class SlConfig(BaseModel):
     early_stopping_min_delta: float = 0.0
     label_smoothing: float = 0.0
     keep_best_model: bool = True
+    teacher_source: str = 'greedy'  # 'greedy', 'rl_checkpoint'
+    teacher_model_dir: str = ''
+    teacher_label_mode: str = 'hard'  # 'hard', 'soft'
     teacher_strategy: str = 'greedy'  # 'greedy', 'stochastic'
     teacher_top_k: int = 1
     teacher_temperature: float = 1.0

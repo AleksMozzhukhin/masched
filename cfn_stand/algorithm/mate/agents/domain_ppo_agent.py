@@ -21,6 +21,10 @@ import time
 from cfn_stand.config import Config
 from cfn_stand.vector_env import CustomSubprocVecEnv
 from cfn_stand.phi_calculator import PhiCalculator
+from cfn_stand.algorithm.mate.agents.checkpoint_utils import (
+    build_independent_ppo_checkpoint_payload,
+    load_independent_ppo_policy_payload,
+)
 from cfn_stand.algorithm.mate.environment.domain_environment import (
     BaseDomainEnvironment, GNNDomainEnvironment, IndependentDomainEnvironment
 )
@@ -1276,9 +1280,16 @@ class BaseDomainPPOAgent(object):
             return critic(state_t)
 
     def save_model(self, checkpoint_dir):
-        # TODO save domain models too (сохраняем как и раньше только гиперграф)
+        os.makedirs(checkpoint_dir, exist_ok=True)
         torch.save(self.train_hg_actor.state_dict(), checkpoint_dir + '/actor.pt')
         torch.save(self.train_hg_critic.state_dict(), checkpoint_dir + '/critic.pt')
+        payload = build_independent_ppo_checkpoint_payload(
+            hg_actor=self.train_hg_actor,
+            hg_critic=self.train_hg_critic,
+            domain_actors=self.train_domain_actors,
+            domain_critics=self.train_domain_critics,
+        )
+        torch.save(payload, checkpoint_dir + '/policy.pt')
 
     def load_model(self, actor_model, critic_model):
         # In the new version we expect a state_dict (PyTorch)
@@ -1289,8 +1300,38 @@ class BaseDomainPPOAgent(object):
         self._sync_train_to_rollout()
 
     def load_saved_model(self, model_dir):
-        self.train_hg_actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
-        self.train_hg_critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
+        payload = load_independent_ppo_policy_payload(model_dir, map_location='cpu')
+        if payload is not None:
+            hg_actor_state = payload.get("hg_actor")
+            hg_critic_state = payload.get("hg_critic")
+            domain_actor_states = payload.get("domain_actors") or {}
+            domain_critic_states = payload.get("domain_critics") or {}
+
+            def _resolve_domain_key(mapping, requested_key):
+                if requested_key in mapping:
+                    return requested_key
+                for raw_key in mapping:
+                    if str(raw_key) == str(requested_key):
+                        return raw_key
+                return None
+
+            if isinstance(hg_actor_state, dict):
+                self.train_hg_actor.load_state_dict(hg_actor_state)
+            if isinstance(hg_critic_state, dict):
+                self.train_hg_critic.load_state_dict(hg_critic_state)
+            for domain_id in self.train_domain_actors.keys():
+                actor_state_key = _resolve_domain_key(domain_actor_states, domain_id)
+                if actor_state_key is None:
+                    continue
+                self.train_domain_actors[domain_id].load_state_dict(domain_actor_states[actor_state_key])
+            for domain_id in self.train_domain_critics.keys():
+                critic_state_key = _resolve_domain_key(domain_critic_states, domain_id)
+                if critic_state_key is None:
+                    continue
+                self.train_domain_critics[domain_id].load_state_dict(domain_critic_states[critic_state_key])
+        else:
+            self.train_hg_actor.load_state_dict(torch.load(model_dir + '/actor.pt', map_location='cpu'))
+            self.train_hg_critic.load_state_dict(torch.load(model_dir + '/critic.pt', map_location='cpu'))
         self._sync_train_to_rollout()
         self.model_dir = model_dir
         self.reload_model = True

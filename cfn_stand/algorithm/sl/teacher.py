@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Any
 
 import numpy as np
+import torch
 
 from cfn_stand.algorithm.greedy_run import GreedyAlgorithm, _SplitChoice, _get_path_entry
+from cfn_stand.algorithm.mate.agents.checkpoint_utils import load_independent_ppo_policy_payload
+from cfn_stand.algorithm.mate.lib.actor import DomainActor
 from cfn_stand.config import Config
 from cfn_stand.utils import get_task_fraction
 
@@ -16,8 +20,44 @@ class TeacherDecision:
     chosen_node_ids: dict[Any, Any]
     max_fractions: dict[Any, float]
     available_bandwidths: dict[Any, float]
+    domain_target_probs: dict[Any, np.ndarray]
     hg_target_probs: np.ndarray
     hg_action_index: int | None = None
+
+
+def _one_hot(index: int, size: int) -> np.ndarray:
+    probs = np.zeros(int(size), dtype=np.float32)
+    if size > 0:
+        probs[int(index)] = 1.0
+    return probs
+
+
+def _masked_softmax(logits: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
+    values = np.asarray(logits, dtype=np.float64).copy()
+    if mask is not None:
+        mask_arr = np.asarray(mask, dtype=bool)
+        if mask_arr.shape != values.shape:
+            raise ValueError("Mask shape does not match logits shape")
+        if np.any(mask_arr):
+            values[~mask_arr] = -1e9
+        else:
+            mask_arr = None
+
+    values = values - np.max(values)
+    exps = np.exp(values)
+    total = float(exps.sum())
+    if total <= 0.0:
+        return np.full(len(values), 1.0 / max(len(values), 1), dtype=np.float32)
+    return np.asarray(exps / total, dtype=np.float32)
+
+
+def _resolve_mapping_key(mapping: dict[Any, Any], domain_id: Any) -> Any:
+    if domain_id in mapping:
+        return domain_id
+    for raw_key in mapping:
+        if str(raw_key) == str(domain_id):
+            return raw_key
+    raise KeyError(f"Domain key not found: {domain_id}")
 
 
 class GreedyTeacher:
@@ -331,6 +371,13 @@ class GreedyTeacher:
 
         return self._build_non_split_hg_target_probs(env, task, chosen_nodes, chosen_node_ids)
 
+    def _build_domain_target_probs(self, env, chosen_nodes: dict[Any, int]) -> dict[Any, np.ndarray]:
+        target_probs: dict[Any, np.ndarray] = {}
+        for domain_id in self._raw_domain_ids(env):
+            num_nodes = len(env._resource_manager.domain_node_sequence(domain_id))
+            target_probs[domain_id] = _one_hot(int(chosen_nodes[domain_id]), num_nodes)
+        return target_probs
+
     def build_teacher_decision(self, env, task) -> TeacherDecision:
         chosen_nodes, chosen_node_ids, max_fractions, available_bandwidths = self.choose_domain_candidates(env, task)
         hg_target_probs = self.label_hg_from_candidates(
@@ -340,6 +387,7 @@ class GreedyTeacher:
             chosen_node_ids,
             max_fractions,
         )
+        domain_target_probs = self._build_domain_target_probs(env, chosen_nodes)
         hg_action_index = None
         if not task.splittable:
             if self._stochastic_enabled() and self._hg_label_mode == "soft_rank":
@@ -356,6 +404,7 @@ class GreedyTeacher:
             chosen_node_ids=chosen_node_ids,
             max_fractions=max_fractions,
             available_bandwidths=available_bandwidths,
+            domain_target_probs=domain_target_probs,
             hg_target_probs=hg_target_probs,
             hg_action_index=hg_action_index,
         )
@@ -372,6 +421,233 @@ class GreedyTeacher:
             fractions_to_use = None
         else:
             fractions_to_use = fractions
+        _, next_task = env.step_split(
+            action_values,
+            decision.chosen_nodes,
+            task,
+            fractions_to_use,
+            available_bandwidths=decision.available_bandwidths,
+            last=False,
+        )
+        return next_task
+
+
+class RLCheckpointTeacher:
+    def __init__(self, model_dir: str):
+        self._model_dir = os.path.abspath(model_dir) if isinstance(model_dir, str) else model_dir
+        cfg = Config.config()
+        sl_cfg = getattr(cfg, "sl", None) if cfg is not None else None
+        self._label_mode = str(getattr(sl_cfg, "teacher_label_mode", "hard")).lower()
+        self._payload = load_independent_ppo_policy_payload(self._model_dir, map_location="cpu")
+        if self._payload is None:
+            raise FileNotFoundError(
+                f"RL teacher checkpoint payload not found in {self._model_dir}. "
+                "Expected policy.pt with independent PPO actors."
+            )
+        self._hg_actor = None
+        self._domain_actors: dict[str, DomainActor] = {}
+
+    def _ensure_policy(self, env) -> None:
+        if self._hg_actor is not None and self._domain_actors:
+            return
+
+        hg_actor_state = self._payload.get("hg_actor")
+        domain_actor_states = self._payload.get("domain_actors") or {}
+        if not isinstance(hg_actor_state, dict) or not isinstance(domain_actor_states, dict) or not domain_actor_states:
+            raise ValueError(
+                f"RL teacher payload in {self._model_dir} does not contain full actor state. "
+                "Re-save the PPO checkpoint with the new policy payload format."
+            )
+
+        self._hg_actor = DomainActor(
+            env.get_hyper_graph(),
+            num_features=env.hg_num_features,
+        )
+        self._hg_actor.build()
+        self._hg_actor.load_state_dict(hg_actor_state)
+        self._hg_actor.eval()
+
+        for domain_id in GreedyTeacher._raw_domain_ids(env):
+            actor = DomainActor(
+                env.get_domain_graph(domain_id),
+                num_features=env.num_features,
+            )
+            actor.build()
+            actor_state_key = _resolve_mapping_key(domain_actor_states, domain_id)
+            actor.load_state_dict(domain_actor_states[actor_state_key])
+            actor.eval()
+            self._domain_actors[str(domain_id)] = actor
+
+    @staticmethod
+    def _raw_domain_ids(env) -> list[Any]:
+        return GreedyTeacher._raw_domain_ids(env)
+
+    @staticmethod
+    def _action_index_to_node_id(env, domain_id: Any, action_index: int) -> Any:
+        return GreedyTeacher._action_index_to_node_id(env, domain_id, action_index)
+
+    def _domain_logits(self, env, task, domain_id: Any) -> np.ndarray:
+        self._ensure_policy(env)
+        state = np.asarray(env.get_domain_state(task, domain_id), dtype=np.float32)
+        actor = self._domain_actors[str(domain_id)]
+        with torch.no_grad():
+            logits = actor(torch.as_tensor(state, dtype=torch.float32))
+        return np.asarray(logits.detach().cpu().numpy(), dtype=np.float64)
+
+    def _hg_logits(
+        self,
+        env,
+        task,
+        chosen_nodes: dict[Any, int],
+        max_fractions: dict[Any, float],
+    ) -> np.ndarray:
+        self._ensure_policy(env)
+        hg_state = np.asarray(
+            env.get_hg_state(task, chosen_nodes, max_fractions),
+            dtype=np.float32,
+        )
+        with torch.no_grad():
+            logits = self._hg_actor(torch.as_tensor(hg_state, dtype=torch.float32))
+        return np.asarray(logits.detach().cpu().numpy(), dtype=np.float64)
+
+    def _domain_valid_mask(self, env, task, domain_id: Any, logits_size: int) -> np.ndarray:
+        mask = np.zeros(int(logits_size), dtype=bool)
+        if not task.splittable:
+            for idx in range(int(logits_size)):
+                ok, _, _, _, _ = env.check_node_candidate_constraints(task, idx, domain_id)
+                mask[idx] = bool(ok)
+            return mask
+
+        required_frac = min(1.5 / max(len(self._raw_domain_ids(env)), 1), 1.0)
+        task_alt = get_task_fraction(task, required_frac)
+        task_alt.splittable = False
+        for idx in range(int(logits_size)):
+            ok, _, _, _, _ = env.check_node_candidate_constraints(
+                task_alt,
+                idx,
+                domain_id,
+                bandwidth_fraction=required_frac,
+            )
+            mask[idx] = bool(ok)
+        return mask
+
+    def _hg_valid_mask(self, env, task, chosen_nodes: dict[Any, int], logits_size: int) -> np.ndarray:
+        mask = np.zeros(int(logits_size), dtype=bool)
+        for idx in range(int(logits_size)):
+            mask[idx] = bool(env.check_domain_candidate_constraints(task, idx, chosen_nodes))
+        return mask
+
+    def _domain_target_probs(
+        self,
+        env,
+        task,
+        domain_id: Any,
+        logits: np.ndarray,
+        chosen_action: int,
+    ) -> np.ndarray:
+        if self._label_mode != "soft":
+            return _one_hot(chosen_action, len(logits))
+        valid_mask = self._domain_valid_mask(env, task, domain_id, len(logits))
+        if not np.any(valid_mask):
+            return _one_hot(chosen_action, len(logits))
+        return _masked_softmax(logits, valid_mask)
+
+    def _hg_target_from_candidates(
+        self,
+        env,
+        task,
+        chosen_nodes: dict[Any, int],
+        max_fractions: dict[Any, float],
+    ) -> tuple[np.ndarray, int | None]:
+        logits = self._hg_logits(env, task, chosen_nodes, max_fractions)
+        if task.splittable:
+            raw_probs = _masked_softmax(logits, None)
+            fractions = env.weights_to_fractions(raw_probs, max_fractions)
+            if fractions is None:
+                return raw_probs.astype(np.float32), None
+            return np.asarray(fractions, dtype=np.float32), None
+
+        action_index, _ = env.select_valid_domain(
+            task,
+            np.asarray(logits, dtype=np.float64),
+            chosen_nodes,
+            eps=0.0,
+        )
+        if self._label_mode != "soft":
+            return _one_hot(int(action_index), len(logits)), int(action_index)
+
+        valid_mask = self._hg_valid_mask(env, task, chosen_nodes, len(logits))
+        if not np.any(valid_mask):
+            return _one_hot(int(action_index), len(logits)), int(action_index)
+        return _masked_softmax(logits, valid_mask), int(action_index)
+
+    def label_hg_from_candidates(
+        self,
+        env,
+        task,
+        chosen_nodes: dict[Any, int],
+        chosen_node_ids: dict[Any, Any],
+        max_fractions: dict[Any, float],
+    ) -> np.ndarray:
+        hg_target_probs, _ = self._hg_target_from_candidates(env, task, chosen_nodes, max_fractions)
+        return hg_target_probs
+
+    def build_teacher_decision(self, env, task) -> TeacherDecision:
+        chosen_nodes: dict[Any, int] = {}
+        chosen_node_ids: dict[Any, Any] = {}
+        max_fractions: dict[Any, float] = {}
+        available_bandwidths: dict[Any, float] = {}
+        domain_target_probs: dict[Any, np.ndarray] = {}
+
+        for domain_id in self._raw_domain_ids(env):
+            logits = self._domain_logits(env, task, domain_id)
+            chosen_action, _, max_frac, avail_bw = env.select_valid_node(
+                task,
+                np.asarray(logits, dtype=np.float64),
+                domain_id,
+                eps=0.0,
+            )
+            chosen_nodes[domain_id] = int(chosen_action)
+            chosen_node_ids[domain_id] = self._action_index_to_node_id(env, domain_id, int(chosen_action))
+            max_fractions[domain_id] = float(max_frac or 0.0)
+            available_bandwidths[domain_id] = float(avail_bw or 0.0)
+            domain_target_probs[domain_id] = self._domain_target_probs(
+                env,
+                task,
+                domain_id,
+                logits,
+                int(chosen_action),
+            )
+
+        hg_target_probs, hg_action_index = self._hg_target_from_candidates(
+            env,
+            task,
+            chosen_nodes,
+            max_fractions,
+        )
+        return TeacherDecision(
+            chosen_nodes=chosen_nodes,
+            chosen_node_ids=chosen_node_ids,
+            max_fractions=max_fractions,
+            available_bandwidths=available_bandwidths,
+            domain_target_probs=domain_target_probs,
+            hg_target_probs=hg_target_probs,
+            hg_action_index=hg_action_index,
+        )
+
+    def step_env(self, env, task, decision: TeacherDecision):
+        if not task.splittable:
+            action_index = int(
+                decision.hg_action_index
+                if decision.hg_action_index is not None
+                else np.argmax(decision.hg_target_probs)
+            )
+            _, next_task = env.step(action_index, decision.chosen_nodes, task, last=False)
+            return next_task
+
+        action_values = list(range(len(self._raw_domain_ids(env))))
+        fractions = np.asarray(decision.hg_target_probs, dtype=np.float64)
+        fractions_to_use = None if fractions.sum() <= 0 else fractions
         _, next_task = env.step_split(
             action_values,
             decision.chosen_nodes,
