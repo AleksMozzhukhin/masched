@@ -1,18 +1,79 @@
-*.pyc
-experiment.log
+# OS / editor
+.DS_Store
+.vscode/
 .idea/
-cfn_stand/algorithm/mate/checkpoints/
-cfn_stand/algorithm/mate/logs/
-# exclude result folders
-data_examples/*/*-*-*,*-*-*_*
-data_examples/*/*_*-*-*,*-*-*
-!.gitignore
+*.swp
+*.swo
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 .venv/
-data_examples/
+venv/
+.env
+*.local
+
+# Logs, profiling and benchmark outputs
+*.log
+*.prof
+program.prof
+benchmarks/
+benchmark*/
+benchmark_*.py
+get_stats.py
+tb_logs/
+
+# Generated plots, reports and analysis artifacts
+*.png
+*.pdf
+*.svg
+*.html
 sweep_report_*.txt
 sweep_logs_*/
+analysis_artifacts/
+
+# Model checkpoints and traces
+*.pt
+*.pth
+*.ckpt
+*.onnx
 *.pt.trace.json
-*.log
-benchmarks
-tb_logs
+**/model/
+**/models/
+**/checkpoint*/
+**/checkpoints/
+RL_CHECKOPINT_FOR_DISTILL/
+RL_CHECKPOINT_FOR_DISTILL/
+
+# Experiment outputs. Tracked fixture files under data_examples stay tracked.
 data_examples/
+cfn_stand/algorithm/mate/checkpoints/
+cfn_stand/algorithm/mate/logs/
+
+# Local research notes and diploma drafts
+ANALYSIS_SL_SCHEDULING.md
+CURRENT_SL_RESULTS.md
+IMPROVEMENT_PLAN.md
+SEED_SENSITIVITY_AND_RL_TEACHER*.md
+SL_LOSSES_AND_PHI.md
+SL_PRIORITY_VARIANTS_BRIEF.md
+DIPLOMA/
+lomonosov_conf/
+
+# Local/experimental helper scripts that are not part of the committed runtime.
+scripts/debug_*.py
+scripts/sl_compare_models.py
+scripts/sl_dataset_growth_experiment.py
+scripts/sl_optuna_quick_search_space.yaml
+scripts/sl_plot_topology_architecture_comparison.py
+scripts/sl_priority1_sweep.py
+scripts/sl_priority2_multiseed.py
+scripts/sl_task_shuffle_experiment.py
+
+# Local exploratory tests.
+tests/__init__.py
+tests/test_sl_hybrid_gnn.py

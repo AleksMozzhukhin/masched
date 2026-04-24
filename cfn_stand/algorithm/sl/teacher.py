@@ -446,14 +446,15 @@ class RLCheckpointTeacher:
             )
         self._hg_actor = None
         self._domain_actors: dict[str, DomainActor] = {}
+        self._domain_fallback_teacher: GreedyTeacher | None = None
 
     def _ensure_policy(self, env) -> None:
-        if self._hg_actor is not None and self._domain_actors:
+        if self._hg_actor is not None and (self._domain_actors or self._domain_fallback_teacher is not None):
             return
 
         hg_actor_state = self._payload.get("hg_actor")
         domain_actor_states = self._payload.get("domain_actors") or {}
-        if not isinstance(hg_actor_state, dict) or not isinstance(domain_actor_states, dict) or not domain_actor_states:
+        if not isinstance(hg_actor_state, dict) or not isinstance(domain_actor_states, dict):
             raise ValueError(
                 f"RL teacher payload in {self._model_dir} does not contain full actor state. "
                 "Re-save the PPO checkpoint with the new policy payload format."
@@ -466,6 +467,10 @@ class RLCheckpointTeacher:
         self._hg_actor.build()
         self._hg_actor.load_state_dict(hg_actor_state)
         self._hg_actor.eval()
+
+        if not domain_actor_states:
+            self._domain_fallback_teacher = GreedyTeacher(env._resource_manager)
+            return
 
         for domain_id in GreedyTeacher._raw_domain_ids(env):
             actor = DomainActor(
@@ -593,6 +598,25 @@ class RLCheckpointTeacher:
         return hg_target_probs
 
     def build_teacher_decision(self, env, task) -> TeacherDecision:
+        self._ensure_policy(env)
+        if self._domain_fallback_teacher is not None:
+            greedy_decision = self._domain_fallback_teacher.build_teacher_decision(env, task)
+            hg_target_probs, hg_action_index = self._hg_target_from_candidates(
+                env,
+                task,
+                greedy_decision.chosen_nodes,
+                greedy_decision.max_fractions,
+            )
+            return TeacherDecision(
+                chosen_nodes=greedy_decision.chosen_nodes,
+                chosen_node_ids=greedy_decision.chosen_node_ids,
+                max_fractions=greedy_decision.max_fractions,
+                available_bandwidths=greedy_decision.available_bandwidths,
+                domain_target_probs=greedy_decision.domain_target_probs,
+                hg_target_probs=hg_target_probs,
+                hg_action_index=hg_action_index,
+            )
+
         chosen_nodes: dict[Any, int] = {}
         chosen_node_ids: dict[Any, Any] = {}
         max_fractions: dict[Any, float] = {}

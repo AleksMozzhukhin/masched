@@ -10,7 +10,9 @@ import torch
 
 from cfn_stand.algorithm.mate.agents.checkpoint_utils import (
     INDEPENDENT_PPO_POLICY_FILENAME,
+    LEGACY_HG_ONLY_CHECKPOINT_FORMAT,
     build_independent_ppo_checkpoint_payload,
+    load_independent_ppo_policy_payload,
 )
 from cfn_stand.algorithm.mate.lib.actor import DomainActor
 from cfn_stand.algorithm.sl.dataset import SupervisedReplayBuffer
@@ -271,6 +273,19 @@ class RLCheckpointTeacherTests(unittest.TestCase):
         self.assertEqual(int(targets_d1[0]), 1)
         self.assertEqual(tuple(target_probs_d1.shape), (1, 2))
         self.assertGreater(float(target_probs_d1[0, 1]), float(target_probs_d1[0, 0]))
+
+    def test_legacy_actor_checkpoint_loads_as_hg_only_payload(self):
+        checkpoint_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, checkpoint_dir, ignore_errors=True)
+        hg_actor = _constant_actor(self.env.get_hyper_graph(), self.env.hg_num_features, [-0.2, 1.5])
+        torch.save(hg_actor.state_dict(), f"{checkpoint_dir}/actor.pt")
+
+        payload = load_independent_ppo_policy_payload(checkpoint_dir)
+
+        self.assertEqual(payload["checkpoint_format"], LEGACY_HG_ONLY_CHECKPOINT_FORMAT)
+        self.assertIsInstance(payload["hg_actor"], dict)
+        self.assertEqual(payload["domain_actors"], {})
+        self.assertEqual(payload["domain_actor_source"], "greedy_fallback")
 
 
 if __name__ == "__main__":

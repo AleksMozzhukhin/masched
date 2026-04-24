@@ -8,6 +8,7 @@ import torch
 
 INDEPENDENT_PPO_POLICY_FILENAME = "policy.pt"
 INDEPENDENT_PPO_CHECKPOINT_FORMAT = "independent_ppo_v2"
+LEGACY_HG_ONLY_CHECKPOINT_FORMAT = "legacy_hg_only_v1"
 
 
 def _state_dict_to_cpu(module) -> dict[str, torch.Tensor] | None:
@@ -43,9 +44,29 @@ def load_independent_ppo_policy_payload(
     map_location: str | torch.device = "cpu",
 ) -> dict[str, Any] | None:
     payload_path = os.path.join(model_dir, INDEPENDENT_PPO_POLICY_FILENAME)
-    if not os.path.exists(payload_path):
+    if os.path.exists(payload_path):
+        payload = torch.load(payload_path, map_location=map_location)
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid PPO payload type in {payload_path}: expected dict")
+        return payload
+
+    legacy_actor_path = os.path.join(model_dir, "actor.pt")
+    legacy_critic_path = os.path.join(model_dir, "critic.pt")
+    if not os.path.exists(legacy_actor_path):
         return None
-    payload = torch.load(payload_path, map_location=map_location)
-    if not isinstance(payload, dict):
-        raise ValueError(f"Invalid PPO payload type in {payload_path}: expected dict")
-    return payload
+
+    hg_actor = torch.load(legacy_actor_path, map_location=map_location)
+    hg_critic = torch.load(legacy_critic_path, map_location=map_location) if os.path.exists(legacy_critic_path) else None
+    if not isinstance(hg_actor, dict):
+        raise ValueError(f"Invalid legacy PPO actor payload type in {legacy_actor_path}: expected state_dict")
+    if hg_critic is not None and not isinstance(hg_critic, dict):
+        raise ValueError(f"Invalid legacy PPO critic payload type in {legacy_critic_path}: expected state_dict")
+
+    return {
+        "checkpoint_format": LEGACY_HG_ONLY_CHECKPOINT_FORMAT,
+        "hg_actor": hg_actor,
+        "hg_critic": hg_critic,
+        "domain_actors": {},
+        "domain_critics": {},
+        "domain_actor_source": "greedy_fallback",
+    }
