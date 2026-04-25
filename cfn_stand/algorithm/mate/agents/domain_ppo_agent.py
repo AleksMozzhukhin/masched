@@ -801,6 +801,7 @@ class BaseDomainPPOAgent(object):
                     all_hg["log_probs"].append(hg["log_probs"][:ptr])
                     all_hg["returns"].append(returns)
                     all_hg["advantages"].append(advantages)
+                    all_hg["action_masks"].extend(hg.get("action_masks", [None] * ptr)[:ptr])
 
                     for d_id in self.env.domain_ids:
                         db = buf["domains"][d_id]
@@ -814,6 +815,9 @@ class BaseDomainPPOAgent(object):
                         domain_collections[d_id]["log_probs"].append(db["log_probs"][:ptr])
                         domain_collections[d_id]["returns"].append(d_ret)
                         domain_collections[d_id]["advantages"].append(d_adv)
+                        domain_collections[d_id]["action_masks"].extend(
+                            db.get("action_masks", [None] * ptr)[:ptr]
+                        )
 
                 if not all_hg["states"]:
                     continue
@@ -823,11 +827,13 @@ class BaseDomainPPOAgent(object):
                 hg_returns = np.concatenate(all_hg["returns"], axis=0)
                 hg_adv = np.concatenate(all_hg["advantages"], axis=0)
                 hg_log_probs = np.concatenate(all_hg["log_probs"], axis=0)
+                hg_action_masks = all_hg.get("action_masks") or None
 
                 self.device = self.train_device
                 self.run_update(
                     self.train_hg_actor, self.train_hg_critic,
-                    hg_states, hg_actions, hg_returns, hg_adv, hg_log_probs
+                    hg_states, hg_actions, hg_returns, hg_adv, hg_log_probs,
+                    action_masks=hg_action_masks,
                 )
 
                 for d_id in self.env.domain_ids:
@@ -840,10 +846,12 @@ class BaseDomainPPOAgent(object):
                     d_returns = np.concatenate(col["returns"], axis=0)
                     d_adv = np.concatenate(col["advantages"], axis=0)
                     d_log_probs = np.concatenate(col["log_probs"], axis=0)
+                    d_action_masks = col.get("action_masks") or None
 
                     self.run_update(
                         self.train_domain_actors[d_id], self.train_domain_critics[d_id],
-                        d_states, d_actions, d_returns, d_adv, d_log_probs
+                        d_states, d_actions, d_returns, d_adv, d_log_probs,
+                        action_masks=d_action_masks,
                     )
 
                 self._sync_train_to_rollout()
@@ -1124,6 +1132,13 @@ class BaseDomainPPOAgent(object):
                 mask_t = torch.as_tensor(np.stack(masks_list), dtype=torch.bool, device=self.device)
             if mask_t.dim() < logits.dim():
                 mask_t = mask_t.unsqueeze(0)
+            if mask_t.dim() == 2:
+                no_valid = ~mask_t.any(dim=-1)
+                if torch.any(no_valid):
+                    mask_t = mask_t.clone()
+                    mask_t[no_valid] = False
+                    safe_actions = actions[no_valid].clamp(min=0, max=mask_t.shape[-1] - 1)
+                    mask_t[no_valid, safe_actions] = True
             logits = logits.masked_fill(~mask_t, float('-inf'))
         dist = Categorical(logits=logits)
         probs = dist.probs
@@ -1715,7 +1730,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 'rewards': np.zeros(n_env_tasks, dtype=np.float32),
                 'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
                 'values': np.zeros(n_env_tasks + 1, dtype=np.float32),
-                'probs': []
+                'probs': [],
+                'action_masks': [None] * n_env_tasks,
             }
             dom_buf: dict = {}
             for d_id in self.env.domain_ids:
@@ -1728,7 +1744,8 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     'rewards': np.zeros(n_env_tasks, dtype=np.float32),
                     'log_probs': np.zeros(n_env_tasks, dtype=np.float32),
                     'values': np.zeros(n_env_tasks + 1, dtype=np.float32),
-                    'probs': []
+                    'probs': [],
+                    'action_masks': [None] * n_env_tasks,
                 }
             env_buffers.append({'hg': hg_buf, 'domains': dom_buf, 'ptr': 0})
 
@@ -1803,7 +1820,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                 res_list = selection_results[env_i]
                 ptr = env_buffers[env_i]['ptr']
                 for d_idx, domain_id in enumerate(self.env.domain_ids):
-                    chosen_node, chosen_lp, max_frac, avail_bw = res_list[d_idx]
+                    if len(res_list[d_idx]) == 5:
+                        chosen_node, chosen_lp, max_frac, avail_bw, action_mask = res_list[d_idx]
+                    else:
+                        chosen_node, chosen_lp, max_frac, avail_bw = res_list[d_idx]
+                        action_mask = None
 
                     chosen_nodes_per_env[env_i][domain_id] = chosen_node
                     max_fractions_per_env[env_i][domain_id] = max_frac if max_frac is not None else 0.0
@@ -1812,6 +1833,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     db = env_buffers[env_i]['domains'][domain_id]
                     db['actions'][ptr] = chosen_node
                     db['log_probs'][ptr] = chosen_lp
+                    db['action_masks'][ptr] = action_mask
 
             # --- Hypergraph phase ---
             hg_args_list = []
@@ -1845,6 +1867,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             # Keep the actions/log-probs that were actually executed in env.step(...)
             step_actions = [None] * self.num_envs
             step_log_probs = [None] * self.num_envs
+            step_action_masks = [None] * self.num_envs
             for i in range(self.num_envs):
                 if active_envs[i]:
                     idx_in_batch = active_idx.index(i)
@@ -1862,12 +1885,17 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                                 hg_logits[idx_in_batch].detach().cpu().numpy(),
                                 chosen_nodes_per_env[i],
                                 float(self.eps),
+                                True,
                             ),
                             {}
                         )))
                         sel_res = self.vec_env.remotes[i].recv()
                         self.vec_env._raise_if_worker_error(sel_res)
-                        action_for_step, log_prob_for_step = sel_res
+                        if len(sel_res) == 3:
+                            action_for_step, log_prob_for_step, action_mask_for_step = sel_res
+                        else:
+                            action_for_step, log_prob_for_step = sel_res
+                            action_mask_for_step = None
 
                         fname = 'step'
                         fargs = (int(action_for_step), chosen_nodes_per_env[i], task)
@@ -1877,9 +1905,11 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                         fracs = self.env.weights_to_fractions(raw_p, max_fractions_per_env[i])
                         act_vals = list(range(len(hg_logits[idx_in_batch])))
                         fargs = (act_vals, chosen_nodes_per_env[i], task, fracs, available_bw_per_env[i])
+                        action_mask_for_step = None
 
                     step_actions[i] = int(action_for_step)
                     step_log_probs[i] = float(log_prob_for_step)
+                    step_action_masks[i] = action_mask_for_step
                     self.vec_env.remotes[i].send((1, (fname, fargs, {'last': False})))  # CMD_CALL=1
             if tele:
                 t_step_send = time.perf_counter() - t0
@@ -1901,6 +1931,7 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
                     hb['log_probs'][ptr] = step_log_probs[i]
                     hb['values'][ptr] = hg_values[idx_in_batch].item()
                     hb['probs'].append(hg_raw_probs[idx_in_batch])
+                    hb['action_masks'][ptr] = step_action_masks[i]
 
                     for d_id in self.env.domain_ids:
                         env_buffers[i]['domains'][d_id]['rewards'][ptr] = reward

@@ -1330,7 +1330,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             )
         results = []
         for domain_id, logits in zip(self.domain_ids, logits_by_domain):
-            results.append(self.select_valid_node(task, logits, domain_id, eps))
+            results.append(self.select_valid_node(task, logits, domain_id, eps, return_mask=True))
         return results
 
     def _prefilter_candidate_mask(self, task: Task, domain_id: str, n_logits: int):
@@ -1374,7 +1374,7 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         except Exception:
             return None
 
-    def select_valid_node(self, task: Task, logits: np.ndarray, domain_id: str, eps: float):
+    def select_valid_node(self, task: Task, logits: np.ndarray, domain_id: str, eps: float, return_mask: bool = False):
         """
         Запускает цикл выбора кандидата локально в процессе среды.
         Повторяет логику IndependentPPOAgent._check_node_candidates используя NumPy.
@@ -1447,9 +1447,21 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
                     if max_frac is None: max_frac = 0.
                     break
 
+        action_mask = np.asarray(logits_work > -1e8, dtype=bool)
+        if not np.any(action_mask) and 0 <= int(action) < len(action_mask):
+            action_mask[int(action)] = True
+        if return_mask:
+            return int(action), float(log_prob), max_frac, avail_bw, action_mask
         return int(action), float(log_prob), max_frac, avail_bw
 
-    def select_valid_domain(self, task: Task, logits: np.ndarray, chosen_nodes: dict[str, int], eps: float):
+    def select_valid_domain(
+        self,
+        task: Task,
+        logits: np.ndarray,
+        chosen_nodes: dict[str, int],
+        eps: float,
+        return_mask: bool = False,
+    ):
         """
         Pick a valid hypergraph domain action inside the env process.
         Mirrors IndependentPPOAgent._check_domain_candidates, but uses NumPy.
@@ -1468,4 +1480,9 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
             else:
                 break
 
+        action_mask = np.asarray(logits_work > -1e8, dtype=bool)
+        if not np.any(action_mask) and 0 <= int(action) < len(action_mask):
+            action_mask[int(action)] = True
+        if return_mask:
+            return int(action), float(log_prob), action_mask
         return int(action), float(log_prob)
