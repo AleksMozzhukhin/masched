@@ -1302,20 +1302,41 @@ class IndependentDomainEnvironment(BaseDomainEnvironment):
         return e_x / e_x.sum()
 
     def _choose_action_numpy(self, logits, eps):
-        """NumPy версия epsilon-greedy выбора действия из логитов."""
+        """NumPy версия epsilon-greedy выбора действия из логитов.
+
+        log_prob соответствует поведенческой политике
+        (1-eps) * one_hot(argmax) + eps * Categorical(probs),
+        чтобы совпадать с _behavior_log_prob в PPO update.
+        """
         # Очистка логитов (NaN -> -inf и т.д.), аналогично версии на PyTorch
         logits = np.nan_to_num(logits, nan=-1e9, posinf=1e9, neginf=-1e9)
 
         probs = self._softmax(logits)
 
         if np.random.uniform(0, 1) > eps:
-            action = np.argmax(probs)
+            action = int(np.argmax(probs))
         else:
-            action = np.random.choice(len(probs), p=probs)
+            action = int(np.random.choice(len(probs), p=probs))
 
-        # Вычисляем log_prob для выбранного действия (добавляем epsilon для стабильности)
-        log_prob = np.log(probs[action] + 1e-10)
+        log_prob = self._behavior_log_prob_numpy(probs, action, eps)
         return action, log_prob, probs
+
+    @staticmethod
+    def _behavior_log_prob_numpy(probs: np.ndarray, action: int, eps: float) -> float:
+        """Лог-вероятность поведенческой эпсилон-жадной политики на NumPy.
+
+        Должно совпадать с BaseDomainPPOAgent._behavior_log_prob,
+        чтобы old log_prob (rollout) и new log_prob (PPO update)
+        относились к одному распределению.
+        """
+        greedy_idx = int(np.argmax(probs))
+        action_prob = float(probs[int(action)])
+        greedy_prob = float(probs[greedy_idx])
+        if int(action) == greedy_idx:
+            behavior_prob = (1.0 - float(eps)) + float(eps) * greedy_prob
+        else:
+            behavior_prob = float(eps) * action_prob
+        return float(np.log(behavior_prob + 1e-8))
 
     def select_valid_nodes(self, task: Task, logits_by_domain, eps: float):
         """

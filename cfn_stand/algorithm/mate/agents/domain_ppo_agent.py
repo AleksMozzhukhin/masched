@@ -236,6 +236,7 @@ class BaseDomainPPOAgent(object):
         self.min_eps = min_eps
         self.epoch_shrink_strength = epoch_shrink_strength
         self.best_phi = None
+        self._best_ckpt_phi: Optional[float] = None
         self._conservatism_level = 0.0
         self._adaptive_epochs = self.epochs
         self._base_eps = self.eps
@@ -936,16 +937,53 @@ class BaseDomainPPOAgent(object):
                 # Always call end_iteration to ensure files are saved periodically
                 self.tracker.end_iteration()
 
-                # Save checkpoints at end
-                if training_episode == self.eval_period - 1 and self.save_checkpoints:
-                    sample_task = (self.env.current_tasks[0] if self.env.current_tasks else None)
-                    if sample_task is not None:
-                        _input_size = getattr(self.hg_actor, 'input_size', 1)
-                        input_size = int(_input_size) if isinstance(_input_size, (int, float)) else 1  # type: ignore[arg-type]
-                        sample_state = np.zeros(input_size, dtype=np.float32)
-                        self.train_hg_actor._set_inputs(sample_state)
-                        self.train_hg_critic._set_inputs(sample_state)
-                    self.save_model(self.checkpoint_dir)
+                # ----- Checkpointing -----
+                # Track current episode phi (prefer strict).
+                _episode_phi_for_ckpt = None
+                if isinstance(strict_metrics, dict) and ("phi" in strict_metrics):
+                    _episode_phi_for_ckpt = float(strict_metrics["phi"])
+                elif avg_phi is not None:
+                    _episode_phi_for_ckpt = float(avg_phi)
+
+                if self.save_checkpoints:
+                    is_last_episode = (training_episode == self.eval_period - 1)
+                    period_save = (
+                        self.plot_period > 0
+                        and (training_episode + 1) % self.plot_period == 0
+                    )
+                    is_new_best = (
+                        _episode_phi_for_ckpt is not None
+                        and (
+                            self._best_ckpt_phi is None
+                            or _episode_phi_for_ckpt < self._best_ckpt_phi
+                        )
+                    )
+                    if is_last_episode or period_save or is_new_best:
+                        self.save_model(self.checkpoint_dir)
+                    if is_new_best:
+                        best_dir = os.path.join(self.checkpoint_dir, "best")
+                        self.save_model(best_dir)
+                        self._best_ckpt_phi = float(_episode_phi_for_ckpt)
+                        try:
+                            with open(os.path.join(best_dir, "best_metrics.json"), "w", encoding="utf-8") as f:
+                                json.dump(
+                                    {
+                                        "episode": int(training_episode),
+                                        "phi": self._best_ckpt_phi,
+                                        "source": "strict" if isinstance(strict_metrics, dict)
+                                                            and ("phi" in strict_metrics)
+                                                            else "train_avg",
+                                    },
+                                    f,
+                                    ensure_ascii=False,
+                                    indent=2,
+                                )
+                        except OSError:
+                            LOG.warning("Failed to write best_metrics.json", exc_info=True)
+                        LOG.info(
+                            "Saved BEST checkpoint episode=%d phi=%.6f to %s",
+                            training_episode, self._best_ckpt_phi, best_dir,
+                        )
 
                 should_plot = (
                     self.plot_period > 0
@@ -1025,10 +1063,29 @@ class BaseDomainPPOAgent(object):
                 episode_phi = self._extract_episode_phi()
                 self._update_conservatism(training_episode, episode_phi)
 
-                if training_episode == self.eval_period - 1 and self.save_checkpoints:
-                    self.train_hg_actor._set_inputs(states[0])
-                    self.train_hg_critic._set_inputs(states[0])
-                    self.save_model(self.checkpoint_dir)
+                if self.save_checkpoints:
+                    is_last_episode = (training_episode == self.eval_period - 1)
+                    period_save = (
+                        self.plot_period > 0
+                        and (training_episode + 1) % self.plot_period == 0
+                    )
+                    is_new_best = (
+                        episode_phi is not None
+                        and (
+                            self._best_ckpt_phi is None
+                            or float(episode_phi) < self._best_ckpt_phi
+                        )
+                    )
+                    if is_last_episode or period_save or is_new_best:
+                        self.save_model(self.checkpoint_dir)
+                    if is_new_best:
+                        best_dir = os.path.join(self.checkpoint_dir, "best")
+                        self.save_model(best_dir)
+                        self._best_ckpt_phi = float(episode_phi)
+                        LOG.info(
+                            "Saved BEST checkpoint (sequential path) episode=%d phi=%.6f",
+                            training_episode, self._best_ckpt_phi,
+                        )
 
                 self.tracker.end_iteration()
                 self.env.end_episode()

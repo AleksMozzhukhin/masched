@@ -26,6 +26,7 @@ class MateAlgorithm(BaseAlgorithm):
         super().__init__(resource_manager, phi_func, experiment_dir, model_dir)
         self._runner: Optional[Runner] = None
         self._greedy_baseline_done: bool = False
+        self._greedy_baseline_phi: Optional[float] = None
 
     def _ensure_greedy_baseline_at_start(self, topology: networkx.MultiDiGraph, tasks: list[Task]) -> None:
         """
@@ -48,6 +49,12 @@ class MateAlgorithm(BaseAlgorithm):
         metrics_path = os.path.join(baseline_dir, "baseline_metrics.json")
         if os.path.exists(metrics_path):
             self._greedy_baseline_done = True
+            try:
+                with open(metrics_path, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                self._greedy_baseline_phi = float(cached.get("phi"))
+            except (OSError, ValueError, TypeError):
+                LOG.warning("Failed to load cached greedy baseline phi from %s", metrics_path, exc_info=True)
             return
 
         # separate RM so baseline does not mutate training state
@@ -112,8 +119,9 @@ class MateAlgorithm(BaseAlgorithm):
             }
             with open(metrics_path, "w", encoding="utf-8") as f:
                 json.dump(metrics_payload, f, ensure_ascii=False, indent=2)
-    
+
             self._greedy_baseline_done = True
+            self._greedy_baseline_phi = float(phi_value)
             LOG.info("Greedy baseline computed at start: %s", metrics_path)
         finally:
             HistoryTracker.set_result_folder(prev_result_folder)
@@ -137,6 +145,16 @@ class MateAlgorithm(BaseAlgorithm):
         self._runner.update(tasks, os.path.join(self._experiment_dir, f'iteration{iteration_num}', 'model'))
         if self._greedy_phi:
             self._runner.set_greedy_phi(self._greedy_phi)
+        elif self._greedy_baseline_phi is not None:
+            # Pass the upfront greedy baseline so adaptive conservatism uses
+            # an external reference (greedy phi) instead of self-referential
+            # best_phi. This prevents the sawtooth caused by best_phi being
+            # constantly redefined as a moving target.
+            LOG.info(
+                "Propagating greedy baseline phi=%.6f to RL agent as greedy_phi_reference.",
+                self._greedy_baseline_phi,
+            )
+            self._runner.set_greedy_phi(self._greedy_baseline_phi)
 
         self._runner.run_experiment()
         return self._resource_manager.get_global_graph()
