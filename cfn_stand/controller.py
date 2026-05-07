@@ -2,7 +2,7 @@ import networkx
 import os
 import copy
 from cfn_stand.resource_manager import ResourceManager
-from cfn_stand.data_structures import InputData
+from cfn_stand.data_structures import InputData, Tasks
 from cfn_stand.algorithm.base import BaseAlgorithm
 from cfn_stand.paths.base import BasePathCalculator
 from cfn_stand.phi_calculator import PhiCalculator
@@ -20,6 +20,7 @@ class ExperimentController:
                  phi_func: Callable, resource_manager: ResourceManager, experiment_dir: str,
                  phi_final_interval: str):
         self.input_data = InputData(path_to_inputs)
+        self.path_to_inputs = path_to_inputs
         self.episode_duration = episode_duration
         self.num_iterations = num_iterations
         self.algorithm = algorithm
@@ -33,6 +34,31 @@ class ExperimentController:
         if config.mate.reward == 'greedy_phi':
             self.algorithm.set_greedy_phi(self.input_data.greedy_phi)
 
+    def _resolve_task_file(self, task_file: str) -> str:
+        candidates = []
+        if os.path.isabs(task_file):
+            candidates.append(task_file)
+        else:
+            candidates.append(os.path.join(self.path_to_inputs, task_file))
+            candidates.append(task_file)
+        for candidate in candidates:
+            if os.path.exists(candidate):
+                return candidate
+        raise FileNotFoundError(f"Task file not found: {task_file}")
+
+    def _load_task_suites(self, task_files: list[str]) -> list[dict]:
+        suites = []
+        for task_file in task_files:
+            resolved_path = self._resolve_task_file(task_file)
+            suites.append(
+                {
+                    "name": os.path.basename(task_file),
+                    "path": resolved_path,
+                    "tasks": Tasks(resolved_path).get_all(),
+                }
+            )
+        return suites
+
     def _get_current_topology(self) -> networkx.MultiDiGraph:
         return self.input_data.topology.get()
 
@@ -44,6 +70,14 @@ class ExperimentController:
         self.resource_manager.initialize_topology(topo)
         PhiCalculator.init_from_config()
         PhiCalculator.init_input_data_values([t.start_time for t in self.input_data.tasks.get_all()], len(topo.nodes()))
+
+        config = Config.config()
+        train_task_files = getattr(config.mate, "train_task_files", []) or []
+        if train_task_files and hasattr(self.algorithm, "set_training_task_suites"):
+            self.algorithm.set_training_task_suites(self._load_task_suites(train_task_files))
+        validation_task_files = getattr(config.mate, "validation_task_files", []) or []
+        if validation_task_files and hasattr(self.algorithm, "set_validation_task_suites"):
+            self.algorithm.set_validation_task_suites(self._load_task_suites(validation_task_files))
 
         for iteration in range(self.num_iterations):
             LOG.debug(f"ITERATION {iteration}:")

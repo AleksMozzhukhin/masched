@@ -254,6 +254,19 @@ class BaseDomainPPOAgent(object):
 
         cfg = Config.config()
         self.telemetry_enabled = bool(getattr(getattr(cfg, "mate", None), "telemetry_enabled", False)) if cfg else False
+        self.train_task_sampling_strategy = (
+            getattr(getattr(cfg, "mate", None), "train_task_sampling_strategy", "single") if cfg else "single"
+        )
+        self.train_task_weights = list(getattr(getattr(cfg, "mate", None), "train_task_weights", []) or []) if cfg else []
+        self.save_intermediate_checkpoints = bool(
+            getattr(getattr(cfg, "mate", None), "save_intermediate_checkpoints", False)
+        ) if cfg else False
+        self.checkpoint_every_n_episodes = int(
+            getattr(getattr(cfg, "mate", None), "checkpoint_every_n_episodes", 0) or 0
+        ) if cfg else 0
+        self.training_task_suites: list[dict[str, Any]] = []
+        self.validation_task_suites: list[dict[str, Any]] = []
+        self.current_train_suite: Optional[dict[str, Any]] = None
 
         self.set_experiment_identifier(False)
 
@@ -360,6 +373,211 @@ class BaseDomainPPOAgent(object):
 
     def set_checkpoint_dir(self, checkpoint_dir):
         self.checkpoint_dir = checkpoint_dir
+        self._write_task_suite_manifest()
+
+    @staticmethod
+    def _json_default(obj):
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, torch.Tensor):
+            return obj.detach().cpu().tolist()
+        if isinstance(obj, set):
+            return list(obj)
+        return str(obj)
+
+    def _append_jsonl(self, file_name: str, payload: dict[str, Any]) -> None:
+        if not self.save_checkpoints:
+            return
+        try:
+            os.makedirs(self.checkpoint_dir, exist_ok=True)
+            path = os.path.join(self.checkpoint_dir, file_name)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False, default=self._json_default) + "\n")
+        except OSError:
+            LOG.warning("Failed to write %s", file_name, exc_info=True)
+
+    @staticmethod
+    def _suite_manifest_entry(suite: dict[str, Any]) -> dict[str, Any]:
+        tasks = list(suite.get("tasks", []) or [])
+        start_times = [int(getattr(task, "start_time", 0)) for task in tasks]
+        return {
+            "name": str(suite.get("name", "")),
+            "path": str(suite.get("path", "")),
+            "tasks": int(len(tasks)),
+            "first_start_time": min(start_times) if start_times else None,
+            "last_start_time": max(start_times) if start_times else None,
+        }
+
+    def _write_task_suite_manifest(self) -> None:
+        if not self.save_checkpoints:
+            return
+        if not self.training_task_suites and not self.validation_task_suites:
+            return
+        payload = {
+            "train_task_sampling_strategy": self.train_task_sampling_strategy,
+            "train_task_weights": self.train_task_weights,
+            "training_task_suites": [self._suite_manifest_entry(s) for s in self.training_task_suites],
+            "validation_task_suites": [self._suite_manifest_entry(s) for s in self.validation_task_suites],
+        }
+        try:
+            os.makedirs(self.checkpoint_dir, exist_ok=True)
+            with open(os.path.join(self.checkpoint_dir, "task_suites_manifest.json"), "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2, default=self._json_default)
+        except OSError:
+            LOG.warning("Failed to write task_suites_manifest.json", exc_info=True)
+
+    def set_training_task_suites(self, suites: list[dict[str, Any]]) -> None:
+        self.training_task_suites = list(suites or [])
+        self._write_task_suite_manifest()
+
+    def set_validation_task_suites(self, suites: list[dict[str, Any]]) -> None:
+        self.validation_task_suites = list(suites or [])
+        self._write_task_suite_manifest()
+
+    def _select_training_suite(self, episode_idx: int) -> Optional[dict[str, Any]]:
+        if not self.training_task_suites:
+            return None
+
+        strategy = str(self.train_task_sampling_strategy or "round_robin").lower()
+        if strategy in ("single", "first"):
+            return self.training_task_suites[0]
+        if strategy == "uniform":
+            return random.choice(self.training_task_suites)
+        if strategy == "weighted":
+            weights = self.train_task_weights
+            if len(weights) != len(self.training_task_suites):
+                LOG.warning(
+                    "train_task_weights length does not match train_task_files; falling back to round_robin."
+                )
+            else:
+                return random.choices(self.training_task_suites, weights=weights, k=1)[0]
+
+        return self.training_task_suites[episode_idx % len(self.training_task_suites)]
+
+    def _activate_training_suite(self, episode_idx: int) -> Optional[dict[str, Any]]:
+        suite = self._select_training_suite(episode_idx)
+        if suite is None:
+            self.current_train_suite = None
+            return None
+        self.current_train_suite = suite
+        self.env.set_current_tasks(copy.deepcopy(list(suite.get("tasks", []) or [])))
+        payload = {
+            "episode": int(episode_idx),
+            "suite": str(suite.get("name", "")),
+            "path": str(suite.get("path", "")),
+            "tasks": int(len(suite.get("tasks", []) or [])),
+            "strategy": str(self.train_task_sampling_strategy),
+        }
+        self._append_jsonl("train_suite_trace.jsonl", payload)
+        LOG.info(
+            "TRAIN_SUITE episode=%d name=%s tasks=%d strategy=%s",
+            episode_idx,
+            payload["suite"],
+            payload["tasks"],
+            payload["strategy"],
+        )
+        return suite
+
+    def _summarize_metrics(self, metrics: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "phi": float(metrics.get("phi", 0.0)),
+            "tasks_placed": int(metrics.get("tasks_placed", 0)),
+            "failures_deadline_mem_transfer": metrics.get("failures_deadline_mem_transfer", [0, 0, 0]),
+            "phi_history": metrics.get("phi_history", []),
+            "phi_load_cpu": metrics.get("phi_load_cpu", []),
+            "phi_load_memory": metrics.get("phi_load_memory", []),
+            "phi_deviation_cpu": metrics.get("phi_deviation_cpu", []),
+            "phi_deviation_memory": metrics.get("phi_deviation_memory", []),
+            "rewards": metrics.get("rewards", []),
+            "chosen_nodes": metrics.get("chosen_nodes", []),
+            "constraints": metrics.get("constraints", []),
+            "penalties_unscaled": metrics.get("penalties_unscaled", []),
+            "penalties": metrics.get("penalties", []),
+        }
+
+    def _run_strict_validation(self, episode_idx: int) -> dict[str, Any]:
+        suites = self.validation_task_suites or []
+        previous_tasks = copy.deepcopy(list(getattr(self.env, "current_tasks", []) or []))
+        suite_records: list[dict[str, Any]] = []
+
+        try:
+            for suite in suites:
+                self.env.set_current_tasks(copy.deepcopy(list(suite.get("tasks", []) or [])))
+                metrics = self.evaluate_on_env(
+                    self.env,
+                    eps=0.0,
+                    device=str(self.rollout_device),
+                    model_set="rollout",
+                )
+                summary = self._summarize_metrics(metrics)
+                record = {
+                    "episode": int(episode_idx),
+                    "suite": str(suite.get("name", "")),
+                    "path": str(suite.get("path", "")),
+                    **summary,
+                }
+                suite_records.append(record)
+                self._append_jsonl("strict_validation_metrics.jsonl", record)
+                LOG.info(
+                    "STRICT_VALIDATION episode=%d suite=%s phi=%.6f tasks_placed=%d failures=%s",
+                    episode_idx,
+                    record["suite"],
+                    float(record["phi"]),
+                    int(record["tasks_placed"]),
+                    record["failures_deadline_mem_transfer"],
+                )
+        finally:
+            self.env.set_current_tasks(previous_tasks)
+
+        if not suite_records:
+            return {}
+
+        phis = [float(record["phi"]) for record in suite_records]
+        penalties = []
+        for record in suite_records:
+            pen_hist = record.get("penalties", [])
+            if isinstance(pen_hist, list) and pen_hist:
+                penalties.append(float(pen_hist[-1]))
+        aggregate_penalty = float(np.mean(penalties)) if penalties else 0.0
+        aggregate = {
+            "episode": int(episode_idx),
+            "phi": float(np.mean(phis)),
+            "phi_history": [float(np.mean(phis))],
+            "penalties": [aggregate_penalty],
+            "tasks_placed": int(sum(int(record.get("tasks_placed", 0)) for record in suite_records)),
+            "failures_deadline_mem_transfer": [
+                int(sum((record.get("failures_deadline_mem_transfer", [0, 0, 0]) or [0, 0, 0])[i]
+                        for record in suite_records))
+                for i in range(3)
+            ],
+            "source": "strict_validation_mean",
+            "suite_metrics": [
+                {
+                    "suite": record["suite"],
+                    "phi": float(record["phi"]),
+                    "tasks_placed": int(record["tasks_placed"]),
+                    "failures_deadline_mem_transfer": record["failures_deadline_mem_transfer"],
+                }
+                for record in suite_records
+            ],
+        }
+        self._append_jsonl("strict_validation_mean.jsonl", aggregate)
+        LOG.info(
+            "STRICT_VALIDATION_MEAN episode=%d phi=%.6f suites=%s",
+            episode_idx,
+            float(aggregate["phi"]),
+            ",".join(str(record["suite"]) for record in suite_records),
+        )
+        return aggregate
+
+    def _checkpoint_period(self) -> int:
+        if self.checkpoint_every_n_episodes > 0:
+            return self.checkpoint_every_n_episodes
+        return int(self.plot_period or 0)
 
     def _get_actor_critic_functions(self):
         # Note: get_hyper_graph() and get_domain_graph() return MultiGraph, but Actor/Critic
@@ -761,6 +979,10 @@ class BaseDomainPPOAgent(object):
 
         for training_episode in range(self.eval_period):
             LOG.info("Episode %d...", training_episode)
+            train_suite = self._activate_training_suite(training_episode)
+            train_suite_name = (
+                str(train_suite.get("name", "")) if isinstance(train_suite, dict) else "tasks.json"
+            )
             ep_start = time.perf_counter()
             rollout_sec = 0.0
             update_sec = 0.0
@@ -878,6 +1100,19 @@ class BaseDomainPPOAgent(object):
                             pen_terms.append(float(ph[-1]))
                     avg_pen = float(np.mean(pen_terms)) if pen_terms else 0.0
                     PhiCalculator.add_train_point(training_episode, avg_phi, avg_pen)
+                    placed_terms = [int(m.get("tasks_placed", 0)) for m in metrics_list]
+                    train_record = {
+                        "episode": int(training_episode),
+                        "suite": train_suite_name,
+                        "avg_phi": avg_phi,
+                        "avg_penalty": avg_pen,
+                        "envs": int(len(metrics_list)),
+                        "tasks_placed_mean": float(np.mean(placed_terms)) if placed_terms else 0.0,
+                        "tasks_placed_min": int(min(placed_terms)) if placed_terms else 0,
+                        "tasks_placed_max": int(max(placed_terms)) if placed_terms else 0,
+                    }
+                    self._append_jsonl("train_episode_metrics.jsonl", train_record)
+                    self.tracker.add_value("train_suite", train_suite_name)
 
                 # ---------- strict test ----------
                 strict_metrics = None
@@ -885,12 +1120,21 @@ class BaseDomainPPOAgent(object):
                     did_strict = (training_episode % self.strict_test_period == 0)
                     if did_strict:
                         t0 = time.perf_counter()
-                        strict_metrics = self.evaluate_on_env(
-                            self.env,
-                            eps=0.0,
-                            device=str(self.rollout_device),
-                            model_set="rollout",
-                        )
+                        if self.validation_task_suites:
+                            strict_metrics = self._run_strict_validation(training_episode)
+                        else:
+                            strict_metrics = self.evaluate_on_env(
+                                self.env,
+                                eps=0.0,
+                                device=str(self.rollout_device),
+                                model_set="rollout",
+                            )
+                            strict_record = {
+                                "episode": int(training_episode),
+                                "suite": train_suite_name,
+                                **self._summarize_metrics(strict_metrics),
+                            }
+                            self._append_jsonl("strict_validation_metrics.jsonl", strict_record)
                         strict_sec = time.perf_counter() - t0
 
                 logged_strict = False
@@ -942,14 +1186,15 @@ class BaseDomainPPOAgent(object):
                 _episode_phi_for_ckpt = None
                 if isinstance(strict_metrics, dict) and ("phi" in strict_metrics):
                     _episode_phi_for_ckpt = float(strict_metrics["phi"])
-                elif avg_phi is not None:
+                elif self.strict_test_period <= 0 and avg_phi is not None:
                     _episode_phi_for_ckpt = float(avg_phi)
 
                 if self.save_checkpoints:
                     is_last_episode = (training_episode == self.eval_period - 1)
+                    checkpoint_period = self._checkpoint_period()
                     period_save = (
-                        self.plot_period > 0
-                        and (training_episode + 1) % self.plot_period == 0
+                        checkpoint_period > 0
+                        and (training_episode + 1) % checkpoint_period == 0
                     )
                     is_new_best = (
                         _episode_phi_for_ckpt is not None
@@ -960,6 +1205,11 @@ class BaseDomainPPOAgent(object):
                     )
                     if is_last_episode or period_save or is_new_best:
                         self.save_model(self.checkpoint_dir)
+                    if self.save_intermediate_checkpoints and (is_last_episode or period_save or is_new_best):
+                        episode_dir = os.path.join(
+                            self.checkpoint_dir, "episodes", f"episode_{training_episode:04d}"
+                        )
+                        self.save_model(episode_dir)
                     if is_new_best:
                         best_dir = os.path.join(self.checkpoint_dir, "best")
                         self.save_model(best_dir)
@@ -970,9 +1220,15 @@ class BaseDomainPPOAgent(object):
                                     {
                                         "episode": int(training_episode),
                                         "phi": self._best_ckpt_phi,
-                                        "source": "strict" if isinstance(strict_metrics, dict)
-                                                            and ("phi" in strict_metrics)
-                                                            else "train_avg",
+                                        "source": strict_metrics.get("source", "strict")
+                                                  if isinstance(strict_metrics, dict)
+                                                  and ("phi" in strict_metrics)
+                                                  else "train_avg",
+                                        "train_suite": train_suite_name,
+                                        "validation_suites": [
+                                            str(suite.get("name", ""))
+                                            for suite in self.validation_task_suites
+                                        ],
                                     },
                                     f,
                                     ensure_ascii=False,

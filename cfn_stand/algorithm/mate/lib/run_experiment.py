@@ -83,6 +83,7 @@ class Runner(object):
             cpu_deviation_to_states=mate_config.cpu_deviation_to_state,
             memory_deviation_to_states=mate_config.memory_deviation_to_state,
             normalize_state=mate_config.normalize_state,
+            reset_normalizers_each_episode=mate_config.reset_normalizers_each_episode,
             # THE REST ARE EXPERIMENTAL
             task_cpu_scaling_coef=1000,
             hg_greedy_heuristic='min_load',  # 'min_load' or 'task_end'
@@ -140,6 +141,14 @@ class Runner(object):
             self.agent.set_checkpoint_dir(checkpoint_dir)
             if not os.path.exists(checkpoint_dir):
                 os.makedirs(checkpoint_dir)
+
+    def set_training_task_suites(self, suites):
+        if hasattr(self.agent, "set_training_task_suites"):
+            self.agent.set_training_task_suites(suites)
+
+    def set_validation_task_suites(self, suites):
+        if hasattr(self.agent, "set_validation_task_suites"):
+            self.agent.set_validation_task_suites(suites)
 
     def set_greedy_phi(self, greedy_phi):
         """Передаём greedy phi в окружение и агент, если это поддерживается."""

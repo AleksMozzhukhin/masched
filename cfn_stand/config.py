@@ -1,7 +1,7 @@
 import os
 
 import yaml
-from pydantic import BaseModel, PositiveInt
+from pydantic import BaseModel, PositiveInt, Field
 
 
 class PhiConfig(BaseModel):
@@ -53,6 +53,13 @@ class MateConfig(BaseModel):
     memory_deviation_to_state: bool = False
     cpu_deviation_to_state: bool = False
     normalize_state: bool = True
+    reset_normalizers_each_episode: bool = False
+    train_task_files: list[str] = Field(default_factory=list)
+    train_task_sampling_strategy: str = 'single'  # 'single', 'round_robin', 'uniform', 'weighted'
+    train_task_weights: list[float] = Field(default_factory=list)
+    validation_task_files: list[str] = Field(default_factory=list)
+    save_intermediate_checkpoints: bool = False
+    checkpoint_every_n_episodes: int = 0  # 0 means use plot_period
     phi_calculation_moment: str = 'cur_tasks_finish'  # 'task_spawn', 'task_finish', 'cur_tasks_finish'
     phi_final_interval: str = 'last_deadline'  # 'last_deadline', 'last_finish_or_spawn', 'last_finish'
     state_time_diff: int = 0
@@ -79,7 +86,10 @@ class SlConfig(BaseModel):
     device_preference: str = 'auto'
     seed: int = 1437
     save_datasets: bool = True
+    save_intermediate_checkpoints: bool = False
+    checkpoint_every_n_epochs: int = 1
     validation_task_files: list[str] = []
+    diagnostic_task_files: list[str] = []
     selection_metric: str = 'phi'
     evaluate_every_n_epochs: int = 1
     early_stopping_patience: int = 0

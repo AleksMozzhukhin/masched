@@ -269,6 +269,9 @@ if __name__ == '__main__':
                         help='How to generate directive intervals for a task in a schedule.\n'
                              '"random" - directive interval is randomly expanded based on G parameter.\n'
                              '"symmetric" - directive interval is symmetrically expanded based on G parameter.')
+    parser.add_argument('--seed', type=int, default=None,
+                        help='Random seed for reproducible task generation. '
+                             'If not specified, a random seed is drawn.')
     args = parser.parse_args()
 
     Config.load_config(args.experiment_folder)
@@ -286,7 +289,7 @@ if __name__ == '__main__':
     start_node = str()
 
     # seed
-    seed = random.randint(0, 1000000) 
+    seed = args.seed if args.seed is not None else random.randint(0, 1000000)
     print("seed:", seed)
     random.seed(seed)
 

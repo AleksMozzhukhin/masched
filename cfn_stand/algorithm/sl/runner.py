@@ -71,7 +71,12 @@ class SupervisedRunner:
         self.best_validation_record: dict[str, Any] | None = None
         self.best_validation_score: float | None = None
         self._epochs_without_improvement = 0
-        self.validation_task_suites = self._load_validation_task_suites()
+        self.validation_task_suites = self._load_task_suites(
+            getattr(self.sl_cfg, "validation_task_files", []) or []
+        )
+        self.diagnostic_task_suites = self._load_task_suites(
+            getattr(self.sl_cfg, "diagnostic_task_files", []) or []
+        )
 
         self._apply_seed(int(self.sl_cfg.seed))
 
@@ -148,6 +153,7 @@ class SupervisedRunner:
             cpu_deviation_to_states=self.mate_cfg.cpu_deviation_to_state,
             memory_deviation_to_states=self.mate_cfg.memory_deviation_to_state,
             normalize_state=self.mate_cfg.normalize_state,
+            reset_normalizers_each_episode=self.mate_cfg.reset_normalizers_each_episode,
             task_cpu_scaling_coef=1000,
             hg_greedy_heuristic="min_load",
             use_less_memory=False,
@@ -181,9 +187,9 @@ class SupervisedRunner:
                 return candidate
         raise FileNotFoundError(f"Validation task file not found: {task_file}")
 
-    def _load_validation_task_suites(self) -> list[dict[str, Any]]:
+    def _load_task_suites(self, task_files: list[str]) -> list[dict[str, Any]]:
         suites: list[dict[str, Any]] = []
-        for task_file in getattr(self.sl_cfg, "validation_task_files", []) or []:
+        for task_file in task_files:
             resolved_path = self._resolve_task_file(task_file)
             tasks = Tasks(resolved_path).get_all()
             suites.append(
@@ -627,6 +633,19 @@ class SupervisedRunner:
                 }
             )
 
+        diagnostic_records = []
+        for suite in self.diagnostic_task_suites:
+            metrics = self._evaluate_task_suite(suite["tasks"])
+            imitation_metrics = self.evaluate_imitation_on_tasks(suite["tasks"])
+            diagnostic_records.append(
+                {
+                    "name": suite["name"],
+                    "path": suite["path"],
+                    "metrics": self._metrics_summary(metrics),
+                    "imitation": imitation_metrics,
+                }
+            )
+
         mean_score = float(np.mean(suite_metric_values)) if suite_metric_values else float("inf")
         mean_selection_score = float(np.mean(suite_scores)) if suite_scores else float("-inf")
         record = {
@@ -636,6 +655,7 @@ class SupervisedRunner:
             "mean_score": mean_score,
             "mean_selection_score": mean_selection_score,
             "suites": suite_records,
+            "diagnostic_suites": diagnostic_records,
         }
         self.validation_history.append(record)
 
@@ -729,7 +749,9 @@ class SupervisedRunner:
                 len(buffer),
             )
 
-            if self._maybe_evaluate_validation(stage, epoch):
+            stopped_early = self._maybe_evaluate_validation(stage, epoch)
+            self._maybe_save_intermediate_checkpoint(stage, epoch)
+            if stopped_early:
                 LOG.info(
                     "SL early stopping triggered at stage=%s epoch=%d by validation metric %s",
                     stage,
@@ -772,6 +794,20 @@ class SupervisedRunner:
 
     def _reset_stage_early_stopping(self) -> None:
         self._epochs_without_improvement = 0
+
+    def _maybe_save_intermediate_checkpoint(self, stage: str, epoch: int) -> None:
+        if not self.save_checkpoints or not bool(getattr(self.sl_cfg, "save_intermediate_checkpoints", False)):
+            return
+        checkpoint_every = max(1, int(getattr(self.sl_cfg, "checkpoint_every_n_epochs", 1)))
+        if (int(epoch) + 1) % checkpoint_every != 0:
+            return
+        stage_name = str(stage).replace(os.sep, "_")
+        target_dir = os.path.join(
+            self.checkpoint_dir,
+            "intermediate_checkpoints",
+            f"{stage_name}_epoch{int(epoch):03d}",
+        )
+        self.policy.save(target_dir)
 
     def save_model(self, checkpoint_dir: str | None = None) -> None:
         target_dir = checkpoint_dir or self.checkpoint_dir

@@ -27,6 +27,18 @@ class MateAlgorithm(BaseAlgorithm):
         self._runner: Optional[Runner] = None
         self._greedy_baseline_done: bool = False
         self._greedy_baseline_phi: Optional[float] = None
+        self._training_task_suites: list[dict] = []
+        self._validation_task_suites: list[dict] = []
+
+    def set_training_task_suites(self, suites: list[dict]) -> None:
+        self._training_task_suites = suites
+        if self._runner:
+            self._runner.set_training_task_suites(suites)
+
+    def set_validation_task_suites(self, suites: list[dict]) -> None:
+        self._validation_task_suites = suites
+        if self._runner:
+            self._runner.set_validation_task_suites(suites)
 
     def _ensure_greedy_baseline_at_start(self, topology: networkx.MultiDiGraph, tasks: list[Task]) -> None:
         """
@@ -141,6 +153,10 @@ class MateAlgorithm(BaseAlgorithm):
                 checkpoint_dir=os.path.join(self._experiment_dir, f'iteration{iteration_num}', 'model'),
                 save_checkpoints=True, reload_model=bool(self._model_dir), model_dir=self._model_dir
             )
+            if self._training_task_suites:
+                self._runner.set_training_task_suites(self._training_task_suites)
+            if self._validation_task_suites:
+                self._runner.set_validation_task_suites(self._validation_task_suites)
 
         self._runner.update(tasks, os.path.join(self._experiment_dir, f'iteration{iteration_num}', 'model'))
         if self._greedy_phi:
