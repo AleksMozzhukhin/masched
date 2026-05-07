@@ -1696,6 +1696,8 @@ class BaseDomainPPOAgent(object):
             hg_critic=self.train_hg_critic,
             domain_actors=self.train_domain_actors,
             domain_critics=self.train_domain_critics,
+            policy_architecture=getattr(self, "policy_architecture", "mlp"),
+            message_iterations=int(self.message_iterations),
         )
         torch.save(payload, checkpoint_dir + '/policy.pt')
 

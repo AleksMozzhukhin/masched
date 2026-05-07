@@ -9,7 +9,9 @@ import torch
 
 from cfn_stand.algorithm.greedy_run import GreedyAlgorithm, _SplitChoice, _get_path_entry
 from cfn_stand.algorithm.mate.agents.checkpoint_utils import load_independent_ppo_policy_payload
+from cfn_stand.algorithm.mate.agents.domain_ppo_agent import _FlatStateGraphModel
 from cfn_stand.algorithm.mate.lib.actor import DomainActor
+from cfn_stand.algorithm.mate.lib.actor import Actor
 from cfn_stand.config import Config
 from cfn_stand.utils import get_task_fraction
 
@@ -444,9 +446,42 @@ class RLCheckpointTeacher:
                 f"RL teacher checkpoint payload not found in {self._model_dir}. "
                 "Expected policy.pt with independent PPO actors."
             )
+        self._policy_architecture = self._infer_policy_architecture(self._payload)
+        self._message_iterations = int(self._payload.get("message_iterations") or 0)
         self._hg_actor = None
-        self._domain_actors: dict[str, DomainActor] = {}
+        self._domain_actors: dict[str, torch.nn.Module] = {}
         self._domain_fallback_teacher: GreedyTeacher | None = None
+
+    @staticmethod
+    def _infer_policy_architecture(payload: dict[str, Any]) -> str:
+        value = str(payload.get("policy_architecture", "") or "").lower()
+        if value:
+            return value
+        hg_actor_state = payload.get("hg_actor")
+        if isinstance(hg_actor_state, dict) and any(str(key).startswith("graph_model.") for key in hg_actor_state):
+            return "gnn"
+        return "mlp"
+
+    def _make_actor(self, graph, per_node_feature_dim: int):
+        if self._policy_architecture in ("mlp", "independent"):
+            actor = DomainActor(graph, num_features=per_node_feature_dim)
+            actor.build()
+            return actor
+        if self._policy_architecture in ("gnn", "graph"):
+            message_iterations = self._message_iterations
+            if message_iterations <= 0:
+                mate_cfg = getattr(Config.config(), "mate", None)
+                message_iterations = int(getattr(mate_cfg, "message_iterations", 0) or 0)
+            graph_actor = Actor(
+                graph,
+                num_actions=1,
+                num_features=int(per_node_feature_dim) + 4,
+                message_iterations=message_iterations,
+            )
+            actor = _FlatStateGraphModel(graph_actor, graph, per_node_feature_dim=per_node_feature_dim)
+            actor.build()
+            return actor
+        raise ValueError(f"Unsupported RL checkpoint policy_architecture '{self._policy_architecture}'")
 
     def _ensure_policy(self, env) -> None:
         if self._hg_actor is not None and (self._domain_actors or self._domain_fallback_teacher is not None):
@@ -460,11 +495,7 @@ class RLCheckpointTeacher:
                 "Re-save the PPO checkpoint with the new policy payload format."
             )
 
-        self._hg_actor = DomainActor(
-            env.get_hyper_graph(),
-            num_features=env.hg_num_features,
-        )
-        self._hg_actor.build()
+        self._hg_actor = self._make_actor(env.get_hyper_graph(), env.hg_num_features)
         self._hg_actor.load_state_dict(hg_actor_state)
         self._hg_actor.eval()
 
@@ -473,11 +504,7 @@ class RLCheckpointTeacher:
             return
 
         for domain_id in GreedyTeacher._raw_domain_ids(env):
-            actor = DomainActor(
-                env.get_domain_graph(domain_id),
-                num_features=env.num_features,
-            )
-            actor.build()
+            actor = self._make_actor(env.get_domain_graph(domain_id), env.num_features)
             actor_state_key = _resolve_mapping_key(domain_actor_states, domain_id)
             actor.load_state_dict(domain_actor_states[actor_state_key])
             actor.eval()

@@ -23,9 +23,13 @@ def build_independent_ppo_checkpoint_payload(
     hg_critic=None,
     domain_actors: dict[Any, Any] | None = None,
     domain_critics: dict[Any, Any] | None = None,
+    policy_architecture: str = "mlp",
+    message_iterations: int | None = None,
 ) -> dict[str, Any]:
     return {
         "checkpoint_format": INDEPENDENT_PPO_CHECKPOINT_FORMAT,
+        "policy_architecture": str(policy_architecture),
+        "message_iterations": message_iterations,
         "hg_actor": _state_dict_to_cpu(hg_actor),
         "hg_critic": _state_dict_to_cpu(hg_critic),
         "domain_actors": {
@@ -69,4 +73,6 @@ def load_independent_ppo_policy_payload(
         "domain_actors": {},
         "domain_critics": {},
         "domain_actor_source": "greedy_fallback",
+        "policy_architecture": "mlp",
+        "message_iterations": None,
     }
