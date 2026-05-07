@@ -30,6 +30,7 @@ class MateConfig(BaseModel):
     penalty_type: str = 'if_placed'  # 'if_placed', 'constraints', 'constraints_verbose', 'constraints_verbose_v2', 'legacy'
     penalty_scaling: float = 1.0
     mock_actor: bool = False
+    domain_backbone: str = 'mlp'  # 'mlp', 'gnn'
     max_part_estimation_steps: int
     min_weight: float
     max_weight: float

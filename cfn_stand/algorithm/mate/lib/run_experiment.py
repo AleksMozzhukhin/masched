@@ -7,7 +7,7 @@ import random
 import numpy as np
 from networkx import diameter as graph_diameter
 
-from cfn_stand.algorithm.mate.agents.domain_ppo_agent import IndependentPPOAgent, MockPPOAgent
+from cfn_stand.algorithm.mate.agents.domain_ppo_agent import GNNPPOAgent, IndependentPPOAgent, MockPPOAgent
 from cfn_stand.algorithm.mate.environment.domain_environment import IndependentDomainEnvironment as Environment
 from cfn_stand.config import Config
 
@@ -90,10 +90,15 @@ class Runner(object):
             use_less_memory=False
         )
         self.mock_actor = mate_config.mock_actor
-        if not self.mock_actor:
-            agent = IndependentPPOAgent
-        else:
+        policy_backbone = str(getattr(mate_config, "domain_backbone", "mlp")).lower()
+        if self.mock_actor:
             agent = MockPPOAgent
+        elif policy_backbone in ("mlp", "independent"):
+            agent = IndependentPPOAgent
+        elif policy_backbone in ("gnn", "graph"):
+            agent = GNNPPOAgent
+        else:
+            raise ValueError(f"Unsupported mate.domain_backbone '{policy_backbone}'")
         if algorithm == 'PPO':
             self.agent = agent(
                 self.env,

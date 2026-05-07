@@ -25,7 +25,7 @@ def _population_std(x: torch.Tensor, dim: int = 0) -> torch.Tensor:
     """
     mean = torch.mean(x, dim=dim, keepdim=True)
     var = torch.mean((x - mean) ** 2, dim=dim)
-    return torch.sqrt(var)
+    return torch.sqrt(var + 1e-8)
 
 
 @gin.configurable
@@ -196,12 +196,7 @@ class Critic(nn.Module):
         """
         device = data.device
         feat_dim = data.size(1)
-        out = torch.full(
-            (num_segments, feat_dim),
-            -float("inf"),
-            dtype=data.dtype,
-            device=device,
-        )
+        out = torch.zeros((num_segments, feat_dim), dtype=data.dtype, device=device)
         for idx in range(num_segments):
             mask = segment_ids == idx
             if torch.any(mask):
@@ -217,12 +212,7 @@ class Critic(nn.Module):
         """
         device = data.device
         feat_dim = data.size(1)
-        out = torch.full(
-            (num_segments, feat_dim),
-            float("inf"),
-            dtype=data.dtype,
-            device=device,
-        )
+        out = torch.zeros((num_segments, feat_dim), dtype=data.dtype, device=device)
         for idx in range(num_segments):
             mask = segment_ids == idx
             if torch.any(mask):
@@ -254,11 +244,20 @@ class Critic(nn.Module):
             return out
 
         elif self.aggregation == "min_max":
-            out_max = messages.new_full((B, self.n_nodes, F), -float("inf"))
-            out_max.scatter_reduce_(1, idx, messages, reduce='amax', include_self=True)
-
-            out_min = messages.new_full((B, self.n_nodes, F), float("inf"))
-            out_min.scatter_reduce_(1, idx, messages, reduce='amin', include_self=True)
+            max_chunks = []
+            min_chunks = []
+            for node_idx in range(self.n_nodes):
+                node_mask = self.outcoming_nodes_tensor == node_idx
+                if torch.any(node_mask):
+                    node_messages = messages[:, node_mask, :]
+                    max_chunks.append(torch.max(node_messages, dim=1).values)
+                    min_chunks.append(torch.min(node_messages, dim=1).values)
+                else:
+                    empty = messages.new_zeros((B, F))
+                    max_chunks.append(empty)
+                    min_chunks.append(empty)
+            out_max = torch.stack(max_chunks, dim=1)
+            out_min = torch.stack(min_chunks, dim=1)
 
             return torch.cat([out_max, out_min], dim=-1)
 

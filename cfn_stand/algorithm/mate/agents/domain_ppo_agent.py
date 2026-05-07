@@ -44,6 +44,86 @@ if LOG.hasHandlers():
 decision_time = 0
 
 
+class _FlatStateGraphModel(torch.nn.Module):
+    """
+    Adapts the flat IndependentDomainEnvironment state into the graph actor/critic
+    input format. The first 4 task-level features are repeated for every node so
+    the GNN gets the same task context as the MLP policy.
+    """
+
+    def __init__(self, graph_model: torch.nn.Module, graph, per_node_feature_dim: int, global_feature_dim: int = 4):
+        super().__init__()
+        self.graph_model = graph_model
+        self.global_feature_dim = int(global_feature_dim)
+        self.per_node_feature_dim = int(per_node_feature_dim)
+        self.n_nodes = len([node for node in graph.nodes if node != "graph_data"])
+        self.input_size = self.global_feature_dim + self.n_nodes * self.per_node_feature_dim
+        self.graph_num_features = self.global_feature_dim + self.per_node_feature_dim
+        self.graph_input_size = self.n_nodes * self.graph_num_features
+        self.num_features = self.graph_num_features
+        self.built = False
+        for attr in (
+            "node_state_size",
+            "message_iterations",
+            "aggregation",
+            "final_hidden_layer_size",
+            "dropout_rate",
+            "activation_fn",
+            "final_activation_fn",
+        ):
+            if hasattr(graph_model, attr):
+                setattr(self, attr, getattr(graph_model, attr))
+
+    def _adapt_state(self, state_input) -> torch.Tensor:
+        device = next(self.graph_model.parameters()).device
+        x = state_input if isinstance(state_input, torch.Tensor) else torch.as_tensor(
+            state_input,
+            dtype=torch.float32,
+            device=device,
+        )
+        x = x.to(device=device, dtype=torch.float32)
+
+        squeezed = False
+        if x.dim() == 1:
+            x = x.unsqueeze(0)
+            squeezed = True
+
+        if x.size(-1) == self.graph_input_size:
+            return x[0] if squeezed else x
+        if x.size(-1) != self.input_size:
+            raise ValueError(
+                f"Unexpected graph policy state size {x.size(-1)}; "
+                f"expected flat {self.input_size} or graph {self.graph_input_size}"
+            )
+
+        global_state = x[:, :self.global_feature_dim]
+        node_state = x[:, self.global_feature_dim:].view(
+            x.size(0),
+            self.n_nodes,
+            self.per_node_feature_dim,
+        )
+        repeated_global = global_state.unsqueeze(1).expand(
+            x.size(0),
+            self.n_nodes,
+            self.global_feature_dim,
+        )
+        graph_input = torch.cat([repeated_global, node_state], dim=-1).reshape(x.size(0), -1)
+        return graph_input[0] if squeezed else graph_input
+
+    def forward(self, state_input) -> torch.Tensor:
+        return self.graph_model(self._adapt_state(state_input))
+
+    def call(self, state_input):
+        return self.forward(state_input)
+
+    def build(self, input_shape: Optional[tuple] = None):
+        self.graph_model.build(input_shape=input_shape)
+        self.built = True
+
+    def _set_inputs(self, *args, **kwargs):
+        return self.graph_model._set_inputs(*args, **kwargs)
+
+
 @gin.configurable
 class BaseDomainPPOAgent(object):
     """An implementation of a GNN-based PPO Agent"""
@@ -1765,7 +1845,8 @@ class BaseDomainPPOAgent(object):
             self.close()
 
 
-class GNNPPOAgent(BaseDomainPPOAgent):
+class LegacyGNNPPOAgent(BaseDomainPPOAgent):
+    """Old sequential GNN PPO path kept for reference; use GNNPPOAgent below."""
     # little hack to make type hinting work
     def __init__(self,
                  env: GNNDomainEnvironment,
@@ -1861,6 +1942,8 @@ class GNNPPOAgent(BaseDomainPPOAgent):
 
 
 class IndependentPPOAgent(BaseDomainPPOAgent):
+    policy_architecture = "mlp"
+
     # little hack to make type hinting work
     def __init__(self,
                  env: IndependentDomainEnvironment,
@@ -2335,6 +2418,66 @@ class IndependentPPOAgent(BaseDomainPPOAgent):
             action = dist.sample().to(torch.int64)
 
         return action, self._behavior_log_prob(dist.probs, action)
+
+
+class GNNPPOAgent(IndependentPPOAgent):
+    """
+    GNN policy with the same rollout, masking, validation and logging path as
+    IndependentPPOAgent. The flat independent state is adapted at the model
+    boundary, so training/evaluation logic stays identical.
+    """
+
+    policy_architecture = "gnn"
+
+    def __init__(self,
+                 env: IndependentDomainEnvironment,
+                 *args, **kwargs):
+        super().__init__(env, *args, **kwargs)
+        self.env = env
+
+    def _make_graph_actor(self, graph, per_node_feature_dim: int):
+        actor = Actor(
+            graph,
+            num_actions=1,
+            num_features=int(per_node_feature_dim) + 4,
+            message_iterations=self.message_iterations,
+        )
+        wrapped = _FlatStateGraphModel(actor, graph, per_node_feature_dim=per_node_feature_dim)
+        wrapped.build()
+        return wrapped
+
+    def _make_graph_critic(self, graph, per_node_feature_dim: int):
+        critic = Critic(
+            graph,
+            num_features=int(per_node_feature_dim) + 4,
+            message_iterations=self.message_iterations,
+        )
+        wrapped = _FlatStateGraphModel(critic, graph, per_node_feature_dim=per_node_feature_dim)
+        wrapped.build()
+        return wrapped
+
+    def _get_actor_critic_functions(self):
+        self.hg_actor = self._make_graph_actor(
+            self.env.get_hyper_graph(),
+            per_node_feature_dim=self.env.hg_num_features,
+        )
+        self.domain_actors: dict = {}
+        for domain_id in self.env.domain_ids:
+            self.domain_actors[domain_id] = self._make_graph_actor(
+                self.env.get_domain_graph(domain_id),
+                per_node_feature_dim=self.env.num_features,
+            )
+
+        self.hg_critic = self._make_graph_critic(
+            self.env.get_hyper_graph(),
+            per_node_feature_dim=self.env.hg_num_features,
+        )
+        self.domain_critics: dict = {}
+        for domain_id in self.env.domain_ids:
+            self.domain_critics[domain_id] = self._make_graph_critic(
+                self.env.get_domain_graph(domain_id),
+                per_node_feature_dim=self.env.num_features,
+            )
 
 
 class MockPPOAgent(BaseDomainPPOAgent):

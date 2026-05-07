@@ -121,7 +121,7 @@ graph [
     max_memory 29208
     domain_id 10005
   ]
-  node [
+     [
     id 15
     label "15"
     domain 3
