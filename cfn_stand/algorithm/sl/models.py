@@ -12,8 +12,9 @@ from cfn_stand.config import Config
 
 class HybridHGActor(nn.Module):
     """
-    Adapts the flat SL hypergraph state into per-domain node features for the
-    existing graph actor used in the RL stack.
+    Adapts a flat SL state into per-node features for the graph actor used in
+    the RL stack. The first global_feature_dim values are repeated for every
+    graph node, matching the RL GNN state adapter.
     """
 
     def __init__(
@@ -55,7 +56,7 @@ class HybridHGActor(nn.Module):
 
         if x.size(-1) != self.flat_input_size:
             raise ValueError(
-                f"Unexpected HG state size {x.size(-1)} for hybrid_gnn; "
+                f"Unexpected flat state size {x.size(-1)} for hybrid_gnn; "
                 f"expected {self.flat_input_size}"
             )
 
@@ -92,7 +93,7 @@ class SupervisedPolicy(nn.Module):
     Supervised policy for SL experiments.
 
     - `mlp`: HG and domain heads both use DomainActor.
-    - `hybrid_gnn`: HG head uses the RL graph actor, domain heads stay on DomainActor.
+    - `hybrid_gnn`: HG and domain heads both use the RL graph actor.
     """
 
     def __init__(self, env: Any):
@@ -126,11 +127,20 @@ class SupervisedPolicy(nn.Module):
 
         self.domain_actors = nn.ModuleDict()
         for domain_id in env.domain_ids:
-            actor = DomainActor(
-                env.get_domain_graph(domain_id),
-                num_features=env.num_features,
-                dropout_rate=dropout_rate,
-            )
+            if self.model_type == "mlp":
+                actor = DomainActor(
+                    env.get_domain_graph(domain_id),
+                    num_features=env.num_features,
+                    dropout_rate=dropout_rate,
+                )
+            else:
+                actor = HybridHGActor(
+                    env.get_domain_graph(domain_id),
+                    per_node_feature_dim=env.num_features,
+                    global_feature_dim=4,
+                    message_iterations=message_iterations,
+                    dropout_rate=dropout_rate,
+                )
             actor.build()
             self.domain_actors[str(domain_id)] = actor
 
