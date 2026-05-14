@@ -63,6 +63,10 @@ if __name__ == '__main__':
     shutil.copy(os.path.join(args.experiment_folder, 'topology.gml'), result_path)
     extra_task_files = set(getattr(config.mate, 'train_task_files', []) or [])
     extra_task_files.update(getattr(config.mate, 'validation_task_files', []) or [])
+    if getattr(config, 'sl', None) is not None:
+        extra_task_files.update(getattr(config.sl, 'train_task_files', []) or [])
+        extra_task_files.update(getattr(config.sl, 'validation_task_files', []) or [])
+        extra_task_files.update(getattr(config.sl, 'diagnostic_task_files', []) or [])
     for task_file in sorted(extra_task_files):
         source_path = task_file if os.path.isabs(task_file) else os.path.join(args.experiment_folder, task_file)
         if not os.path.exists(source_path):

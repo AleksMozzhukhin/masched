@@ -15,7 +15,7 @@ from torch.nn.utils import clip_grad_norm_
 from cfn_stand.algorithm.mate.environment.domain_environment import IndependentDomainEnvironment as Environment
 from cfn_stand.algorithm.sl.dataset import SupervisedReplayBuffer
 from cfn_stand.algorithm.sl.models import SupervisedPolicy
-from cfn_stand.algorithm.sl.teacher import GreedyTeacher, RLCheckpointTeacher
+from cfn_stand.algorithm.sl.teacher import GreedyTeacher, RLCheckpointTeacher, SLCheckpointTeacher
 from cfn_stand.config import Config
 from cfn_stand.data_structures.tasks import Tasks
 from cfn_stand.history import HistoryTracker
@@ -71,6 +71,9 @@ class SupervisedRunner:
         self.best_validation_record: dict[str, Any] | None = None
         self.best_validation_score: float | None = None
         self._epochs_without_improvement = 0
+        self.train_task_suites = self._load_task_suites(
+            getattr(self.sl_cfg, "train_task_files", []) or []
+        )
         self.validation_task_suites = self._load_task_suites(
             getattr(self.sl_cfg, "validation_task_files", []) or []
         )
@@ -344,6 +347,9 @@ class SupervisedRunner:
         if teacher_source == "rl_checkpoint":
             model_dir = self._resolve_teacher_model_dir(str(getattr(self.sl_cfg, "teacher_model_dir", "")))
             return RLCheckpointTeacher(model_dir)
+        if teacher_source == "sl_checkpoint":
+            model_dir = self._resolve_teacher_model_dir(str(getattr(self.sl_cfg, "teacher_model_dir", "")))
+            return SLCheckpointTeacher(model_dir)
         raise ValueError(f"Unsupported teacher_source '{teacher_source}'")
 
     def _dagger_disagreement_details(
@@ -506,8 +512,9 @@ class SupervisedRunner:
             "total_loss": float(total_loss),
         }
 
-    def _collect_dagger_demonstrations(self) -> SupervisedReplayBuffer:
-        env = self._make_fresh_env(self.current_tasks, logging_enabled=False)
+    def _collect_dagger_demonstrations(self, tasks: list | None = None) -> SupervisedReplayBuffer:
+        task_list = self.current_tasks if tasks is None else list(tasks)
+        env = self._make_fresh_env(task_list, logging_enabled=False)
         teacher = self._make_teacher(env._resource_manager)
         buffer = SupervisedReplayBuffer(self._domain_sequence(env))
         collection_total = 0
@@ -566,6 +573,37 @@ class SupervisedRunner:
             "sampling_strategy": str(self.sl_cfg.dagger_sampling_strategy),
         }
         return buffer
+
+    def _training_task_suites(self) -> list[dict[str, Any]]:
+        if self.train_task_suites:
+            return self.train_task_suites
+        return [{"name": "tasks.json", "path": "", "tasks": self.current_tasks}]
+
+    def _collect_teacher_demonstrations_for_training(self) -> SupervisedReplayBuffer:
+        aggregate = SupervisedReplayBuffer(self._domain_sequence(self.env))
+        suite_stats = []
+        for suite in self._training_task_suites():
+            buffer = self._collect_teacher_demonstrations(suite["tasks"])
+            aggregate.extend(buffer)
+            suite_stats.append({"suite": suite["name"], **buffer.stats()})
+        aggregate.collection_stats = {"suite_stats": suite_stats}
+        return aggregate
+
+    def _collect_dagger_demonstrations_for_training(self) -> SupervisedReplayBuffer:
+        aggregate = SupervisedReplayBuffer(self._domain_sequence(self.env))
+        suite_stats = []
+        for suite in self._training_task_suites():
+            buffer = self._collect_dagger_demonstrations(suite["tasks"])
+            aggregate.extend(buffer)
+            suite_stats.append(
+                {
+                    "suite": suite["name"],
+                    **buffer.stats(),
+                    **getattr(buffer, "collection_stats", {}),
+                }
+            )
+        aggregate.collection_stats = {"suite_stats": suite_stats}
+        return aggregate
 
     def _iterate_batches(self, size: int):
         indices = np.arange(size)
@@ -822,7 +860,7 @@ class SupervisedRunner:
             raise RuntimeError("No tasks set for SupervisedRunner. Call update(tasks, checkpoint_dir) first.")
 
         total_dagger_rounds = int(self.sl_cfg.dagger_rounds)
-        aggregate_buffer = self._collect_teacher_demonstrations()
+        aggregate_buffer = self._collect_teacher_demonstrations_for_training()
         self.dataset_history.append(
             {
                 "round": 0,
@@ -833,6 +871,7 @@ class SupervisedRunner:
                 "teacher_strategy": str(self.sl_cfg.teacher_strategy),
                 "teacher_hg_label_mode": str(self.sl_cfg.teacher_hg_label_mode),
                 **aggregate_buffer.stats(),
+                **getattr(aggregate_buffer, "collection_stats", {}),
             }
         )
         self._save_buffer(aggregate_buffer, "sl_dataset_round0_teacher.pt")
@@ -861,7 +900,7 @@ class SupervisedRunner:
                     round_idx,
                     total_dagger_rounds,
                 )
-                dagger_buffer = self._collect_dagger_demonstrations()
+                dagger_buffer = self._collect_dagger_demonstrations_for_training()
                 aggregate_buffer.extend(dagger_buffer)
                 self.dataset_history.append(
                     {

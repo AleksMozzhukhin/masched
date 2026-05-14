@@ -89,15 +89,16 @@ class SlConfig(BaseModel):
     save_datasets: bool = True
     save_intermediate_checkpoints: bool = False
     checkpoint_every_n_epochs: int = 1
-    validation_task_files: list[str] = []
-    diagnostic_task_files: list[str] = []
+    train_task_files: list[str] = Field(default_factory=list)
+    validation_task_files: list[str] = Field(default_factory=list)
+    diagnostic_task_files: list[str] = Field(default_factory=list)
     selection_metric: str = 'phi'
     evaluate_every_n_epochs: int = 1
     early_stopping_patience: int = 0
     early_stopping_min_delta: float = 0.0
     label_smoothing: float = 0.0
     keep_best_model: bool = True
-    teacher_source: str = 'greedy'  # 'greedy', 'rl_checkpoint'
+    teacher_source: str = 'greedy'  # 'greedy', 'rl_checkpoint', 'sl_checkpoint'
     teacher_model_dir: str = ''
     teacher_label_mode: str = 'hard'  # 'hard', 'soft'
     teacher_strategy: str = 'greedy'  # 'greedy', 'stochastic'

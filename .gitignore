@@ -2,8 +2,10 @@
 .DS_Store
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
+*.tex
 
 # Python caches and local environments
 __pycache__/
@@ -48,6 +50,10 @@ analysis_artifacts/
 **/checkpoints/
 RL_CHECKOPINT_FOR_DISTILL/
 RL_CHECKPOINT_FOR_DISTILL/
+h_params/
+RUN_PROJECT_SUMMARY.txt
+vis.py
+failures_deadline*.json
 
 # Experiment outputs. Tracked fixture files under data_examples stay tracked.
 data_examples/

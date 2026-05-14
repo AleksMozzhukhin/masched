@@ -12,6 +12,7 @@ from cfn_stand.algorithm.mate.agents.checkpoint_utils import load_independent_pp
 from cfn_stand.algorithm.mate.agents.domain_ppo_agent import _FlatStateGraphModel
 from cfn_stand.algorithm.mate.lib.actor import DomainActor
 from cfn_stand.algorithm.mate.lib.actor import Actor
+from cfn_stand.algorithm.sl.models import HybridHGActor
 from cfn_stand.config import Config
 from cfn_stand.utils import get_task_fraction
 
@@ -708,3 +709,43 @@ class RLCheckpointTeacher:
             last=False,
         )
         return next_task
+
+
+class SLCheckpointTeacher(RLCheckpointTeacher):
+    def __init__(self, model_dir: str):
+        self._model_dir = os.path.abspath(model_dir) if isinstance(model_dir, str) else model_dir
+        cfg = Config.config()
+        sl_cfg = getattr(cfg, "sl", None) if cfg is not None else None
+        self._label_mode = str(getattr(sl_cfg, "teacher_label_mode", "hard")).lower()
+
+        model_path = os.path.join(self._model_dir, "policy.pt")
+        if not os.path.exists(model_path):
+            raise FileNotFoundError(f"SL teacher checkpoint payload not found: {model_path}")
+
+        self._payload = torch.load(model_path, map_location="cpu")
+        self._policy_architecture = str(self._payload.get("model_type", "mlp")).lower()
+        self._message_iterations = 0
+        self._hg_actor = None
+        self._domain_actors: dict[str, torch.nn.Module] = {}
+        self._domain_fallback_teacher: GreedyTeacher | None = None
+
+    def _make_actor(self, graph, per_node_feature_dim: int):
+        if self._policy_architecture == "mlp":
+            actor = DomainActor(graph, num_features=per_node_feature_dim)
+            actor.build()
+            return actor
+        if self._policy_architecture == "hybrid_gnn":
+            message_iterations = self._message_iterations
+            if message_iterations <= 0:
+                mate_cfg = getattr(Config.config(), "mate", None)
+                message_iterations = int(getattr(mate_cfg, "message_iterations", 0) or 0)
+            actor = HybridHGActor(
+                graph,
+                per_node_feature_dim=per_node_feature_dim,
+                global_feature_dim=4,
+                message_iterations=message_iterations,
+                dropout_rate=0.0,
+            )
+            actor.build()
+            return actor
+        raise ValueError(f"Unsupported SL checkpoint model_type '{self._policy_architecture}'")
